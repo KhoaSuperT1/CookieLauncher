@@ -767,6 +767,13 @@ pub async fn download_assets_index(
     Ok(res)
 }
 
+async fn minecraft_download_concurrency(st: &State) -> usize {
+    crate::state::Settings::get(&st.pool)
+        .await
+        .map(|s| s.max_concurrent_downloads.clamp(1, 16))
+        .unwrap_or(MINECRAFT_DOWNLOAD_CONCURRENCY)
+}
+
 #[tracing::instrument(skip(st, index))]
 
 pub async fn download_assets(
@@ -780,11 +787,12 @@ pub async fn download_assets(
 ) -> crate::Result<()> {
     tracing::debug!("Loading assets");
     let num_futs = index.objects.len();
+    let concurrency = minecraft_download_concurrency(st).await;
     let assets = stream::iter(index.objects.iter())
         .map(Ok::<(&String, &Asset), crate::Error>);
 
     loading_try_for_each_concurrent(assets,
-			Some(MINECRAFT_DOWNLOAD_CONCURRENCY),
+			Some(concurrency),
             loading_bar,
             loading_amount,
             num_futs,
@@ -884,9 +892,10 @@ pub async fn download_libraries(
         io::create_dir_all(st.directories.version_natives_dir(version))
     }?;
     let num_files = libraries.len();
+    let concurrency = minecraft_download_concurrency(st).await;
     loading_try_for_each_concurrent(
         stream::iter(libraries.iter()).map(Ok::<&Library, crate::Error>),
-		Some(MINECRAFT_DOWNLOAD_CONCURRENCY),
+		Some(concurrency),
         loading_bar,
         loading_amount,
         num_files,
@@ -946,27 +955,33 @@ pub async fn download_libraries(
                     )
                     .await?;
 
-                    if let Ok(mut archive) =
-                        zip::ZipArchive::new(std::fs::File::open(data.path())?)
-                    {
-                        match archive.extract(
-                            st.directories.version_natives_dir(version),
-                        ) {
-                            Ok(_) => tracing::debug!(
-                                "Fetched native {}",
-                                &library.name
-                            ),
-                            Err(err) => tracing::error!(
-                                "Failed extracting native {}. err: {err}",
-                                &library.name
-                            ),
+                    let archive_path = data.path().to_path_buf();
+                    let natives_dir =
+                        st.directories.version_natives_dir(version);
+                    let library_name = library.name.clone();
+                    tokio::task::spawn_blocking(move || {
+                        if let Ok(file) = std::fs::File::open(&archive_path)
+                            && let Ok(mut archive) = zip::ZipArchive::new(file)
+                        {
+                            match archive.extract(&natives_dir) {
+                                Ok(_) => tracing::debug!(
+                                    "Fetched native {}",
+                                    &library_name
+                                ),
+                                Err(err) => tracing::error!(
+                                    "Failed extracting native {}. err: {err}",
+                                    &library_name
+                                ),
+                            }
+                        } else {
+                            tracing::error!(
+                                "Failed extracting native {}",
+                                &library_name
+                            );
                         }
-                    } else {
-                        tracing::error!(
-                            "Failed extracting native {}",
-                            &library.name
-                        );
-                    }
+                    })
+                    .await
+                    .ok();
             } else {
 					let artifact_path =
 						d::util::get_path_from_artifact(&library.name)?;

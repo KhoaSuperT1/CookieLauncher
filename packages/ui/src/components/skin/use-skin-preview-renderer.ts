@@ -112,21 +112,45 @@ export function useSkinPreviewRenderer({
 		renderer.render(root, camera)
 	}
 
+	let ownerDoc: Document | null = null
+
+	function shouldPauseRendering() {
+		return (
+			!ownerDoc ||
+			ownerDoc.hidden ||
+			ownerDoc.documentElement.classList.contains('game-running-hibernated')
+		)
+	}
+
 	function requestFrame() {
 		const canvas = canvasElement.value
-		if (!canvas) return
+		if (!canvas || frameHandle !== null || shouldPauseRendering()) return
 
 		frameWindow = getOwnerWindow(canvas)
 		frameHandle = frameWindow.requestAnimationFrame(() => {
+			frameHandle = null
+			if (shouldPauseRendering()) return
 			onBeforeRender()
 			renderFrame()
 			requestFrame()
 		})
 	}
 
+	function handleVisibilityChange() {
+		if (shouldPauseRendering()) {
+			if (frameHandle !== null) {
+				frameWindow?.cancelAnimationFrame(frameHandle)
+				frameHandle = null
+			}
+			return
+		}
+		requestFrame()
+	}
+
 	onMounted(() => {
 		const canvas = canvasElement.value
 		if (!canvas) return
+		ownerDoc = canvas.ownerDocument
 
 		renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true })
 		renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -138,12 +162,17 @@ export function useSkinPreviewRenderer({
 			renderFrame()
 		})
 		resizeObserver.observe(canvas)
+		ownerDoc.addEventListener('visibilitychange', handleVisibilityChange)
 
 		requestFrame()
 	})
 
 	onUnmounted(() => {
-		if (frameHandle !== null) frameWindow?.cancelAnimationFrame(frameHandle)
+		ownerDoc?.removeEventListener('visibilitychange', handleVisibilityChange)
+		if (frameHandle !== null) {
+			frameWindow?.cancelAnimationFrame(frameHandle)
+			frameHandle = null
+		}
 		resizeObserver?.disconnect()
 
 		if (mountedModel) modelOffsetGroup.remove(mountedModel)

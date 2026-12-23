@@ -36,12 +36,6 @@ async fn connect_app_db(db_path: &Path) -> crate::Result<Pool<Sqlite>> {
 async fn open_migrated_app_db(db_path: &Path) -> crate::Result<Pool<Sqlite>> {
     let pool = open_app_db_pool(db_path).await?;
 
-    if let Err(err) = stale_data_cleanup(&pool).await {
-        tracing::warn!(
-            "Failed to clean up stale data from state database before migrations: {err}"
-        );
-    }
-
     sqlx::migrate!().run(&pool).await?;
     record_current_app_version(&pool).await?;
 
@@ -59,12 +53,16 @@ async fn open_app_db_pool(db_path: &Path) -> crate::Result<Pool<Sqlite>> {
         .filename(db_path)
         .busy_timeout(Duration::from_secs(30))
         .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
+        .pragma("temp_store", "MEMORY")
+        .pragma("cache_size", "-16000")
         .optimize_on_close(true, None)
         .create_if_missing(true);
 
     Ok(SqlitePoolOptions::new()
         .max_connections(10)
         .min_connections(1)
+        .acquire_timeout(Duration::from_secs(30))
         .idle_timeout(Duration::from_secs(120))
         .connect_with(conn_options)
         .await?)
@@ -137,4 +135,36 @@ async fn stale_data_cleanup(pool: &Pool<Sqlite>) -> crate::Result<()> {
     tx.commit().await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn app_db_pool_applies_expected_pragmas() -> crate::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("app.db");
+        let pool = open_app_db_pool(&db_path).await?;
+
+        let journal_mode: String = sqlx::query_scalar("PRAGMA journal_mode;")
+            .fetch_one(&pool)
+            .await?;
+        let synchronous: i64 = sqlx::query_scalar("PRAGMA synchronous;")
+            .fetch_one(&pool)
+            .await?;
+        let temp_store: i64 = sqlx::query_scalar("PRAGMA temp_store;")
+            .fetch_one(&pool)
+            .await?;
+        let cache_size: i64 = sqlx::query_scalar("PRAGMA cache_size;")
+            .fetch_one(&pool)
+            .await?;
+
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+        assert_eq!(synchronous, 1);
+        assert_eq!(temp_store, 2);
+        assert_eq!(cache_size, -16000);
+
+        Ok(())
+    }
 }

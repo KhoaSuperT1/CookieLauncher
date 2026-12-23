@@ -170,10 +170,14 @@ impl State {
             .store(true, std::sync::atomic::Ordering::Release);
         tokio::spawn(async move {
             loop {
-                if let Err(error) =
-                    content_store::migrate_instance_copies(state).await
-                {
-                    tracing::warn!("Content copy migration deferred: {error}");
+                match content_store::migrate_instance_copies(state).await {
+                    Ok(false) => break,
+                    Ok(true) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            "Content copy migration deferred: {error}"
+                        );
+                    }
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
             }

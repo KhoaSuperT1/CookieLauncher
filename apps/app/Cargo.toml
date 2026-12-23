@@ -51,7 +51,7 @@ zip = { workspace = true }
 
 [dependencies.tauri]
 workspace = true
-features = ["devtools", "macos-private-api", "protocol-asset"]
+features = ["macos-private-api", "protocol-asset"]
 
 [dev-dependencies]
 rustls = { workspace = true, features = ["std"] }
@@ -87,6 +87,7 @@ default = ["custom-protocol"]
 # DO NOT remove this
 custom-protocol = ["tauri/custom-protocol"]
 export-app-events = ["theseus/export-ts"]
+devtools = ["tauri/devtools"]
 updater = ["dep:tauri-plugin-updater"]
 
 [lints]

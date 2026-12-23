@@ -302,34 +302,50 @@ impl FriendsSocket {
                 let connected =
                     state.presence.friends_socket.is_connected().await;
 
-                if !connected
-                    && Utc::now().signed_duration_since(last_connection)
-                        > chrono::Duration::seconds(30)
-                {
-                    last_connection = Utc::now();
-                    last_ping = Utc::now();
-                    let _ = state
-                        .presence
-                        .friends_socket
-                        .connect(
-                            &state.pool,
-                            &state.api_semaphore,
-                            &state.process_manager,
-                        )
-                        .await;
-                } else if connected
-                    && Utc::now().signed_duration_since(last_ping)
-                        > chrono::Duration::seconds(10)
-                {
-                    last_ping = Utc::now();
-                    let mut write =
-                        state.presence.friends_socket.write.write().await;
-                    if let Some(write) = write.as_mut() {
-                        let _ = write.send(Message::Ping(Bytes::new())).await;
+                let sleep_for = if !connected {
+                    let elapsed =
+                        Utc::now().signed_duration_since(last_connection);
+                    if elapsed > chrono::Duration::seconds(30) {
+                        last_connection = Utc::now();
+                        last_ping = Utc::now();
+                        let _ = state
+                            .presence
+                            .friends_socket
+                            .connect(
+                                &state.pool,
+                                &state.api_semaphore,
+                                &state.process_manager,
+                            )
+                            .await;
+                        std::time::Duration::from_secs(10)
+                    } else {
+                        let remaining = chrono::Duration::seconds(30) - elapsed;
+                        remaining
+                            .to_std()
+                            .unwrap_or_else(|_| std::time::Duration::from_secs(1))
+                            .max(std::time::Duration::from_secs(1))
                     }
-                }
+                } else {
+                    let elapsed = Utc::now().signed_duration_since(last_ping);
+                    if elapsed > chrono::Duration::seconds(10) {
+                        last_ping = Utc::now();
+                        let mut write =
+                            state.presence.friends_socket.write.write().await;
+                        if let Some(write) = write.as_mut() {
+                            let _ =
+                                write.send(Message::Ping(Bytes::new())).await;
+                        }
+                        std::time::Duration::from_secs(10)
+                    } else {
+                        let remaining = chrono::Duration::seconds(10) - elapsed;
+                        remaining
+                            .to_std()
+                            .unwrap_or_else(|_| std::time::Duration::from_secs(1))
+                            .max(std::time::Duration::from_secs(1))
+                    }
+                };
 
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                tokio::time::sleep(sleep_for).await;
             }
         });
 

@@ -137,6 +137,7 @@ import {
 	reportSessionValidation,
 	setActive,
 } from '@/helpers/mr_auth.ts'
+import { get_all as getRunningProcesses } from '@/helpers/process'
 import { mergeUrlQuery, parseModrinthLink } from '@/helpers/project-links.ts'
 import {
 	appSettingsKeys,
@@ -453,6 +454,26 @@ function handleEditMenuAction(action) {
 	if (document.dispatchEvent(event)) document.execCommand(action)
 }
 
+async function syncRunningProcessHibernation() {
+	try {
+		const processes = await getRunningProcesses()
+		document.documentElement.classList.toggle(
+			'game-running-hibernated',
+			Array.isArray(processes) && processes.length > 0,
+		)
+	} catch {
+		document.documentElement.classList.remove('game-running-hibernated')
+	}
+}
+
+useAppEvent(
+	'process',
+	() => {
+		void syncRunningProcessHibernation()
+	},
+	appEvents,
+)
+
 onMounted(async () => {
 	try {
 		const listeners = await Promise.all([
@@ -465,6 +486,7 @@ onMounted(async () => {
 	}
 
 	await useCheckDisableMouseover()
+	void syncRunningProcessHibernation()
 
 	document.querySelector('body').addEventListener('click', handleClick)
 	document.querySelector('body').addEventListener('auxclick', handleAuxClick)
@@ -477,6 +499,7 @@ onUnmounted(async () => {
 	document.querySelector('body').removeEventListener('click', handleClick)
 	document.querySelector('body').removeEventListener('auxclick', handleAuxClick)
 	document.querySelector('body').removeEventListener('contextmenu', handleContextMenu)
+	document.documentElement.classList.remove('game-running-hibernated')
 	unlistenEditMenu?.()
 })
 

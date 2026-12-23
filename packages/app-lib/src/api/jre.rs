@@ -651,18 +651,25 @@ fn system_memory_bytes() -> u64 {
     .total_memory()
 }
 
-/// Recommended default max heap (MiB) for new instances based on system RAM.
-pub fn default_memory_max_mb() -> u32 {
-    const BYTES_PER_GIB: u64 = 1024 * 1024 * 1024;
-    let system_gib = system_memory_bytes() / BYTES_PER_GIB;
+pub fn recommended_memory_max_mb(system_bytes: u64) -> u32 {
+    const BYTES_PER_MIB: u64 = 1024 * 1024;
+    let system_mib = system_bytes / BYTES_PER_MIB;
 
-    if system_gib < 8 {
-        1024 * 2
-    } else if system_gib >= 24 {
-        1024 * 6
+    if system_mib < 6_144 {
+        1536
+    } else if system_mib < 10_240 {
+        2560
+    } else if system_mib < 16_384 {
+        3584
+    } else if system_mib < 24_576 {
+        4096
     } else {
-        1024 * 4
+        6144
     }
+}
+
+pub fn default_memory_max_mb() -> u32 {
+    recommended_memory_max_mb(system_memory_bytes())
 }
 
 // Gets maximum memory in KiB.
@@ -976,5 +983,17 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn recommended_memory_scales_safely_for_8gb_hosts() {
+        let gib = 1024_u64 * 1024 * 1024;
+        assert_eq!(super::recommended_memory_max_mb(4 * gib), 1536);
+        assert_eq!(super::recommended_memory_max_mb(7_885 * 1024 * 1024), 2560);
+        assert_eq!(super::recommended_memory_max_mb(8 * gib), 2560);
+        assert_eq!(super::recommended_memory_max_mb(12 * gib), 3584);
+        assert_eq!(super::recommended_memory_max_mb(16 * gib), 4096);
+        assert_eq!(super::recommended_memory_max_mb(24 * gib), 6144);
+        assert_eq!(super::recommended_memory_max_mb(32 * gib), 6144);
     }
 }

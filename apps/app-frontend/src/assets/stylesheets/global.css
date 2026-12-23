@@ -182,3 +182,11 @@ textarea {
 		opacity: 0.6;
 	}
 }
+
+html.game-running-hibernated *,
+html.game-running-hibernated *::before,
+html.game-running-hibernated *::after {
+	animation-play-state: paused !important;
+	transition-duration: 0ms !important;
+	backdrop-filter: none !important;
+}

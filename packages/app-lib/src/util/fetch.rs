@@ -388,6 +388,7 @@ pub type FetchProgressFn<'a> = dyn FnMut(
 pub struct DownloadedFile {
     path: DownloadedFilePath,
     pub size: u64,
+    pub sha1: Option<String>,
     pub sha512: String,
     pub reused: bool,
 }
@@ -413,6 +414,7 @@ impl DownloadedFile {
         Self {
             reused,
             size: stored_file.metadata.size as u64,
+            sha1: None,
             sha512: stored_file.metadata.sha512.clone(),
             path: DownloadedFilePath::Stored(stored_file),
         }
@@ -576,7 +578,8 @@ async fn read_file_response(
     staging: Option<&Path>,
 ) -> crate::Result<DownloadedFile> {
     use futures::StreamExt;
-    let (mut file, path) = temporary_file(staging).await?;
+    let (file, path) = temporary_file(staging).await?;
+    let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
     let total = response.content_length().unwrap_or(0);
     let mut stream = response.bytes_stream();
     let mut hasher = ContentHasher::default();
@@ -585,13 +588,15 @@ async fn read_file_response(
         crate::install::control::download_step(stream.next()).await?
     {
         let chunk = chunk?;
-        file.write_all(&chunk).await?;
+        writer.write_all(&chunk).await?;
         hasher.update(&chunk);
         size += chunk.len() as u64;
         if let Some(progress) = progress.as_mut() {
             progress(size, total).await?;
         }
     }
+    writer.flush().await?;
+    let file = writer.into_inner();
     file.sync_all().await?;
     drop(file);
     let hashes = hasher.finish(size);
@@ -599,6 +604,7 @@ async fn read_file_response(
         path: DownloadedFilePath::Temporary(Arc::new(path)),
         reused: false,
         size,
+        sha1: Some(hashes.sha1),
         sha512: hashes.sha512,
     })
 }
@@ -1116,7 +1122,11 @@ async fn fetch_advanced_with_target(
                                 sha1_async(bytes.clone()).await?
                             }
                             FetchBody::File(file) => {
-                                sha1_file_async(file.path()).await?.1
+                                if let Some(cached_sha1) = &file.sha1 {
+                                    cached_sha1.clone()
+                                } else {
+                                    sha1_file_async(file.path()).await?.1
+                                }
                             }
                         };
                         if &*hash != sha1 {

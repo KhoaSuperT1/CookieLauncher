@@ -127,8 +127,9 @@ pub(crate) async fn migrate(state: &State) -> crate::Result<()> {
 
 pub(crate) async fn migrate_instance_copies(
     state: &State,
-) -> crate::Result<()> {
+) -> crate::Result<bool> {
     let store = &state.content_store;
+    let mut has_remaining = false;
     for instance in
         crate::state::instances::load_instance_rows(&state.pool).await?
     {
@@ -136,6 +137,7 @@ pub(crate) async fn migrate_instance_copies(
         let files = match files {
             Ok(files) => files,
             Err(error) => {
+                has_remaining = true;
                 tracing::warn!(
                     instance_id = %instance.id,
                     "Content copy migration deferred: {error}",
@@ -184,10 +186,13 @@ pub(crate) async fn migrate_instance_copies(
             tracing::info!(instance_id = %instance.id, completed, deferred, total,
 				elapsed_ms = started.elapsed().as_millis() as u64, "Content copy migration progress");
         }
+        if deferred > 0 {
+            has_remaining = true;
+        }
         tracing::info!(instance_id = %instance.id, completed, deferred, total,
 			elapsed_ms = started.elapsed().as_millis() as u64, "Content copy migration pass finished");
     }
-    Ok(())
+    Ok(has_remaining)
 }
 
 async fn migrate_file_copy(
