@@ -1,0 +1,387 @@
+#![recursion_limit = "256"]
+
+use anyhow::anyhow;
+use std::sync::Arc;
+use std::time::Duration;
+
+use actix_web::web;
+use queue::{
+    email::EmailQueue, payouts::PayoutsQueue, session::AuthQueue,
+    socket::ActiveSockets,
+};
+use tracing::{info, warn};
+use xredis::RedisPool;
+
+extern crate clickhouse as clickhouse_crate;
+use clickhouse_crate::Client;
+use util::cors::default_cors;
+use util::gotenberg::GotenbergClient;
+
+use crate::database::{PgPool, ReadOnlyPgPool};
+use crate::env::ENV;
+use crate::queue::billing::{index_billing, index_subscriptions};
+use crate::queue::moderation::project_flag::ProjectFlagEngine;
+use crate::routes::internal::delphi::rescan::enqueue_tech_review_files_for_new_delphi_version;
+use crate::util::anrok;
+use crate::util::archon::ArchonClient;
+use crate::util::http::HTTP_CLIENT;
+
+use crate::util::ratelimit::{AsyncRateLimiter, GCRAParameters};
+use crate::util::temporal::TemporalClient;
+use crate::util::tiltify::TiltifyClient;
+use sync::friends::{FRIENDS_CHANNEL_NAME, handle_pubsub};
+use url::Url;
+use webauthn_rs::{Webauthn, WebauthnBuilder};
+
+pub mod auth;
+pub mod background_task;
+pub mod clickhouse;
+pub mod database;
+pub mod env;
+pub mod file_hosting;
+pub mod models;
+pub mod queue;
+pub mod routes;
+pub mod scheduler;
+pub mod search;
+pub mod sync;
+pub mod util;
+pub mod validate;
+pub mod workflow;
+
+#[cfg(feature = "test")]
+pub mod test;
+
+#[derive(Clone)]
+pub struct Pepper {
+    pub pepper: String,
+}
+
+#[derive(Clone)]
+pub struct LabrinthConfig {
+    pub pool: PgPool,
+    pub ro_pool: ReadOnlyPgPool,
+    pub minecraft_meta: web::Data<util::MinecraftMeta>,
+    pub redis_pool: RedisPool,
+    pub clickhouse: Client,
+    pub file_host: web::Data<dyn file_hosting::FileHost>,
+    pub scheduler: Arc<scheduler::Scheduler>,
+    pub ip_salt: Pepper,
+    pub search_state: web::Data<search::SearchState>,
+    pub session_queue: web::Data<AuthQueue>,
+    pub project_flag_engine: web::Data<ProjectFlagEngine>,
+    pub project_mutations:
+        web::Data<routes::v3::projects::mutation::ProjectMutations>,
+    pub payouts_queue: web::Data<PayoutsQueue>,
+    pub active_sockets: web::Data<ActiveSockets>,
+    pub rate_limiter: web::Data<AsyncRateLimiter>,
+    pub stripe_client: stripe::Client,
+    pub anrok_client: anrok::Client,
+    pub email_queue: web::Data<EmailQueue>,
+    pub archon_client: web::Data<ArchonClient>,
+    pub gotenberg_client: GotenbergClient,
+    pub tiltify_client: web::Data<TiltifyClient>,
+    pub kafka_client: web::Data<util::kafka::KafkaClientState>,
+    pub temporal_client: web::Data<TemporalClient>,
+    pub webauthn: web::Data<Webauthn>,
+    pub config: web::Data<crate::env::Config>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn app_setup(
+    pool: PgPool,
+    ro_pool: ReadOnlyPgPool,
+    minecraft_meta: web::Data<util::MinecraftMeta>,
+    redis_pool: RedisPool,
+    search_backend: actix_web::web::Data<dyn search::SearchBackend>,
+    clickhouse: &mut Client,
+    file_host: web::Data<dyn file_hosting::FileHost>,
+    stripe_client: stripe::Client,
+    anrok_client: anrok::Client,
+    email_queue: EmailQueue,
+    gotenberg_client: GotenbergClient,
+    kafka_client: web::Data<util::kafka::KafkaClientState>,
+    temporal_client: web::Data<TemporalClient>,
+    config: crate::env::Config,
+    enable_background_tasks: bool,
+) -> LabrinthConfig {
+    info!("Starting labrinth on {}", &ENV.BIND_ADDR);
+
+    let scheduler = scheduler::Scheduler::new();
+
+    let tiltify_client =
+        web::Data::new(TiltifyClient::new(HTTP_CLIENT.clone()));
+    let search_state = web::Data::new(search::SearchState {
+        backend: search_backend.clone().into_inner(),
+        queue: search::incremental::IncrementalSearchQueue::new(
+            kafka_client.clone(),
+        ),
+    });
+    {
+        let incremental_search_queue = search_state.queue.clone();
+        actix_rt::spawn(async move {
+            incremental_search_queue.run().await;
+        });
+    }
+    {
+        let pool = pool.clone();
+        let kafka_client = kafka_client.clone();
+        actix_rt::spawn(async move {
+            if let Err(err) = enqueue_tech_review_files_for_new_delphi_version(
+                &pool,
+                &kafka_client,
+            )
+            .await
+            {
+                warn!("Delphi tech review rescan enqueue failed: {err:#}");
+            }
+        });
+    }
+
+    let limiter = web::Data::new(AsyncRateLimiter::new(
+        redis_pool.clone(),
+        GCRAParameters::new(300, 300),
+    ));
+
+    let minecraft_meta_ref = minecraft_meta.clone();
+    scheduler.run(Duration::from_secs(30), move || {
+        let minecraft_meta = minecraft_meta_ref.clone();
+        async move {
+            minecraft_meta.refresh().await;
+        }
+    });
+
+    if enable_background_tasks {
+        let pool_ref = pool.clone();
+        let redis_ref = redis_pool.clone();
+        let stripe_client_ref = stripe_client.clone();
+        let anrok_client_ref = anrok_client.clone();
+        actix_rt::spawn(async move {
+            loop {
+                index_billing(
+                    stripe_client_ref.clone(),
+                    anrok_client_ref.clone(),
+                    pool_ref.clone(),
+                    redis_ref.clone(),
+                )
+                .await;
+                tokio::time::sleep(Duration::from_secs(60 * 5)).await;
+            }
+        });
+
+        let pool_ref = pool.clone();
+        let redis_ref = redis_pool.clone();
+        let stripe_client_ref = stripe_client.clone();
+        let anrok_client_ref = anrok_client.clone();
+
+        actix_rt::spawn(async move {
+            loop {
+                index_subscriptions(
+                    pool_ref.clone(),
+                    redis_ref.clone(),
+                    stripe_client_ref.clone(),
+                    anrok_client_ref.clone(),
+                )
+                .await;
+                tokio::time::sleep(Duration::from_secs(60 * 5)).await;
+            }
+        });
+    }
+
+    let session_queue = web::Data::new(AuthQueue::new());
+
+    let pool_ref = pool.clone();
+    let redis_ref = redis_pool.clone();
+    let session_queue_ref = session_queue.clone();
+    scheduler.run(Duration::from_secs(60 * 5), move || {
+        let pool_ref = pool_ref.clone();
+        let redis_ref = redis_ref.clone();
+        let session_queue_ref = session_queue_ref.clone();
+
+        async move {
+            match session_queue_ref.index(&pool_ref, &redis_ref).await {
+                Ok((sessions, pats, oauth_access_tokens)) => info!(
+                    "Flushed auth activity to postgres: updated last_login/IP/user agent for {sessions} sessions, last_used for {pats} PATs and {oauth_access_tokens} OAuth access tokens"
+                ),
+                Err(e) => warn!("Flushing auth activity to postgres failed: {:?}", e),
+            }
+        }
+    });
+
+    let ip_salt = Pepper {
+        pepper: ariadne::ids::Base62Id(ariadne::ids::random_base62(11))
+            .to_string(),
+    };
+
+    let active_sockets = web::Data::new(ActiveSockets::default());
+
+    {
+        let ro_pool = ro_pool.clone();
+        let pubsub_messages = redis_pool.subscribe(FRIENDS_CHANNEL_NAME);
+        let sockets = active_sockets.clone();
+        let redis = redis_pool.clone();
+        actix_rt::spawn(async move {
+            handle_pubsub(pubsub_messages, ro_pool, sockets, redis).await;
+        });
+    }
+
+    let webauthn_origin = Url::parse(&ENV.SITE_URL).expect("invalid SITE_URL");
+    let webauthn_rp_id = webauthn_origin
+        .host_str()
+        .expect("SITE_URL has no host")
+        .to_string();
+    let webauthn = web::Data::new(
+        WebauthnBuilder::new(&webauthn_rp_id, &webauthn_origin)
+            .expect("invalid webauthn configuration")
+            .rp_name(&ENV.WEBAUTHN_RP_NAME)
+            .build()
+            .expect("failed to build webauthn"),
+    );
+
+    let project_flag_engine = web::Data::new(
+        ProjectFlagEngine::new(
+            ro_pool.clone(),
+            redis_pool.clone(),
+            file_host.clone().into_inner(),
+            config.project_flags.clone(),
+        )
+        .expect("failed to create project flag engine"),
+    );
+
+    let config = web::Data::new(config);
+
+    LabrinthConfig {
+        pool,
+        ro_pool,
+        minecraft_meta,
+        redis_pool,
+        clickhouse: clickhouse.clone(),
+        file_host,
+        scheduler: Arc::new(scheduler),
+        ip_salt,
+        search_state,
+        session_queue,
+        project_flag_engine,
+        project_mutations: web::Data::new(
+            routes::v3::projects::mutation::ProjectMutations {
+                temporal: temporal_client.clone(),
+                project_flags: config.project_flags.clone(),
+            },
+        ),
+        payouts_queue: web::Data::new(PayoutsQueue::new()),
+        active_sockets,
+        rate_limiter: limiter,
+        stripe_client,
+        anrok_client,
+        gotenberg_client,
+        tiltify_client,
+        kafka_client,
+        temporal_client,
+        archon_client: web::Data::new(
+            ArchonClient::from_env()
+                .expect("ARCHON_URL and PYRO_API_KEY must be set"),
+        ),
+        email_queue: web::Data::new(email_queue),
+        webauthn,
+        config,
+    }
+}
+
+pub fn app_config(
+    cfg: &mut web::ServiceConfig,
+    labrinth_config: LabrinthConfig,
+) {
+    app_data_config(cfg, labrinth_config);
+    app_fallback_config(cfg);
+}
+
+pub fn app_data_config(
+    cfg: &mut web::ServiceConfig,
+    labrinth_config: LabrinthConfig,
+) {
+    cfg.app_data(web::FormConfig::default().error_handler(|err, _req| {
+        routes::ApiError::Request(anyhow!("{err}")).into()
+    }))
+    .app_data(web::PathConfig::default().error_handler(|err, _req| {
+        routes::ApiError::Request(anyhow!("{err}")).into()
+    }))
+    .app_data(web::QueryConfig::default().error_handler(|err, _req| {
+        routes::ApiError::Request(anyhow!("{err}")).into()
+    }))
+    .app_data(web::JsonConfig::default().error_handler(|err, _req| {
+        routes::ApiError::Request(anyhow!("{err}")).into()
+    }))
+    .app_data(web::Data::new(labrinth_config.redis_pool.clone()))
+    .app_data(web::Data::new(labrinth_config.pool.clone()))
+    .app_data(web::Data::new(labrinth_config.ro_pool.clone()))
+    .app_data(labrinth_config.minecraft_meta.clone())
+    .app_data(labrinth_config.file_host.clone())
+    .app_data(web::Data::from(
+        labrinth_config.search_state.backend.clone(),
+    ))
+    .app_data(web::Data::new(labrinth_config.gotenberg_client.clone()))
+    .app_data(labrinth_config.tiltify_client.clone())
+    .app_data(labrinth_config.session_queue.clone())
+    .app_data(labrinth_config.project_flag_engine.clone())
+    .app_data(labrinth_config.project_mutations.clone())
+    .app_data(labrinth_config.payouts_queue.clone())
+    .app_data(labrinth_config.email_queue.clone())
+    .app_data(web::Data::new(labrinth_config.ip_salt.clone()))
+    .app_data(web::Data::new(labrinth_config.clickhouse.clone()))
+    .app_data(labrinth_config.active_sockets.clone())
+    .app_data(labrinth_config.archon_client.clone())
+    .app_data(web::Data::new(labrinth_config.stripe_client.clone()))
+    .app_data(web::Data::new(labrinth_config.anrok_client.clone()))
+    .app_data(labrinth_config.rate_limiter.clone())
+    .app_data(labrinth_config.kafka_client.clone())
+    .app_data(labrinth_config.temporal_client.clone())
+    .app_data(labrinth_config.search_state.clone())
+    .app_data(labrinth_config.webauthn.clone())
+    .app_data(labrinth_config.config.clone());
+}
+
+pub fn app_fallback_config(cfg: &mut web::ServiceConfig) {
+    cfg.configure(routes::root_config)
+        .default_service(web::get().to(routes::not_found).wrap(default_cors()));
+}
+
+pub fn app_routes_config(
+    cfg: &mut web::ServiceConfig,
+    labrinth_config: LabrinthConfig,
+) {
+    cfg.configure({
+        #[cfg(target_os = "linux")]
+        {
+            |cfg| routes::debug::config(cfg)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            |_cfg| ()
+        }
+    })
+    .configure(|cfg| app_routes_config_v2(cfg, labrinth_config.clone()))
+    .configure(|cfg| app_routes_config_v3(cfg, labrinth_config.clone()))
+    .configure(|cfg| app_routes_config_internal(cfg, labrinth_config));
+}
+
+pub fn app_routes_config_v2(
+    cfg: &mut web::ServiceConfig,
+    _labrinth_config: LabrinthConfig,
+) {
+    cfg.configure(routes::v2::config);
+}
+
+pub fn app_routes_config_v3(
+    cfg: &mut web::ServiceConfig,
+    _labrinth_config: LabrinthConfig,
+) {
+    cfg.configure(routes::public_config)
+        .configure(routes::v3::config);
+}
+
+pub fn app_routes_config_internal(
+    cfg: &mut web::ServiceConfig,
+    _labrinth_config: LabrinthConfig,
+) {
+    cfg.configure(routes::internal::config);
+}
