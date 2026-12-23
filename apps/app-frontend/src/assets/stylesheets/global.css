@@ -1,5 +1,6 @@
 @import '@modrinth/ui/src/styles/tailwind-utilities.css';
 @import '@modrinth/assets/omorphia.css';
+@import './cookielauncher-theme.css';
 
 @tailwind base;
 @tailwind components;

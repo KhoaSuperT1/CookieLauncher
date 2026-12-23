@@ -1,0 +1,170 @@
+html {
+	--font-standard:
+		'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+	--font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, SFMono-Regular, monospace;
+	scroll-padding-top: var(--top-bar-height, 3rem);
+}
+
+code,
+pre,
+kbd,
+samp,
+.font-mono {
+	font-family: var(--font-mono);
+}
+
+.dark-mode,
+.dark,
+:root[data-theme='dark'] {
+	--surface-1: #120f0d;
+	--surface-1-5: #161310;
+	--surface-2: #1b1714;
+	--surface-2-5: #211c18;
+	--surface-3: #27211c;
+	--surface-4: #332b24;
+	--surface-5: #453a30;
+	--color-text-primary: #faf5ef;
+	--color-text-default: #e6ddd2;
+	--color-text-tertiary: #b0a395;
+	--color-bg: var(--surface-1);
+	--color-raised-bg: var(--surface-2);
+	--color-super-raised-bg: var(--surface-3);
+	--color-button-bg: var(--surface-3);
+	--color-button-border: rgba(176, 163, 149, 0.28);
+	--color-checkbox-bg: var(--surface-3);
+	--color-scrollbar: #5a4c3f;
+	--color-divider: var(--surface-5);
+	--color-divider-dark: var(--surface-5);
+	--color-base: var(--color-text-default);
+	--color-secondary: var(--color-text-tertiary);
+	--color-contrast: var(--color-text-primary);
+	--color-brand: #f59e0b;
+	--color-brand-highlight: rgba(245, 158, 11, 0.22);
+	--color-brand-shadow: rgba(245, 158, 11, 0.55);
+	--color-brand-stroke: #b45309;
+	--color-accent-contrast: #120f0d;
+	--color-button-bg-selected: var(--color-brand);
+	--color-button-text-selected: var(--color-accent-contrast);
+	--color-focus-ring: #fbbf24;
+	--color-tooltip-bg: var(--surface-3);
+	--color-tooltip-text: var(--color-contrast);
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(245, 158, 11, 0.14) 0%,
+		rgba(217, 119, 6, 0.08) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(
+		270deg,
+		rgba(245, 158, 11, 0.2) 0%,
+		rgba(180, 83, 9, 0.12) 100%
+	);
+	--brand-gradient-border: rgba(245, 158, 11, 0.28);
+	--loading-bar-gradient: linear-gradient(to right, #d97706 0%, #f59e0b 100%);
+	--splash-tint-top: rgba(245, 158, 11, 0.16);
+	--splash-tint-bottom: rgba(18, 15, 13, 0.92);
+	--splash-overlay: rgba(27, 23, 20, 0.65);
+}
+
+.oled-mode {
+	--surface-1: #080706;
+	--surface-1-5: #0d0b09;
+	--surface-2: #120f0c;
+	--surface-2-5: #171310;
+	--surface-3: #1d1814;
+	--surface-4: #29221c;
+	--surface-5: #3b3128;
+	--color-text-primary: #faf5ef;
+	--color-text-default: #e6ddd2;
+	--color-text-tertiary: #b0a395;
+	--color-bg: var(--surface-1);
+	--color-raised-bg: var(--surface-2);
+	--color-super-raised-bg: var(--surface-3);
+	--color-button-bg: var(--surface-3);
+	--color-divider: var(--surface-5);
+	--color-divider-dark: var(--surface-5);
+	--color-brand: #f59e0b;
+	--color-brand-highlight: rgba(245, 158, 11, 0.22);
+	--color-brand-shadow: rgba(245, 158, 11, 0.55);
+	--color-brand-stroke: #b45309;
+	--color-accent-contrast: #120f0d;
+	--color-button-bg-selected: var(--color-brand);
+	--color-button-text-selected: var(--color-accent-contrast);
+	--color-focus-ring: #fbbf24;
+	--loading-bar-gradient: linear-gradient(to right, #d97706 0%, #f59e0b 100%);
+}
+
+.light-mode,
+.light,
+.light-properties {
+	--surface-1: #f5f0e8;
+	--surface-1-5: #f7f3ec;
+	--surface-2: #faf7f2;
+	--surface-2-5: #f2ece2;
+	--surface-3: #fcfaf6;
+	--surface-4: #ffffff;
+	--surface-5: #e2d8c8;
+	--color-text-primary: #231a12;
+	--color-text-default: #3a2e23;
+	--color-text-tertiary: #665647;
+	--color-bg: var(--surface-1);
+	--color-raised-bg: var(--surface-2);
+	--color-super-raised-bg: var(--surface-3);
+	--color-button-bg: var(--surface-4);
+	--color-divider: var(--surface-5);
+	--color-divider-dark: var(--surface-5);
+	--color-base: var(--color-text-default);
+	--color-secondary: var(--color-text-tertiary);
+	--color-contrast: var(--color-text-primary);
+	--color-brand: #b45309;
+	--color-brand-highlight: rgba(180, 83, 9, 0.16);
+	--color-brand-shadow: rgba(180, 83, 9, 0.45);
+	--color-brand-stroke: #92400e;
+	--color-accent-contrast: #ffffff;
+	--color-button-bg-selected: var(--color-brand);
+	--color-button-text-selected: var(--color-accent-contrast);
+	--color-focus-ring: #d97706;
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(180, 83, 9, 0.1) 0%,
+		rgba(245, 158, 11, 0.08) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(
+		270deg,
+		rgba(180, 83, 9, 0.12) 0%,
+		rgba(245, 158, 11, 0.08) 100%
+	);
+	--brand-gradient-border: rgba(146, 64, 14, 0.22);
+	--loading-bar-gradient: linear-gradient(to right, #b45309 0%, #f59e0b 100%);
+	--splash-tint-top: rgba(245, 158, 11, 0.22);
+	--splash-tint-bottom: rgba(245, 240, 232, 0.92);
+	--splash-overlay: rgba(250, 247, 242, 0.72);
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+	outline: 2px solid var(--color-focus-ring);
+	outline-offset: 2px;
+}
+
+select {
+	background: var(--color-button-bg);
+	background-image: none;
+	color: var(--color-contrast);
+	border: 1px solid var(--surface-5);
+	border-radius: var(--radius-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}

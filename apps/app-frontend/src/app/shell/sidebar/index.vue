@@ -5,9 +5,9 @@ import { computed, onMounted, onScopeDispose, ref } from 'vue'
 
 import { useTheme } from '@/composables/use-theme'
 import FriendsList from '@/features/friends/friends-list/index.vue'
+import LocalTestingStatusCard from '@/features/local-testing/LocalTestingStatusCard.vue'
 import AccountsCard from '@/features/minecraft-accounts/accounts-card.vue'
 import type { MinecraftAccountsActions } from '@/features/minecraft-accounts/context'
-import NewsSidebar from '@/features/news/news-sidebar.vue'
 import OnboardingChecklist from '@/features/onboarding/checklist.vue'
 import type { ModrinthCredentials } from '@/helpers/mr_auth'
 import { injectOnboardingChecklist } from '@/providers/onboarding-checklist'
@@ -31,6 +31,7 @@ const { hasLoggedIntoModrinth, showChecklist } = injectOnboardingChecklist()
 const showFriendsList = computed(() => !showChecklist.value || hasLoggedIntoModrinth.value)
 const accounts = ref<InstanceType<typeof AccountsCard> | null>(null)
 const friends = ref<InstanceType<typeof FriendsList> | null>(null)
+const localStatus = ref<InstanceType<typeof LocalTestingStatusCard> | null>(null)
 const scrollContainer = ref<HTMLElement | null>(null)
 const scrollViewport = ref<HTMLElement | null>(null)
 const upgradeHeight = ref(0)
@@ -122,7 +123,7 @@ const messages = defineMessages({
 							</h3>
 						</div>
 						<Suspense>
-							<AccountsCard ref="accounts" />
+							<AccountsCard ref="accounts" @change="localStatus?.refresh()" />
 						</Suspense>
 					</section>
 					<div class="sidebar-divider" aria-hidden="true" />
@@ -136,7 +137,9 @@ const messages = defineMessages({
 						</Suspense>
 					</section>
 					<div v-show="showFriendsList" class="sidebar-divider" aria-hidden="true" />
-					<NewsSidebar :style="promotionPaddingStyle" />
+					<Suspense>
+						<LocalTestingStatusCard ref="localStatus" />
+					</Suspense>
 				</div>
 			</div>
 			<div

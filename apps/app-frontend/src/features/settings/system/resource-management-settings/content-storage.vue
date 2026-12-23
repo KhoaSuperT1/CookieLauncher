@@ -10,17 +10,14 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { invoke } from '@tauri-apps/api/core'
 import { computed, ref, watch } from 'vue'
 
-type StoreUsage = {
-	unique_bytes: number
-	shared_bytes: number
-	unused_cache_bytes: number
-	private_copy_bytes: number
-	object_count: number
-	cache_limit_bytes: number
-}
+import {
+	cleanupStore,
+	getStoreUsage,
+	setStoreCacheLimit,
+	type StoreUsage,
+} from '@/platform/app-lib/settings/commands'
 
 const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
@@ -37,7 +34,7 @@ const {
 	networkMode: 'always',
 	queryFn: async () => {
 		const [usage] = await Promise.all([
-			invoke<StoreUsage>('plugin:settings|store_usage'),
+			getStoreUsage(),
 			new Promise<void>((resolve) => setTimeout(resolve, 1000)),
 		])
 		return usage
@@ -154,7 +151,7 @@ const categories = computed(() => {
 
 const clearMutation = useMutation({
 	networkMode: 'always',
-	mutationFn: () => invoke<number>('plugin:settings|store_cleanup'),
+	mutationFn: () => cleanupStore(),
 	onSuccess: () => queryClient.invalidateQueries({ queryKey: storeUsageKey }),
 	onError: handleError,
 })
@@ -167,7 +164,7 @@ function clearUnused() {
 
 const cacheLimitMutation = useMutation({
 	networkMode: 'always',
-	mutationFn: (bytes: number) => invoke('plugin:settings|store_set_cache_limit', { bytes }),
+	mutationFn: (bytes: number) => setStoreCacheLimit(bytes),
 	onSuccess: (_result, bytes) => {
 		queryClient.setQueryData<StoreUsage>(storeUsageKey, (usage) =>
 			usage ? { ...usage, cache_limit_bytes: bytes } : usage,

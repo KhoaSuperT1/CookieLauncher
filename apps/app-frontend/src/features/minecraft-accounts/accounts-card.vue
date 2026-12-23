@@ -143,7 +143,8 @@ const emit = defineEmits<{
 	change: []
 }>()
 
-const STEVE_HEAD = 'https://launcher-files.modrinth.com/assets/steve_head.png'
+const STEVE_HEAD =
+	"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%2327211C'/%3E%3Crect x='1' y='1' width='6' height='6' fill='%23F59E0B'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%231B1714'/%3E%3Crect x='5' y='2' width='1' height='1' fill='%231B1714'/%3E%3Crect x='3' y='4' width='2' height='1' fill='%23453A30'/%3E%3Crect x='2' y='5' width='1' height='1' fill='%2327211C'/%3E%3Crect x='5' y='5' width='1' height='1' fill='%2327211C'/%3E%3C/svg%3E"
 const OFFLINE_USERNAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/
 
 const accounts: Ref<MinecraftCredential[]> = ref([])

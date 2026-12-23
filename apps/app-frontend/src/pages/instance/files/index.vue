@@ -12,7 +12,6 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { invoke } from '@tauri-apps/api/core'
 import { computed, ref, watch } from 'vue'
 
 import { useAppEvent } from '@/composables/use-app-event'
@@ -20,6 +19,16 @@ import { injectInstancePage } from '@/features/instances/instance-context'
 import { instanceKeys } from '@/features/instances/queries'
 import { get_full_path } from '@/helpers/instance'
 import { highlightInFolder } from '@/helpers/utils'
+import {
+	createInstanceDirectory,
+	deleteInstanceFile,
+	extractInstanceZip,
+	listInstanceFiles,
+	readInstanceFile,
+	renameInstanceFile,
+	saveInstanceFileAs,
+	writeInstanceFile,
+} from '@/platform/app-lib/files/commands'
 
 const instancePage = injectInstancePage()
 const instanceId = instancePage.instanceId
@@ -64,7 +73,7 @@ const currentPath = computed(() => routeState.currentPath.value.replace(/^\/+/, 
 debug('setup: start, instance.id =', instanceId.value)
 
 async function listDirectory(dirPath: string): Promise<FileItem[]> {
-	return invoke('plugin:files|file_list', { instanceId: instanceId.value, path: dirPath })
+	return listInstanceFiles<FileItem[]>(instanceId.value, dirPath)
 }
 
 function isReadOnly(path: string): boolean {
@@ -76,12 +85,7 @@ function isReadOnly(path: string): boolean {
 }
 
 async function writeBytes(path: string, bytes: Uint8Array, createOnly = false) {
-	await invoke('plugin:files|file_write', {
-		instanceId: instanceId.value,
-		path,
-		bytes: Array.from(bytes),
-		createOnly,
-	})
+	await writeInstanceFile(instanceId.value, path, Array.from(bytes), createOnly)
 }
 
 const queryClient = useQueryClient()
@@ -126,10 +130,7 @@ async function handleCreateItem(name: string, type: 'file' | 'directory') {
 	const targetPath = currentPath.value ? `${currentPath.value}/${name}` : name
 	try {
 		if (type === 'directory') {
-			await invoke('plugin:files|file_create_directory', {
-				instanceId: instanceId.value,
-				path: targetPath,
-			})
+			await createInstanceDirectory(instanceId.value, targetPath)
 		} else {
 			await writeBytes(targetPath, new Uint8Array(), true)
 		}
@@ -147,11 +148,7 @@ async function handleRenameItem(path: string, newName: string) {
 	const parentDir = path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : ''
 	const newPath = parentDir ? `${parentDir}/${newName}` : newName
 	try {
-		await invoke('plugin:files|file_rename', {
-			instanceId: instanceId.value,
-			source: path,
-			destination: newPath,
-		})
+		await renameInstanceFile(instanceId.value, path, newPath)
 		await refresh()
 	} catch (e) {
 		addNotification({
@@ -164,7 +161,7 @@ async function handleRenameItem(path: string, newName: string) {
 
 async function handleMoveItem(source: string, destination: string) {
 	try {
-		await invoke('plugin:files|file_rename', { instanceId: instanceId.value, source, destination })
+		await renameInstanceFile(instanceId.value, source, destination)
 		await refresh()
 	} catch (e) {
 		addNotification({
@@ -177,7 +174,7 @@ async function handleMoveItem(source: string, destination: string) {
 
 async function handleDeleteItem(path: string, recursive: boolean) {
 	try {
-		await invoke('plugin:files|file_delete', { instanceId: instanceId.value, path, recursive })
+		await deleteInstanceFile(instanceId.value, path, recursive)
 		await refresh()
 	} catch (e) {
 		addNotification({
@@ -189,18 +186,12 @@ async function handleDeleteItem(path: string, recursive: boolean) {
 }
 
 async function handleReadFile(path: string): Promise<string> {
-	const bytes = await invoke<number[]>('plugin:files|file_read', {
-		instanceId: instanceId.value,
-		path,
-	})
+	const bytes = await readInstanceFile(instanceId.value, path)
 	return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
 async function handleReadFileAsBlob(path: string): Promise<Blob> {
-	const bytes = await invoke<number[]>('plugin:files|file_read', {
-		instanceId: instanceId.value,
-		path,
-	})
+	const bytes = await readInstanceFile(instanceId.value, path)
 	return new Blob([new Uint8Array(bytes)])
 }
 
@@ -209,10 +200,7 @@ async function handleWriteFile(path: string, content: string) {
 }
 
 async function handleDownloadFile(path: string, _fileName: string) {
-	await invoke('plugin:files|file_save_as', {
-		instanceId: instanceId.value,
-		filePath: path,
-	})
+	await saveInstanceFileAs(instanceId.value, path)
 }
 
 const uploadState = ref<UploadState>({
@@ -261,12 +249,7 @@ async function handleUploadFiles(files: File[]) {
 
 async function handleExtractFile(path: string, override: boolean, dry: boolean) {
 	try {
-		return await invoke('plugin:files|file_extract_zip', {
-			instanceId: instanceId.value,
-			filePath: path,
-			overrideConflicts: override,
-			dryRun: dry,
-		})
+		return await extractInstanceZip(instanceId.value, path, override, dry)
 	} catch (e) {
 		addNotification({
 			title: formatMessage(commonMessages.extractFailedLabel),

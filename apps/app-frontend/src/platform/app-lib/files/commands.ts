@@ -78,3 +78,58 @@ export function uploadLocal(
 export function cancelLocalUpload(uploadId: string): Promise<void> {
 	return invoke('plugin:files|file_cancel_local_upload', { uploadId })
 }
+
+export function listInstanceFiles<T>(instanceId: string, path: string): Promise<T> {
+	return invoke('plugin:files|file_list', { instanceId, path })
+}
+
+export function writeInstanceFile(
+	instanceId: string,
+	path: string,
+	bytes: number[],
+	createOnly = false,
+): Promise<void> {
+	return invoke('plugin:files|file_write', { instanceId, path, bytes, createOnly })
+}
+
+export function createInstanceDirectory(instanceId: string, path: string): Promise<void> {
+	return invoke('plugin:files|file_create_directory', { instanceId, path })
+}
+
+export function renameInstanceFile(
+	instanceId: string,
+	source: string,
+	destination: string,
+): Promise<void> {
+	return invoke('plugin:files|file_rename', { instanceId, source, destination })
+}
+
+export function deleteInstanceFile(
+	instanceId: string,
+	path: string,
+	recursive: boolean,
+): Promise<void> {
+	return invoke('plugin:files|file_delete', { instanceId, path, recursive })
+}
+
+export function readInstanceFile(instanceId: string, path: string): Promise<number[]> {
+	return invoke<number[]>('plugin:files|file_read', { instanceId, path })
+}
+
+export function saveInstanceFileAs(instanceId: string, filePath: string): Promise<void> {
+	return invoke('plugin:files|file_save_as', { instanceId, filePath })
+}
+
+export function extractInstanceZip(
+	instanceId: string,
+	filePath: string,
+	overrideConflicts: boolean,
+	dryRun: boolean,
+): Promise<unknown> {
+	return invoke('plugin:files|file_extract_zip', {
+		instanceId,
+		filePath,
+		overrideConflicts,
+		dryRun,
+	})
+}
