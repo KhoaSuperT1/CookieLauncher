@@ -29,12 +29,6 @@
 					"url": "https://*.modrinth.com/*"
 				},
 				{
-					"url": "https://*.nodes.modrinth.com/*"
-				},
-				{
-					"url": "https://*.tail029726.ts.net/*"
-				},
-				{
 					"url": "https://api.mclo.gs/*"
 				},
 				{
@@ -54,12 +48,6 @@
 				},
 				{
 					"url": "http://127.0.0.1:8080/*"
-				},
-				{
-					"url": "http://*.taila228c5.ts.net/*"
-				},
-				{
-					"url": "https://*.taila228c5.ts.net/*"
 				}
 			]
 		},
@@ -111,7 +99,6 @@
 		"tags:default",
 		"users:default",
 		"utils:default",
-		"ads:default",
 		"friends:default",
 		"worlds:default"
 	]
