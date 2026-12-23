@@ -1,16 +1,15 @@
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use discord_rich_presence::{
     DiscordIpc, DiscordIpcClient,
     activity::{Activity, Assets},
 };
 use sqlx::SqlitePool;
-use tokio::sync::RwLock;
 
 use crate::state::ProcessManager;
 
 pub struct DiscordGuard {
-    client: Arc<RwLock<DiscordIpcClient>>,
+    client: Arc<Mutex<DiscordIpcClient>>,
     connected: Arc<AtomicBool>,
 }
 
@@ -21,7 +20,7 @@ impl DiscordGuard {
         let dipc = DiscordIpcClient::new("1123683254248148992");
 
         Ok(DiscordGuard {
-            client: Arc::new(RwLock::new(dipc)),
+            client: Arc::new(Mutex::new(dipc)),
             connected: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -30,16 +29,26 @@ impl DiscordGuard {
     /// This MUST be called first in any client method that requires a connection, because those can PANIC if the client is not connected
     /// (No connection is different than a failed connection, the latter will not panic and can be retried)
     pub async fn retry_if_not_ready(&self) -> bool {
-        let mut client = self.client.write().await;
-        if !self.connected.load(std::sync::atomic::Ordering::Relaxed) {
-            if client.connect().is_ok() {
-                self.connected
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
+        if self.connected.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        let client = Arc::clone(&self.client);
+        let connected = Arc::clone(&self.connected);
+        tokio::task::spawn_blocking(move || {
+            let Ok(mut client) = client.lock() else {
+                return false;
+            };
+            if connected.load(std::sync::atomic::Ordering::Relaxed) {
                 return true;
             }
-            return false;
-        }
-        true
+            if client.connect().is_ok() {
+                connected.store(true, std::sync::atomic::Ordering::Relaxed);
+                return true;
+            }
+            false
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Set the activity to the given message
@@ -71,26 +80,32 @@ impl DiscordGuard {
             return Ok(());
         }
 
-        let activity = Activity::new().state(msg).assets(
-            Assets::new()
-                .large_image("modrinth_simple")
-                .large_text("Modrinth Logo"),
-        );
+        let client = Arc::clone(&self.client);
+        let msg = msg.to_owned();
+        tokio::task::spawn_blocking(move || -> crate::Result<()> {
+            let activity = Activity::new().state(&msg).assets(
+                Assets::new()
+                    .large_image("modrinth_simple")
+                    .large_text("CookieLauncher"),
+            );
 
-        // Attempt to set the activity
-        // If the existing connection fails, attempt to reconnect and try again
-        let mut client: tokio::sync::RwLockWriteGuard<'_, DiscordIpcClient> =
-            self.client.write().await;
-        let res = client.set_activity(activity.clone());
+            let mut client = client
+                .lock()
+                .map_err(|e| anyhow::anyhow!("Discord IPC mutex poisoned: {e}"))?;
+            let res = client.set_activity(activity.clone());
 
-        if reconnect_if_fail {
-            if let Err(_e) = res {
-                client.reconnect()?;
-                return Ok(client.set_activity(activity)?); // try again, but don't reconnect if it fails again
+            if reconnect_if_fail {
+                if let Err(_e) = res {
+                    client.reconnect()?;
+                    client.set_activity(activity)?;
+                }
+            } else {
+                res?;
             }
-        } else {
-            res?;
-        }
+
+            Ok(())
+        })
+        .await??;
 
         Ok(())
     }
@@ -105,19 +120,26 @@ impl DiscordGuard {
             return Ok(());
         }
 
-        // Attempt to clear the activity
-        // If the existing connection fails, attempt to reconnect and try again
-        let mut client = self.client.write().await;
-        let res = client.clear_activity();
+        let client = Arc::clone(&self.client);
+        tokio::task::spawn_blocking(move || -> crate::Result<()> {
+            let mut client = client
+                .lock()
+                .map_err(|e| anyhow::anyhow!("Discord IPC mutex poisoned: {e}"))?;
+            let res = client.clear_activity();
 
-        if reconnect_if_fail {
-            if res.is_err() {
-                client.reconnect()?;
-                return Ok(client.clear_activity()?); // try again, but don't reconnect if it fails again
+            if reconnect_if_fail {
+                if res.is_err() {
+                    client.reconnect()?;
+                    client.clear_activity()?;
+                }
+            } else {
+                res?;
             }
-        } else {
-            res?;
-        }
+
+            Ok(())
+        })
+        .await??;
+
         Ok(())
     }
 

@@ -6,6 +6,10 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
+static ACTIVE_CREDENTIALS_CACHE: parking_lot::RwLock<
+    Option<Option<ModrinthCredentials>>,
+> = parking_lot::RwLock::new(None);
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModrinthCredentials {
     pub session: String,
@@ -73,6 +77,10 @@ impl ModrinthCredentials {
     pub async fn get_active(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<Option<Self>> {
+        if let Some(cached) = ACTIVE_CREDENTIALS_CACHE.read().as_ref() {
+            return Ok(cached.clone());
+        }
+
         let res = sqlx::query!(
             "
             SELECT
@@ -84,7 +92,7 @@ impl ModrinthCredentials {
         .fetch_optional(exec)
         .await?;
 
-        Ok(res.map(|x| Self {
+        let creds = res.map(|x| Self {
             session: x.session_id,
             expires: Utc
                 .timestamp_opt(x.expires, 0)
@@ -92,7 +100,11 @@ impl ModrinthCredentials {
                 .unwrap_or_else(Utc::now),
             user_id: x.id,
             active: x.active == 1,
-        }))
+        });
+
+        *ACTIVE_CREDENTIALS_CACHE.write() = Some(creds.clone());
+
+        Ok(creds)
     }
 
     pub async fn get_active_user_id(
@@ -158,6 +170,8 @@ impl ModrinthCredentials {
         .execute(exec)
         .await?;
 
+        *ACTIVE_CREDENTIALS_CACHE.write() = None;
+
         Ok(())
     }
 
@@ -172,6 +186,8 @@ impl ModrinthCredentials {
         )
         .execute(exec)
         .await?;
+
+        *ACTIVE_CREDENTIALS_CACHE.write() = None;
 
         Ok(())
     }
@@ -188,6 +204,8 @@ impl ModrinthCredentials {
         )
         .execute(exec)
         .await?;
+
+        *ACTIVE_CREDENTIALS_CACHE.write() = None;
 
         Ok(())
     }
@@ -262,4 +280,65 @@ async fn fetch_info(
     let value = serde_json::from_slice(&result)?;
 
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    #[tokio::test]
+    async fn active_credentials_cache_lifecycle() -> crate::Result<()> {
+        *ACTIVE_CREDENTIALS_CACHE.write() = None;
+
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("app.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await?;
+
+        sqlx::migrate!().run(&pool).await?;
+
+        assert!(ModrinthCredentials::get_active(&pool).await?.is_none());
+
+        let creds = ModrinthCredentials {
+            session: "sess_test_1".to_string(),
+            expires: Utc::now() + Duration::days(7),
+            user_id: "mr_user_1".to_string(),
+            active: true,
+        };
+        creds.upsert(&pool).await?;
+
+        let fetched = ModrinthCredentials::get_active(&pool)
+            .await?
+            .expect("expected active modrinth credentials");
+        assert_eq!(fetched.user_id, "mr_user_1");
+        assert_eq!(fetched.session, "sess_test_1");
+
+        sqlx::query("DELETE FROM modrinth_users WHERE id = $1")
+            .bind("mr_user_1")
+            .execute(&pool)
+            .await?;
+
+        let cached = ModrinthCredentials::get_active(&pool)
+            .await?
+            .expect("expected in-memory cache hit after raw SQL delete");
+        assert_eq!(cached.user_id, "mr_user_1");
+
+        ModrinthCredentials::deactivate_all(&pool).await?;
+        assert!(ModrinthCredentials::get_active(&pool).await?.is_none());
+
+        creds.upsert(&pool).await?;
+        assert!(ModrinthCredentials::get_active(&pool).await?.is_some());
+
+        ModrinthCredentials::remove(&creds.user_id, &pool).await?;
+        assert!(ModrinthCredentials::get_active(&pool).await?.is_none());
+
+        Ok(())
+    }
 }

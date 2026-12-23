@@ -904,7 +904,7 @@ watch(selectedSkin, () => {
 onMounted(() => {
 	window.addEventListener('offline', onOffline)
 	window.addEventListener('online', onOnline)
-	userCheckInterval = window.setInterval(checkUserChanges, 250)
+	userCheckInterval = window.setInterval(checkUserChanges, 2000)
 	deleteLegacySkinPreviewStorage()
 })
 
@@ -933,6 +933,7 @@ function onOnline() {
 }
 
 async function checkUserChanges() {
+	if (document.hidden) return
 	try {
 		const defaultId = await get_default_user()
 		if (defaultId !== currentUserId.value) {

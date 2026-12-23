@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::process::Command;
 
-mod args;
+pub(crate) mod args;
 pub(crate) mod hooks;
 mod library;
 
@@ -890,7 +890,7 @@ pub(crate) async fn refresh_installed_version_info(
             state,
             version,
             loader.as_ref(),
-            Some(true),
+            None,
             None,
             None,
         )

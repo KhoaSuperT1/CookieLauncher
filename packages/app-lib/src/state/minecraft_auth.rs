@@ -1997,4 +1997,102 @@ mod tests {
 
         Ok(())
     }
+
+    #[tokio::test]
+    async fn m7_offline_launch_contract_end_to_end() -> crate::Result<()> {
+        if std::env::var_os("THESEUS_CONFIG_DIR").is_none() {
+            let isolated =
+                crate::state::DirectoryInfo::initial_settings_dir_path(
+                    "dev.khoasupert1.cookielauncher",
+                )
+                .expect("expected isolated settings dir");
+            assert!(isolated.ends_with("dev.khoasupert1.cookielauncher"));
+            assert!(!isolated.to_string_lossy().contains("ModrinthApp"));
+        }
+
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("app.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await?;
+
+        sqlx::migrate!().run(&pool).await?;
+
+        let expected_uuid =
+            crate::state::offline_auth::offline_player_uuid("DevTester");
+        let offline = Credentials::new_offline("DevTester")?;
+        offline.upsert(&pool).await?;
+
+        let cred = Credentials::get_default_credential(&pool)
+            .await?
+            .expect("expected offline default credential");
+        assert!(cred.is_offline);
+        assert_eq!(cred.access_token, "0");
+        assert_eq!(cred.offline_profile.id, expected_uuid);
+
+        let user_type = if cred.is_offline { "legacy" } else { "msa" };
+        let quick_play_version = crate::launcher::quick_play_version::QuickPlayVersion {
+            server: crate::launcher::quick_play_version::QuickPlayServerVersion::Unsupported,
+            singleplayer: crate::launcher::quick_play_version::QuickPlaySingleplayerVersion::Unsupported,
+        };
+        let mc_args = crate::launcher::args::get_minecraft_arguments(
+            None,
+            Some(
+                "--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type}",
+            ),
+            &cred.access_token,
+            &cred.offline_profile.name,
+            cred.offline_profile.id,
+            user_type,
+            "1.21.4",
+            "19",
+            dir.path(),
+            dir.path(),
+            &minecraft_meta_manifest::minecraft::VersionType::Release,
+            crate::state::WindowSize(854, 480),
+            "x86_64",
+            &crate::instance::QuickPlayType::None,
+            quick_play_version,
+        )?;
+        assert_eq!(
+            mc_args,
+            vec![
+                "--username",
+                "DevTester",
+                "--uuid",
+                &expected_uuid.simple().to_string(),
+                "--accessToken",
+                "0",
+                "--userType",
+                "legacy",
+            ]
+        );
+
+        let memory = crate::state::MemorySettings {
+            maximum: crate::api::jre::recommended_memory_max_mb(
+                8 * 1024 * 1024 * 1024,
+            ),
+        };
+        let jvm_args = crate::launcher::args::get_jvm_arguments(
+            None,
+            dir.path(),
+            dir.path(),
+            "1.21.4",
+            memory,
+            Vec::new(),
+            "x86_64",
+            21,
+            &crate::instance::QuickPlayType::None,
+            quick_play_version,
+        )?;
+        assert!(jvm_args.contains(&"-Xmx2560M".to_string()));
+        assert!(jvm_args.contains(&"-XX:-UseBASE64Intrinsics".to_string()));
+
+        Ok(())
+    }
 }

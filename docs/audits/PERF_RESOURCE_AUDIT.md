@@ -176,3 +176,36 @@
   3. **Tải modpack kiểm thử** (thời gian hoàn tất, tổng bytes disk read/write, số lần `sync_all` / CPU spike).
   4. **Đang chạy Minecraft trên cấu hình giới hạn 8 GB RAM** (so sánh Launcher mở nền vs chế độ UI Hibernated / minimized).
   5. **Tiêu chí Pass/Fail bắt buộc:** `cargo test -p theseus --lib` pass 100%, hash verification SHA-1/SHA-512 không bị bỏ qua, kết nối thành công server local `online-mode=false` (M2/M7), `-XX:-UseBASE64Intrinsics` giữ nguyên cho Java >= 17.
+
+## 6. Kết quả đo đạc thực tế bản Release (M7)
+
+Các số liệu dưới đây được đo trực tiếp trên máy phát triển Windows (`7.68 GB` RAM vật lý) ngày `2026-12-24` bằng bản build thực tế và thư mục cấu hình cô lập (`THESEUS_CONFIG_DIR` trỏ tới `$env:TEMP\cookielauncher_m7_smoke_20261224_064207`, không chạm `%APPDATA%`).
+
+### 6.1. Phát hiện về cấu hình build Release trên máy 8 GB RAM
+
+- **`[profile.release]` (`lto = true`, fat LTO):** Tiến trình `rustc` đạt `4,422.2 MiB` private commit (`403.7 MiB` working set) trong khi RAM vật lý trống chỉ còn `0.80 GB`, gây swap thrashing kéo dài hơn 17 phút ở bước link nên đã chủ động dừng.
+- **`[profile.release-with-thin-lto]` (profile sẵn có của workspace: `opt-level = "s"`, `strip = true`, `panic = "abort"`, `lto = "thin"`) với `-j 2`:** Biên dịch thành công sạch lỗi (`exit 0`, `25m 38s`, mỗi `rustc` giữ ở mức ~`127–306 MiB` private commit, RAM trống `~1.64 GB`).
+- **Tệp thực thi đầu ra:** `target/release-with-thin-lto/theseus_gui.exe` — kích thước **`57,354,752` bytes (`54.7 MiB`)**.
+
+### 6.2. Kết quả Smoke Test & Đo RAM / WebView2 thực tế (Idle ~12s)
+
+| Thành phần                             | Số tiến trình | Working Set (MiB) | Private Memory (MiB) |
+| :------------------------------------- | :-----------: | ----------------: | -------------------: |
+| `theseus_gui.exe` (Rust backend + IPC) |       1       |           `81.14` |              `34.44` |
+| `msedgewebview2.exe` (cây tiến trình)  |       6       |          `588.03` |             `358.57` |
+| **Tổng cộng (cold idle sau 12s)**      |     **7**     |        **669.17** |           **393.01** |
+
+- Chi tiết từng tiến trình con `msedgewebview2.exe`: PID `108296` (`262.00` / `232.34` MiB), PID `114672` (`142.76` / `66.55` MiB), PID `115680` (`110.07` / `36.07` MiB), PID `19672` (`43.32` / `13.43` MiB), PID `114324` (`20.29` / `7.50` MiB), PID `109484` (`9.59` / `2.67` MiB).
+- Ứng dụng giữ trạng thái chạy ổn định sau 12 giây (`MAIN_HAS_EXITED=False`), không có tiến trình `ads-window` phụ.
+
+### 6.3. Kiểm chứng SQLite & Log khi chạy thật
+
+- **SQLite (`app.db`):** Tạo đủ `app.db`, `app.db-wal`, `app.db-shm`; `PRAGMA journal_mode` trả về `wal`. (Lưu ý: `PRAGMA synchronous` đọc qua kết nối Python read-only độc lập trả về `2` theo mặc định kết nối của Python vì đây là PRAGMA theo từng connection; pool của `theseus` áp dụng `SqliteSynchronous::Normal` và đã được xác minh bởi unit test `state::db::tests::app_db_pool_applies_expected_pragmas`.)
+- **Schema & Migration thực tế:** Bảng `minecraft_users` có đủ cột `uuid,active,username,access_token,refresh_token,expires,is_offline`; `app_metadata.app_version = '1.0.0-local'`; `app_metadata.installation_id = None` (analytics đã tắt); **`settings.mc_memory_max = 2560` MiB** (tự động tính an toàn cho host `7.68 GB` RAM).
+- **Log khởi động (`launcher_logs/session_20261224_064209.log`):** Xác nhận `"Initialized tracing subscriber. Loading CookieLauncher!"`, `app_identifier="dev.khoasupert1.cookielauncher"`, `0` panic, `0` `ads-window`, `0` updater check. Ghi nhận minh bạch 1 request mạng chuẩn của app tới `https://api.modrinth.com/cdn-cgi/trace` (`268 bytes`).
+
+### 6.4. Giới hạn chưa tự động hóa (cần kiểm chứng thủ công)
+
+- **Chưa đo benchmark Before (upstream gốc) vs After** vì không build bản upstream chưa chỉnh sửa trên cùng máy.
+- **Chưa tự động chạy Minecraft client thật** để đo RAM khi chơi game thực tế hay đo trực tiếp chế độ `game-running-hibernated`, và **chưa tự động kết nối vào một server local `online-mode=false` đang chạy** (hợp đồng CLI launch offline `--username`/`--uuid`/`--accessToken 0`/`--userType legacy`/`-Xmx2560M`/`-XX:-UseBASE64Intrinsics` đã được kiểm chứng bằng unit/integration test `m7_offline_launch_contract_end_to_end`).
+- **Chưa đo tốc độ tải modpack lớn** (disk read/write, số lần `sync_all`) trong điều kiện mạng thật.
