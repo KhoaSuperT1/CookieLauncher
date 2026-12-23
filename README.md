@@ -15,16 +15,16 @@ Bản fork tùy biến từ mã nguồn mở **Modrinth App** (`modrinth/code` �
 
 ## Lộ trình triển khai (Milestones)
 
-| Milestone | Phạm vi | Trạng thái | Kiểm chứng thực tế |
-| :--- | :--- | :--- | :--- |
-| **M0** | Toolchain, merge upstream `40db6f5`, cô lập định danh, baseline build/test, `README.md` | **Hoàn tất** | `pnpm install`, `@modrinth/app-frontend` build, `cargo clippy` (`theseus` + `theseus_gui`), `cargo test -p theseus --lib` (`73 passed; 0 failed`) |
-| **M1** | Kiểm toán song song chuyên sâu (Agent 1: Hiệu năng & Tài nguyên; Agent 2: Kiến trúc UI/UX) | Chưa bắt đầu | Sẽ xuất `docs/audits/PERF_RESOURCE_AUDIT.md` & `docs/audits/FRONTEND_UI_AUDIT.md` |
-| **M2** | Offline Mode / Local Testing Profile (Offline UUID v3 chuẩn `OfflinePlayer:<username>`) | Chưa bắt đầu | — |
-| **M3** | Gỡ bỏ ads, promo hosting, ad webview và telemetry không cần thiết; giữ Modrinth API v2 & Mojang API | Chưa bắt đầu | — |
-| **M4** | Tắt hoàn toàn Auto-Updater gốc (Phương án A) | Chưa bắt đầu | — |
-| **M5** | Triển khai tối ưu hiệu năng & tài nguyên (theo báo cáo Agent 1, tối ưu cho máy 8GB RAM) | Chưa bắt đầu | — |
-| **M6** | Tái thiết kế Front-end, tách lớp IPC/API và dọn tài sản thương hiệu Modrinth theo `COPYING.md` | Chưa bắt đầu | — |
-| **M7** | Kiểm thử tích hợp server local (`online-mode=false`), benchmark Before/After và đóng gói | Chưa bắt đầu | — |
+| Milestone | Phạm vi                                                                                             | Trạng thái   | Kiểm chứng thực tế                                                                                                                                                                                      |
+| :-------- | :-------------------------------------------------------------------------------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **M0**    | Toolchain, merge upstream `40db6f5`, cô lập định danh, baseline build/test, `README.md`             | **Hoàn tất** | `pnpm install`, `@modrinth/app-frontend` build, `cargo clippy` (`theseus` + `theseus_gui`), `cargo test -p theseus --lib` (`73 passed; 0 failed`)                                                       |
+| **M1**    | Kiểm toán song song chuyên sâu (Agent 1: Hiệu năng & Tài nguyên; Agent 2: Kiến trúc UI/UX)          | **Hoàn tất** | Đã xác minh đường dẫn mã nguồn & xuất [`PERF_RESOURCE_AUDIT.md`](docs/audits/PERF_RESOURCE_AUDIT.md) và [`FRONTEND_UI_AUDIT.md`](docs/audits/FRONTEND_UI_AUDIT.md) (read-only, không bịa số đo runtime) |
+| **M2**    | Offline Mode / Local Testing Profile (Offline UUID v3 chuẩn `OfflinePlayer:<username>`)             | Chưa bắt đầu | —                                                                                                                                                                                                       |
+| **M3**    | Gỡ bỏ ads, promo hosting, ad webview và telemetry không cần thiết; giữ Modrinth API v2 & Mojang API | Chưa bắt đầu | —                                                                                                                                                                                                       |
+| **M4**    | Tắt hoàn toàn Auto-Updater gốc (Phương án A)                                                        | Chưa bắt đầu | —                                                                                                                                                                                                       |
+| **M5**    | Triển khai tối ưu hiệu năng & tài nguyên (theo báo cáo Agent 1, tối ưu cho máy 8GB RAM)             | Chưa bắt đầu | —                                                                                                                                                                                                       |
+| **M6**    | Tái thiết kế Front-end, tách lớp IPC/API và dọn tài sản thương hiệu Modrinth theo `COPYING.md`      | Chưa bắt đầu | —                                                                                                                                                                                                       |
+| **M7**    | Kiểm thử tích hợp server local (`online-mode=false`), benchmark Before/After và đóng gói            | Chưa bắt đầu | —                                                                                                                                                                                                       |
 
 ## Thay đổi đã thực hiện ở Milestone 0
 
@@ -35,6 +35,7 @@ Bản fork tùy biến từ mã nguồn mở **Modrinth App** (`modrinth/code` �
 ## Môi trường & Kiểm chứng cục bộ (Windows, 2026)
 
 ### Phiên bản công cụ đã xác minh
+
 - **Node.js:** `v22.23.4` (lưu ý `package.json` khai báo `engines.node >= 24.15.0`, nhưng `pnpm install` và build `@modrinth/app-frontend` đã chạy pass trên Node 22)
 - **pnpm:** `12.11.2` (qua global `12.30.1`)
 - **Rust:** `rustup 1.29.3`, toolchain `1.95.0-x86_64-pc-windows-msvc` (tự động cài theo ghim của workspace)
@@ -56,6 +57,7 @@ cargo test -p theseus --lib
 ```
 
 ### Kết quả kiểm chứng Baseline (Milestone 0)
+
 - `pnpm install`: `exit code 0` (`4m 1.5s`, 12 workspace projects; có log lỗi không chặn tiến trình khi `apps/frontend postinstall` gọi API thiếu key — không ảnh hưởng `@modrinth/app-frontend`).
 - `pnpm -w i18n:coverage && pnpm turbo run build --filter=@modrinth/app-frontend`: `exit code 0` (`58.57s`, `3/3 tasks`, bao gồm `vue-tsc --noEmit` và `vite build` 4599 modules).
 - `SQLX_OFFLINE=true cargo clippy -p theseus -p theseus_gui --all-targets`: `exit code 0` (`653.5s` lần build đầu gồm Gradle; có các warning sẵn có của upstream, 0 lỗi).
