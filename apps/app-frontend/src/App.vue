@@ -50,7 +50,6 @@ import {
 	TeleportOverflowMenu,
 	TooltipDirective,
 	useDebugLogger,
-	useFormatBytes,
 	useHostingIntercom,
 	UserRoleIcon,
 	useVIntl,
@@ -158,35 +157,15 @@ import { syncedPackQueryOptions } from '@/helpers/synced-packs'
 import { hasActivePride26Midas, hasMidasBadge } from '@/helpers/user-campaigns.ts'
 import { get_user_preferences } from '@/helpers/user-preferences.ts'
 import { parse_modrinth_user_link } from '@/helpers/users'
-import {
-	areUpdatesEnabled,
-	enqueueUpdateForInstallation,
-	getOS,
-	getUpdateSize,
-	isDev,
-	isNetworkMetered,
-	setRestartAfterPendingUpdate,
-} from '@/helpers/utils.js'
+import { getOS, isDev } from '@/helpers/utils.js'
 import i18n, { setLocale } from '@/i18n.config'
 import { createFileDownload } from '@/platform/adapters/file-download'
 import { createIconCache } from '@/platform/adapters/icon-cache'
 import { startJoinServer, startJoinSingleplayerWorld } from '@/platform/app-lib/worlds/commands'
 import { createAppClient } from '@/platform/modrinth-client'
-import {
-	appUpdateState,
-	downloadAvailableAppUpdate,
-	getNextAppUpdatePopupTime,
-	installAvailableAppUpdate,
-	markAppUpdateActionable,
-	markAppUpdatePopupShown,
-	openAppUpdateChangelog,
-	setAppUpdateActions,
-} from '@/providers/app-update.ts'
+import { appUpdateState } from '@/providers/app-update.ts'
 import { createContentInstall, provideContentInstall } from '@/providers/content-install'
-import {
-	provideAppUpdateDownloadProgress,
-	subscribeToDownloadProgress,
-} from '@/providers/download-progress.ts'
+import { provideAppUpdateDownloadProgress } from '@/providers/download-progress.ts'
 import { createServerInstall, provideServerInstall } from '@/providers/server-install'
 import { setupProviders } from '@/providers/setup'
 import { setupAppEventsProvider } from '@/providers/setup/app-events'
@@ -499,13 +478,9 @@ onUnmounted(async () => {
 	document.querySelector('body').removeEventListener('auxclick', handleAuxClick)
 	document.querySelector('body').removeEventListener('contextmenu', handleContextMenu)
 	unlistenEditMenu?.()
-	clearDelayedUpdatePopup()
-
-	await unlistenUpdateDownload?.()
 })
 
 const { formatMessage } = useVIntl()
-const formatBytes = useFormatBytes()
 
 const messages = defineMessages({
 	warning: { id: 'app.notification.warning', defaultMessage: 'Warning' },
@@ -1407,308 +1382,13 @@ const appUpdateDownload = {
 	progress: appUpdateState.progress,
 	version: ref(),
 }
-let unlistenUpdateDownload
-
-const {
-	metered,
-	finishedDownloading,
-	downloading,
-	restarting,
-	availableUpdate,
-	updateSize,
-	updatesEnabled,
-} = appUpdateState
-let delayedUpdatePopupTimeout = null
-
-const updatePopupMessages = defineMessages({
-	updateAvailable: {
-		id: 'app.update-popup.title',
-		defaultMessage: 'Update available',
-	},
-	downloadComplete: {
-		id: 'app.update-popup.download-complete',
-		defaultMessage: 'Download complete',
-	},
-	meteredBody: {
-		id: 'app.update-popup.body.metered',
-		defaultMessage: `Modrinth App v{version} is available now! Since you're on a metered network, we didn't automatically download it.`,
-	},
-	downloadedBody: {
-		id: 'app.update-popup.body.download-complete',
-		defaultMessage: `Modrinth App v{version} has finished downloading. Reload to update now, or automatically when you close Modrinth App.`,
-	},
-	linuxBody: {
-		id: 'app.update-popup.body.linux',
-		defaultMessage:
-			'Modrinth App v{version} is available. Use your package manager to update for the latest features and fixes!',
-	},
-	reload: {
-		id: 'app.update-popup.reload',
-		defaultMessage: 'Reload to update',
-	},
-	download: {
-		id: 'app.update-popup.download',
-		defaultMessage: 'Download ({size})',
-	},
-	changelog: {
-		id: 'app.update-popup.changelog',
-		defaultMessage: 'Changelog',
-	},
-})
-
-function clearDelayedUpdatePopup() {
-	if (delayedUpdatePopupTimeout !== null) {
-		clearTimeout(delayedUpdatePopupTimeout)
-		delayedUpdatePopupTimeout = null
-	}
-}
-
-function getCurrentUpdatePromptStage() {
-	return finishedDownloading.value ? 'downloaded' : 'available'
-}
-
-function scheduleDelayedUpdatePopup() {
-	clearDelayedUpdatePopup()
-
-	const version = availableUpdate.value?.version
-	if (!version) {
-		return
-	}
-
-	const nextPopupTime = getNextAppUpdatePopupTime(version, getCurrentUpdatePromptStage())
-	if (nextPopupTime === null) {
-		return
-	}
-
-	const delay = nextPopupTime - Date.now()
-	if (delay <= 0) {
-		showDelayedUpdatePopup()
-		return
-	}
-
-	delayedUpdatePopupTimeout = setTimeout(showDelayedUpdatePopup, Math.min(delay, 2_147_483_647))
-}
-
-function showDelayedUpdatePopup() {
-	const update = availableUpdate.value
-	if (!update) {
-		return
-	}
-
-	const stage = getCurrentUpdatePromptStage()
-	const nextPopupTime = getNextAppUpdatePopupTime(update.version, stage)
-	if (nextPopupTime === null) {
-		return
-	}
-
-	if (Date.now() < nextPopupTime) {
-		scheduleDelayedUpdatePopup()
-		return
-	}
-
-	if (metered.value && !finishedDownloading.value) {
-		addPopupNotification({
-			contentType: 'standard',
-			title: formatMessage(updatePopupMessages.updateAvailable),
-			text: formatMessage(updatePopupMessages.meteredBody, { version: update.version }),
-			type: 'info',
-			autoCloseMs: null,
-			buttons: [
-				{
-					label: formatMessage(updatePopupMessages.download, {
-						size: formatBytes(updateSize.value ?? 0),
-					}),
-					action: () => downloadAvailableAppUpdate(),
-					color: 'brand',
-				},
-				{
-					label: formatMessage(updatePopupMessages.changelog),
-					action: () => openAppUpdateChangelog(),
-					keepOpen: true,
-				},
-			],
-		})
-	} else if (finishedDownloading.value) {
-		addPopupNotification({
-			contentType: 'standard',
-			title: formatMessage(updatePopupMessages.downloadComplete),
-			text: formatMessage(updatePopupMessages.downloadedBody, {
-				version: update.version,
-			}),
-			type: 'success',
-			autoCloseMs: null,
-			buttons: [
-				{
-					label: formatMessage(updatePopupMessages.reload),
-					action: () => installAvailableAppUpdate(),
-					color: 'brand',
-				},
-				{
-					label: formatMessage(updatePopupMessages.changelog),
-					action: () => openAppUpdateChangelog(),
-					keepOpen: true,
-				},
-			],
-		})
-	} else {
-		scheduleDelayedUpdatePopup()
-		return
-	}
-
-	markAppUpdatePopupShown(update.version, stage)
-}
+appUpdateState.updatesEnabled.value = false
+appUpdateState.availableUpdate.value = null
 
 async function checkUpdates() {
-	if (!(await areUpdatesEnabled())) {
-		console.log('Skipping update check as updates are disabled in this build or environment')
-		updatesEnabled.value = false
-
-		if (os.value === 'Linux' && !isDevEnvironment.value) {
-			checkLinuxUpdates()
-			setInterval(checkLinuxUpdates, 5 * 60 * 1000)
-		}
-		return
-	}
-
-	async function performCheck() {
-		const update = await invoke('plugin:updater|check')
-		if (!update) {
-			console.log('No update available')
-			return
-		}
-
-		const isExistingUpdate = update.version === availableUpdate.value?.version
-
-		if (isExistingUpdate) {
-			console.log('Update is already known')
-			scheduleDelayedUpdatePopup()
-			return
-		}
-
-		appUpdateDownload.progress.value = 0
-		finishedDownloading.value = false
-		downloading.value = false
-		updateSize.value = null
-		availableUpdate.value = update
-
-		console.log(`Update ${update.version} is available.`)
-
-		metered.value = await isNetworkMetered()
-		if (!metered.value) {
-			console.log('Starting download of update')
-			downloadUpdate(update)
-		} else {
-			console.log(`Metered connection detected, not auto-downloading update.`)
-			markAppUpdateActionable(update.version)
-			scheduleDelayedUpdatePopup()
-		}
-
-		getUpdateSize(update.rid).then((size) => (updateSize.value = size))
-	}
-
-	await performCheck()
-	setTimeout(
-		() => {
-			checkUpdates()
-		},
-		5 /* min */ * 60 /* sec */ * 1000 /* ms */,
-	)
+	appUpdateState.updatesEnabled.value = false
+	appUpdateState.availableUpdate.value = null
 }
-
-async function checkLinuxUpdates() {
-	try {
-		const [response, currentVersion] = await Promise.all([
-			fetch('https://launcher-files.modrinth.com/updates.json'),
-			getVersion(),
-		])
-		const updates = await response.json()
-		const latestVersion = updates?.version
-
-		if (latestVersion && latestVersion !== currentVersion) {
-			markAppUpdateActionable(latestVersion)
-			const nextPopupTime = getNextAppUpdatePopupTime(latestVersion)
-			if (nextPopupTime !== null && Date.now() >= nextPopupTime) {
-				addPopupNotification({
-					contentType: 'standard',
-					title: formatMessage(updatePopupMessages.updateAvailable),
-					text: formatMessage(updatePopupMessages.linuxBody, { version: latestVersion }),
-					type: 'info',
-					autoCloseMs: null,
-				})
-				markAppUpdatePopupShown(latestVersion)
-			}
-		}
-	} catch (e) {
-		console.error('Failed to check for updates:', e)
-	}
-}
-
-async function downloadAvailableUpdate() {
-	return downloadUpdate(availableUpdate.value)
-}
-
-async function downloadUpdate(versionToDownload) {
-	if (!versionToDownload) {
-		handleError(formatMessage(messages.updateDownloadMissingVersion))
-		return
-	}
-
-	if (downloading.value || appUpdateDownload.progress.value !== 0) {
-		console.error(`Update ${versionToDownload.version} already downloading`)
-		return
-	}
-
-	console.log(`Downloading update ${versionToDownload.version}`)
-	downloading.value = true
-
-	try {
-		enqueueUpdateForInstallation(versionToDownload.rid)
-			.then(() => {
-				downloading.value = false
-				finishedDownloading.value = true
-				unlistenUpdateDownload?.()
-				unlistenUpdateDownload = null
-				console.log('Finished downloading!')
-				markAppUpdateActionable(versionToDownload.version, 'downloaded')
-				scheduleDelayedUpdatePopup()
-			})
-			.catch((e) => {
-				downloading.value = false
-				appUpdateDownload.progress.value = 0
-				handleError(e)
-			})
-		unlistenUpdateDownload = await subscribeToDownloadProgress(
-			appEvents,
-			appUpdateDownload,
-			versionToDownload.version,
-		)
-	} catch (e) {
-		downloading.value = false
-		appUpdateDownload.progress.value = 0
-		handleError(e)
-	}
-}
-
-async function installUpdate() {
-	restarting.value = true
-
-	try {
-		await setRestartAfterPendingUpdate(true)
-	} catch (e) {
-		restarting.value = false
-		handleError(e)
-		return
-	}
-	setTimeout(async () => {
-		await handleClose()
-	}, 250)
-}
-
-setAppUpdateActions({
-	download: downloadAvailableUpdate,
-	install: installUpdate,
-	changelog: () => openUrl('https://modrinth.com/news/changelog?filter=app'),
-})
 
 async function openModrinthProjectLinkInApp(parsed) {
 	const { slug, pathSuffix, url } = parsed

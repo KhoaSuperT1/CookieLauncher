@@ -23,7 +23,6 @@ import {
 	defineMessage,
 	defineMessages,
 	injectNotificationManager,
-	ProgressBar,
 	TabbedModal,
 	useVIntl,
 } from '@modrinth/ui'
@@ -51,7 +50,6 @@ import SyncingSettings from '@/features/settings/syncing/syncing-settings.vue'
 import ResourceManagementSettings from '@/features/settings/system/resource-management-settings/index.vue'
 import TroubleshootingSettings from '@/features/settings/system/troubleshooting-settings.vue'
 import { appSettingsKeys, appSettingsQueryOptions, set } from '@/helpers/settings.ts'
-import { injectAppUpdateDownloadProgress } from '@/providers/download-progress.ts'
 
 import { provideAppSettingsModal } from './context'
 
@@ -266,8 +264,6 @@ function showInstanceDefaults(tab: InstanceDefaultsTab): void {
 
 defineExpose({ show, showProfile, showFeatureFlags, showSyncedOptions, showInstanceDefaults })
 
-const { progress, version: downloadingVersion } = injectAppUpdateDownloadProgress()
-
 const { data: appInfo } = useQuery({
 	queryKey: ['app-info'],
 	networkMode: 'always',
@@ -321,7 +317,11 @@ const messages = defineMessages({
 	},
 	appVersion: {
 		id: 'app.settings.app-version',
-		defaultMessage: 'Modrinth App {version}',
+		defaultMessage: 'CookieLauncher {version}',
+	},
+	localBuildNote: {
+		id: 'app.settings.local-build-note',
+		defaultMessage: 'Local custom build (auto-update disabled)',
 	},
 	macos: {
 		id: 'app.settings.operating-system.macos',
@@ -341,12 +341,6 @@ const messages = defineMessages({
 	>
 		<template #footer>
 			<div class="mt-auto text-secondary text-sm">
-				<div v-if="progress > 0 && progress < 1" class="mb-3">
-					<p class="m-0 mb-2">
-						{{ formatMessage(messages.downloading, { version: downloadingVersion }) }}
-					</p>
-					<ProgressBar :progress="progress" />
-				</div>
 				<p v-if="appSettings.devMode" class="text-brand font-semibold m-0 mb-2">
 					{{ formatMessage(developerModeEnabled) }}
 				</p>
@@ -371,6 +365,9 @@ const messages = defineMessages({
 							<span v-if="appInfo.osPlatform === 'macos'">{{ formatMessage(messages.macos) }}</span>
 							<span v-else class="capitalize">{{ appInfo.osPlatform }}</span>
 							{{ appInfo.osVersion }}
+						</p>
+						<p class="m-0 text-xs text-tertiary">
+							{{ formatMessage(messages.localBuildNote) }}
 						</p>
 					</div>
 				</div>

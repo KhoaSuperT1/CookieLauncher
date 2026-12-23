@@ -20,3 +20,14 @@ fn updates_are_disabled() -> Result<()> {
 
 #[tauri::command]
 pub fn remove_enqueued_update() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noop_updater_rejects_update_operations() {
+        assert!(get_update_size().is_err());
+        assert!(enqueue_update_for_installation().is_err());
+    }
+}

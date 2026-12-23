@@ -37,7 +37,7 @@ tauri-plugin-http = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tauri-plugin-os = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }
-tauri-plugin-updater = { workspace = true }
+tauri-plugin-updater = { workspace = true, optional = true }
 tauri-plugin-window-state = { workspace = true }
 tempfile = { workspace = true }
 theseus = { workspace = true, features = ["tauri"] }
@@ -58,9 +58,6 @@ rustls = { workspace = true, features = ["std"] }
 
 [build-dependencies]
 tauri-build = { workspace = true, features = ["codegen"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-tauri-plugin-updater = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
@@ -90,7 +87,7 @@ default = ["custom-protocol"]
 # DO NOT remove this
 custom-protocol = ["tauri/custom-protocol"]
 export-app-events = ["theseus/export-ts"]
-updater = []
+updater = ["dep:tauri-plugin-updater"]
 
 [lints]
 workspace = true

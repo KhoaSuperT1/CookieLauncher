@@ -6,7 +6,6 @@
 
 use anyhow::Context;
 use native_dialog::{DialogBuilder, MessageLevel};
-use std::env;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Listener, Manager};
 use tauri_plugin_fs::FsExt;
@@ -84,8 +83,7 @@ fn is_dev() -> bool {
 
 #[tauri::command]
 fn are_updates_enabled() -> bool {
-    cfg!(feature = "updater")
-        && env::var("MODRINTH_EXTERNAL_UPDATE_PROVIDER").is_err()
+    false
 }
 
 #[cfg(feature = "updater")]
@@ -532,5 +530,10 @@ mod tests {
     #[test]
     fn rustls_process_provider_is_resolvable() {
         let _ = rustls::ClientConfig::builder();
+    }
+
+    #[test]
+    fn updates_are_permanently_disabled() {
+        assert!(!super::are_updates_enabled());
     }
 }
