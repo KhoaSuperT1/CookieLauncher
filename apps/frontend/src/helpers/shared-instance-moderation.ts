@@ -1,0 +1,20 @@
+import { getApiErrorMessage } from '@modrinth/api-client'
+
+export const SHARED_INSTANCE_CONFIG_FILE_TYPES = new Set(['config', 'configs'])
+
+export function getRequestErrorMessage(error: unknown, fallback: string): string {
+	return getApiErrorMessage(error, fallback)
+}
+
+export function sharedInstanceInspectorUrl(ownerId: string, instanceId: string, version?: number) {
+	const params = new URLSearchParams({ instance: instanceId })
+	if (version !== undefined) params.set('version', String(version))
+	return `${window.location.origin}/admin/shared-instances/${encodeURIComponent(ownerId)}?${params.toString()}`
+}
+
+export function formatSharedInstanceLoader(version: { loader?: string; loader_version?: string }) {
+	const loader = version.loader
+		? version.loader.charAt(0).toUpperCase() + version.loader.slice(1)
+		: 'Vanilla'
+	return version.loader_version ? `${loader} ${version.loader_version}` : loader
+}
