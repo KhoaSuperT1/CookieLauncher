@@ -236,6 +236,7 @@ pub fn get_minecraft_arguments(
     access_token: &str,
     username: &str,
     uuid: Uuid,
+    user_type: &str,
     version: &str,
     asset_index_name: &str,
     game_directory: &Path,
@@ -258,6 +259,7 @@ pub fn get_minecraft_arguments(
                     access_token,
                     username,
                     uuid,
+                    user_type,
                     version,
                     asset_index_name,
                     game_directory,
@@ -277,6 +279,7 @@ pub fn get_minecraft_arguments(
                 access_token,
                 username,
                 uuid,
+                user_type,
                 version,
                 asset_index_name,
                 game_directory,
@@ -309,6 +312,7 @@ fn parse_minecraft_argument(
     access_token: &str,
     username: &str,
     uuid: Uuid,
+    user_type: &str,
     version: &str,
     asset_index_name: &str,
     game_directory: &Path,
@@ -328,7 +332,7 @@ fn parse_minecraft_argument(
         .replace("${uuid}", &uuid.simple().to_string())
         .replace("${clientid}", "c4502edb-87c6-40cb-b595-64a280cf8906")
         .replace("${user_properties}", "{}")
-        .replace("${user_type}", "msa")
+        .replace("${user_type}", user_type)
         .replace("${version_name}", version)
         .replace("${assets_index_name}", asset_index_name)
         .replace("${game_directory}", &game_directory.to_string_lossy())
@@ -549,6 +553,84 @@ mod tests {
         }));
         assert!(!parsed.iter().any(|arg| arg == "-cp"));
         assert!(!parsed.iter().any(|arg| arg.contains("${classpath}")));
+
+        Ok(())
+    }
+
+    #[test]
+    fn offline_and_online_minecraft_arguments_set_expected_user_type()
+    -> crate::Result<()> {
+        let game_dir = tempfile::tempdir()?;
+        let assets_dir = tempfile::tempdir()?;
+        let offline_uuid =
+            crate::state::offline_auth::offline_player_uuid("Steve");
+        let legacy_args = "--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type}";
+        let qp_version = QuickPlayVersion {
+            server: QuickPlayServerVersion::Builtin,
+            singleplayer: QuickPlaySingleplayerVersion::Builtin,
+        };
+
+        let offline = get_minecraft_arguments(
+            None,
+            Some(legacy_args),
+            "0",
+            "Steve",
+            offline_uuid,
+            "legacy",
+            "1.21.1",
+            "1.21",
+            game_dir.path(),
+            assets_dir.path(),
+            &VersionType::Release,
+            WindowSize(854, 480),
+            "amd64",
+            &QuickPlayType::None,
+            qp_version,
+        )?;
+        assert_eq!(
+            offline,
+            vec![
+                "--username",
+                "Steve",
+                "--uuid",
+                "5627dd98e6be3c21b8a8e92344183641",
+                "--accessToken",
+                "0",
+                "--userType",
+                "legacy",
+            ]
+        );
+
+        let online = get_minecraft_arguments(
+            None,
+            Some(legacy_args),
+            "msa-token",
+            "Steve",
+            offline_uuid,
+            "msa",
+            "1.21.1",
+            "1.21",
+            game_dir.path(),
+            assets_dir.path(),
+            &VersionType::Release,
+            WindowSize(854, 480),
+            "amd64",
+            &QuickPlayType::None,
+            qp_version,
+        )?;
+        assert_eq!(
+            online,
+            vec![
+                "--username",
+                "Steve",
+                "--uuid",
+                "5627dd98e6be3c21b8a8e92344183641",
+                "--accessToken",
+                "msa-token",
+                "--userType",
+                "msa",
+            ]
+        );
 
         Ok(())
     }

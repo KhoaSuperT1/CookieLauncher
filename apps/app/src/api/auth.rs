@@ -12,6 +12,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             check_reachable,
             login,
+            login_offline,
             remove_user,
             get_default_user,
             set_default_user,
@@ -157,6 +158,11 @@ async fn sign_in<R: Runtime>(
 
     window.close()?;
     Ok(SignInOutcome::TimedOut)
+}
+
+#[tauri::command]
+pub async fn login_offline(username: String) -> Result<Credentials> {
+    Ok(minecraft_auth::login_offline(&username).await?)
 }
 
 #[tauri::command]

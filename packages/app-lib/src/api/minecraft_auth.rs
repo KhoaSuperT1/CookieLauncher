@@ -52,6 +52,41 @@ pub async fn finish_login(
 }
 
 #[tracing::instrument]
+pub async fn login_offline(username: &str) -> crate::Result<Credentials> {
+    let state = State::get().await?;
+    let credentials = Credentials::new_offline(username)?;
+    let existing = Credentials::get_all(&state.pool).await?;
+
+    if existing.iter().any(|entry| {
+        let user = entry.value();
+        user.is_offline
+            && (user.offline_profile.id == credentials.offline_profile.id
+                || user
+                    .offline_profile
+                    .name
+                    .eq_ignore_ascii_case(&credentials.offline_profile.name))
+    }) {
+        return Err(crate::ErrorKind::InputError(format!(
+            "An offline profile named '{}' already exists",
+            credentials.offline_profile.name
+        ))
+        .into());
+    }
+
+    credentials.upsert(&state.pool).await?;
+
+    if let Err(error) =
+        crate::onboarding_checklist::mark_logged_into_minecraft().await
+    {
+        tracing::warn!(
+            "Failed to mark Minecraft login in onboarding checklist: {error}"
+        );
+    }
+
+    Ok(credentials)
+}
+
+#[tracing::instrument]
 pub async fn get_default_user() -> crate::Result<Option<uuid::Uuid>> {
     let state = State::get().await?;
     let user = Credentials::get_default_credential(&state.pool).await?;
@@ -82,14 +117,16 @@ pub async fn remove_user(uuid: uuid::Uuid) -> crate::Result<()> {
     if let Some((uuid, user)) = users.remove(&uuid) {
         Credentials::remove(uuid, &state.pool).await?;
 
-        analytics::add_event(
-            "Generic",
-            AppEventType::MicrosoftSignOut {
-                num_accounts_left: u32::try_from(users.len())
-                    .unwrap_or(u32::MAX),
-                was_active_account: user.active,
-            },
-        );
+        if !user.is_offline {
+            analytics::add_event(
+                "Generic",
+                AppEventType::MicrosoftSignOut {
+                    num_accounts_left: u32::try_from(users.len())
+                        .unwrap_or(u32::MAX),
+                    was_active_account: user.active,
+                },
+            );
+        }
 
         if user.active
             && let Some((_, mut user)) = users.into_iter().next()

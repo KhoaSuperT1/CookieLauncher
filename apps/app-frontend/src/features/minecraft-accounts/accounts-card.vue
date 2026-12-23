@@ -1,46 +1,109 @@
 <template>
-	<div
-		v-if="accounts.length === 0"
-		class="card-surface flex flex-col gap-3 bg-button-bg border-surface-5 rounded-xl p-3 shadow-none"
-	>
-		<span>{{ formatMessage(messages.notSignedIn) }}</span>
-		<Button type="colored" color="brand" :disabled="loginDisabled" @click="login()">
-			<LogInIcon v-if="!loginDisabled" />
-			<SpinnerIcon v-else class="animate-spin" />
-			{{ formatMessage(messages.signInToMinecraft) }}
-		</Button>
+	<div class="flex flex-col gap-2">
+		<div
+			v-if="accounts.length === 0"
+			class="card-surface flex flex-col gap-3 bg-button-bg border-surface-5 rounded-xl p-3 shadow-none"
+		>
+			<span>{{ formatMessage(messages.notSignedIn) }}</span>
+			<Button type="colored" color="brand" :disabled="loginDisabled" @click="login()">
+				<LogInIcon v-if="!loginDisabled" />
+				<SpinnerIcon v-else class="animate-spin" />
+				{{ formatMessage(messages.signInToMinecraft) }}
+			</Button>
+			<Button
+				v-if="!showOfflineForm"
+				type="outlined"
+				:disabled="loginDisabled"
+				@click="openOfflineForm"
+			>
+				<PlusIcon />
+				{{ formatMessage(messages.addOfflineProfile) }}
+			</Button>
+		</div>
+		<TeleportOverflowMenu
+			v-else
+			:label="formatMessage(commonMessages.switchAccountButton)"
+			:options="menuOptions"
+			:icon-only="false"
+			type="quiet"
+			placement="bottom"
+			match-trigger-width
+			class="card-surface !h-auto w-full !justify-start gap-2 rounded-xl !border border-surface-5 !bg-button-bg !px-3 !py-2 text-left shadow-none"
+			@open="open = true"
+			@close="open = false"
+		>
+			<Avatar size="36px" :src="selectedAccount ? avatarUrl : STEVE_HEAD" />
+			<span class="flex w-full min-w-0 flex-col items-start">
+				<span class="w-full truncate text-left text-contrast">{{
+					selectedAccount ? selectedAccount.profile.name : formatMessage(messages.selectAccount)
+				}}</span>
+				<span class="flex items-center gap-1.5 text-xs font-normal text-secondary">
+					<span>{{
+						selectedAccount?.is_offline
+							? formatMessage(messages.offlineAccount)
+							: formatMessage(messages.minecraftAccount)
+					}}</span>
+					<span
+						v-if="selectedAccount?.is_offline"
+						class="rounded bg-brand-highlight px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand"
+					>
+						LOCAL
+					</span>
+				</span>
+			</span>
+			<ChevronDownIcon
+				class="ml-auto shrink-0 text-secondary transition-transform duration-150"
+				:class="{ 'rotate-180': open }"
+				aria-hidden="true"
+			/>
+			<template v-for="account in accounts" :key="account.profile.id" #[accountOptionId(account)]>
+				<Avatar :src="getAccountAvatarUrl(account)" size="24px" />
+				<span class="truncate">{{ account.profile.name }}</span>
+				<span
+					v-if="account.is_offline"
+					class="ml-auto shrink-0 rounded bg-brand-highlight px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand"
+				>
+					OFFLINE
+				</span>
+			</template>
+		</TeleportOverflowMenu>
+
+		<form
+			v-if="showOfflineForm"
+			class="card-surface flex flex-col gap-2 rounded-xl border border-surface-5 bg-button-bg p-3 shadow-none"
+			@submit.prevent="submitOfflineProfile"
+		>
+			<label class="text-xs font-semibold text-contrast" for="offline-username-input">
+				{{ formatMessage(messages.offlineUsernameLabel) }}
+			</label>
+			<input
+				id="offline-username-input"
+				v-model="offlineUsername"
+				type="text"
+				maxlength="16"
+				autocomplete="off"
+				spellcheck="false"
+				:placeholder="formatMessage(messages.offlineUsernamePlaceholder)"
+				class="w-full rounded-lg border border-surface-5 bg-bg px-2.5 py-1.5 text-sm text-contrast outline-none focus:border-brand"
+			/>
+			<p v-if="offlineError" class="m-0 text-xs text-red">{{ offlineError }}</p>
+			<div class="flex items-center justify-end gap-2">
+				<Button type="quiet" size="sm" @click="closeOfflineForm">
+					{{ formatMessage(messages.cancel) }}
+				</Button>
+				<Button
+					type="colored"
+					color="brand"
+					size="sm"
+					:disabled="offlineSubmitting"
+					native-type="submit"
+				>
+					<SpinnerIcon v-if="offlineSubmitting" class="animate-spin" />
+					{{ formatMessage(messages.createOfflineProfile) }}
+				</Button>
+			</div>
+		</form>
 	</div>
-	<TeleportOverflowMenu
-		v-else
-		:label="formatMessage(commonMessages.switchAccountButton)"
-		:options="menuOptions"
-		:icon-only="false"
-		type="quiet"
-		placement="bottom"
-		match-trigger-width
-		class="card-surface !h-auto w-full !justify-start gap-2 rounded-xl !border border-surface-5 !bg-button-bg !px-3 !py-2 text-left shadow-none"
-		@open="open = true"
-		@close="open = false"
-	>
-		<Avatar size="36px" :src="selectedAccount ? avatarUrl : STEVE_HEAD" />
-		<span class="flex w-full min-w-0 flex-col items-start">
-			<span class="w-full truncate text-left text-contrast">{{
-				selectedAccount ? selectedAccount.profile.name : formatMessage(messages.selectAccount)
-			}}</span>
-			<span class="text-xs font-normal text-secondary">{{
-				formatMessage(messages.minecraftAccount)
-			}}</span>
-		</span>
-		<ChevronDownIcon
-			class="ml-auto shrink-0 text-secondary transition-transform duration-150"
-			:class="{ 'rotate-180': open }"
-			aria-hidden="true"
-		/>
-		<template v-for="account in accounts" :key="account.profile.id" #[accountOptionId(account)]>
-			<Avatar :src="getAccountAvatarUrl(account)" size="24px" />
-			<span class="truncate">{{ account.profile.name }}</span>
-		</template>
-	</TeleportOverflowMenu>
 </template>
 
 <script setup lang="ts">
@@ -60,15 +123,17 @@ import { computed, onUnmounted, ref } from 'vue'
 
 import { useAppEvent } from '@/composables/use-app-event'
 import { handleSevereError } from '@/composables/use-error.js'
-import {
-	get_default_user,
-	login as login_flow,
-	remove_user,
-	set_default_user,
-	users,
-} from '@/helpers/auth'
 import type { Skin } from '@/helpers/skins'
 import { get_available_skins } from '@/helpers/skins'
+import {
+	getDefaultUser,
+	getUsers,
+	loginMicrosoft,
+	loginOffline,
+	type MinecraftCredential,
+	removeUser,
+	setDefaultUser,
+} from '@/platform/app-lib/auth/commands'
 import { renderSkinHead } from '@/platform/app-lib/skins/commands'
 
 const { formatMessage } = useVIntl()
@@ -78,17 +143,15 @@ const emit = defineEmits<{
 	change: []
 }>()
 
-type MinecraftCredential = {
-	profile: {
-		id: string
-		name: string
-	}
-}
-
 const STEVE_HEAD = 'https://launcher-files.modrinth.com/assets/steve_head.png'
+const OFFLINE_USERNAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/
 
 const accounts: Ref<MinecraftCredential[]> = ref([])
 const open = ref(false)
+const showOfflineForm = ref(false)
+const offlineUsername = ref('')
+const offlineError = ref('')
+const offlineSubmitting = ref(false)
 
 const loginDisabled = ref(false)
 const defaultUser = ref<string | undefined>()
@@ -111,15 +174,19 @@ onUnmounted(() => {
 })
 
 async function refreshAccounts() {
-	defaultUser.value = await get_default_user().catch(handleError)
-	const userList = await users().catch(handleError)
+	defaultUser.value = await getDefaultUser().catch(handleError)
+	const userList = await getUsers().catch(handleError)
 	accounts.value = Array.isArray(userList) ? [...userList] : []
 	accounts.value.sort((a, b) => (a.profile?.name ?? '').localeCompare(b.profile?.name ?? ''))
 }
 
-/** Fetching skins can wait on Mojang for a long time when offline, so the card never blocks on it. */
 async function refreshEquippedSkin() {
 	const request = ++skinRequest
+	if (!selectedAccount.value || selectedAccount.value.is_offline) {
+		equippedSkin.value = null
+		void updateHeadUrl(null)
+		return
+	}
 	try {
 		const skins = await get_available_skins()
 		if (request !== skinRequest) return
@@ -153,6 +220,36 @@ function setLoginDisabled(value: boolean) {
 	loginDisabled.value = value
 }
 
+function openOfflineForm() {
+	offlineError.value = ''
+	showOfflineForm.value = true
+}
+
+function closeOfflineForm() {
+	showOfflineForm.value = false
+	offlineUsername.value = ''
+	offlineError.value = ''
+}
+
+async function submitOfflineProfile() {
+	const trimmed = offlineUsername.value.trim()
+	if (!OFFLINE_USERNAME_PATTERN.test(trimmed)) {
+		offlineError.value = formatMessage(messages.invalidOfflineUsername)
+		return
+	}
+	offlineError.value = ''
+	offlineSubmitting.value = true
+	try {
+		const created = await loginOffline(trimmed)
+		closeOfflineForm()
+		await setAccount(created)
+	} catch (error) {
+		offlineError.value = error instanceof Error ? error.message : String(error)
+	} finally {
+		offlineSubmitting.value = false
+	}
+}
+
 defineExpose({
 	refreshValues,
 	setEquippedSkin,
@@ -169,6 +266,9 @@ const selectedAccount = computed(() =>
 )
 
 const avatarUrl = computed(() => {
+	if (selectedAccount.value?.is_offline) {
+		return STEVE_HEAD
+	}
 	if (equippedSkin.value?.texture_key) {
 		const cachedUrl = equippedHeadUrl.value
 		if (cachedUrl) {
@@ -213,9 +313,19 @@ const menuOptions = computed<ButtonMenuOption[]>(() => [
 		disabled: loginDisabled.value,
 		action: () => void login(),
 	},
+	{
+		id: 'add-offline-profile',
+		label: formatMessage(messages.addOfflineProfile),
+		icon: PlusIcon,
+		disabled: loginDisabled.value,
+		action: () => openOfflineForm(),
+	},
 ])
 
 function getAccountAvatarUrl(account: MinecraftCredential) {
+	if (account.is_offline) {
+		return STEVE_HEAD
+	}
 	if (
 		account.profile.id === selectedAccount.value?.profile?.id &&
 		equippedSkin.value?.texture_key
@@ -230,14 +340,14 @@ function getAccountAvatarUrl(account: MinecraftCredential) {
 
 async function setAccount(account: MinecraftCredential) {
 	defaultUser.value = account.profile.id
-	await set_default_user(account.profile.id).catch(handleError)
+	await setDefaultUser(account.profile.id).catch(handleError)
 	await refreshValues()
 	emit('change')
 }
 
 async function login() {
 	loginDisabled.value = true
-	const loggedIn = await login_flow().catch(handleSevereError)
+	const loggedIn = await loginMicrosoft().catch(handleSevereError)
 
 	if (loggedIn) {
 		await setAccount(loggedIn)
@@ -247,7 +357,7 @@ async function login() {
 }
 
 async function logout(id: string) {
-	await remove_user(id).catch(handleError)
+	await removeUser(id).catch(handleError)
 	await refreshValues()
 	if (!selectedAccount.value && accounts.value.length > 0) {
 		await setAccount(accounts.value[0])
@@ -271,6 +381,10 @@ const messages = defineMessages({
 		id: 'minecraft-account.add-account',
 		defaultMessage: 'Add account',
 	},
+	addOfflineProfile: {
+		id: 'minecraft-account.add-offline-profile',
+		defaultMessage: 'Add offline profile',
+	},
 	removeAccount: {
 		id: 'minecraft-account.remove-account',
 		defaultMessage: 'Remove account',
@@ -282,6 +396,30 @@ const messages = defineMessages({
 	minecraftAccount: {
 		id: 'minecraft-account.label',
 		defaultMessage: 'Minecraft account',
+	},
+	offlineAccount: {
+		id: 'minecraft-account.offline-label',
+		defaultMessage: 'Local offline profile',
+	},
+	offlineUsernameLabel: {
+		id: 'minecraft-account.offline-username-label',
+		defaultMessage: 'Offline username (3–16 chars)',
+	},
+	offlineUsernamePlaceholder: {
+		id: 'minecraft-account.offline-username-placeholder',
+		defaultMessage: 'e.g. DevPlayer',
+	},
+	invalidOfflineUsername: {
+		id: 'minecraft-account.offline-username-invalid',
+		defaultMessage: 'Use 3–16 ASCII letters, numbers, or underscores.',
+	},
+	createOfflineProfile: {
+		id: 'minecraft-account.create-offline-profile',
+		defaultMessage: 'Create profile',
+	},
+	cancel: {
+		id: 'minecraft-account.cancel',
+		defaultMessage: 'Cancel',
 	},
 	signInToMinecraft: {
 		id: 'minecraft-account.sign-in',

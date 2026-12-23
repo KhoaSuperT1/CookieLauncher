@@ -52,6 +52,31 @@
 					{{ formatMessage(messages.getMinecraft) }}
 				</a>
 			</p>
+			<form
+				class="flex flex-col gap-2 rounded-xl border border-surface-5 bg-button-bg p-3"
+				@submit.prevent="createOffline"
+			>
+				<label class="text-xs font-semibold text-contrast" for="modal-offline-username">
+					{{ formatMessage(messages.offlineHeader) }}
+				</label>
+				<div class="flex items-center gap-2">
+					<input
+						id="modal-offline-username"
+						v-model="offlineUsername"
+						type="text"
+						maxlength="16"
+						autocomplete="off"
+						spellcheck="false"
+						:placeholder="formatMessage(messages.offlinePlaceholder)"
+						class="min-w-0 flex-1 rounded-lg border border-surface-5 bg-bg px-2.5 py-1.5 text-sm text-contrast outline-none focus:border-brand"
+					/>
+					<Button type="outlined" :disabled="loadingOffline" native-type="submit">
+						<SpinnerIcon v-if="loadingOffline" class="animate-spin" />
+						{{ formatMessage(messages.offlineCreate) }}
+					</Button>
+				</div>
+				<p v-if="offlineError" class="m-0 text-xs text-red">{{ offlineError }}</p>
+			</form>
 		</div>
 	</NewModal>
 </template>
@@ -64,7 +89,7 @@ import { ref } from 'vue'
 import steveImage from '@/assets/steve-look-up-left.webp'
 import { handleSevereError } from '@/composables/use-error.js'
 import { injectMinecraftAccounts } from '@/features/minecraft-accounts/context'
-import { login as loginFlow, set_default_user } from '@/helpers/auth.js'
+import { loginMicrosoft, loginOffline, setDefaultUser } from '@/platform/app-lib/auth/commands'
 
 const { formatMessage } = useVIntl()
 const minecraftAccounts = injectMinecraftAccounts()
@@ -99,12 +124,33 @@ const messages = defineMessages({
 		id: 'minecraft-required.get-minecraft',
 		defaultMessage: 'Get Minecraft',
 	},
+	offlineHeader: {
+		id: 'minecraft-required.offline-header',
+		defaultMessage: 'Or use a local / offline testing profile (online-mode=false)',
+	},
+	offlinePlaceholder: {
+		id: 'minecraft-required.offline-placeholder',
+		defaultMessage: 'Username (3–16 chars)',
+	},
+	offlineCreate: {
+		id: 'minecraft-required.offline-create',
+		defaultMessage: 'Use Offline',
+	},
+	invalidOfflineUsername: {
+		id: 'minecraft-required.offline-invalid',
+		defaultMessage: 'Use 3–16 ASCII letters, numbers, or underscores.',
+	},
 })
 
+const OFFLINE_USERNAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/
 const modal = ref<InstanceType<typeof NewModal>>()
 const loadingSignIn = ref(false)
+const offlineUsername = ref('')
+const offlineError = ref('')
+const loadingOffline = ref(false)
 
 function show() {
+	offlineError.value = ''
 	modal.value?.show()
 }
 
@@ -112,16 +158,38 @@ async function signIn() {
 	loadingSignIn.value = true
 
 	try {
-		const loggedIn = await loginFlow()
+		const loggedIn = await loginMicrosoft()
 		if (!loggedIn) return
 
-		await set_default_user(loggedIn.profile.id)
+		await setDefaultUser(loggedIn.profile.id)
 		await minecraftAccounts.value?.refreshValues()
 		modal.value?.hide()
 	} catch (error) {
 		handleSevereError(error)
 	} finally {
 		loadingSignIn.value = false
+	}
+}
+
+async function createOffline() {
+	const trimmed = offlineUsername.value.trim()
+	if (!OFFLINE_USERNAME_PATTERN.test(trimmed)) {
+		offlineError.value = formatMessage(messages.invalidOfflineUsername)
+		return
+	}
+	offlineError.value = ''
+	loadingOffline.value = true
+
+	try {
+		const created = await loginOffline(trimmed)
+		await setDefaultUser(created.profile.id)
+		await minecraftAccounts.value?.refreshValues()
+		offlineUsername.value = ''
+		modal.value?.hide()
+	} catch (error) {
+		offlineError.value = error instanceof Error ? error.message : String(error)
+	} finally {
+		loadingOffline.value = false
 	}
 }
 

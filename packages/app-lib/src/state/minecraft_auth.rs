@@ -1,11 +1,13 @@
 use crate::ErrorKind;
+use crate::state::offline_auth::{
+    offline_player_uuid, validate_offline_username,
+};
 use crate::util::fetch::INSECURE_REQWEST_CLIENT;
 use anyhow::Context;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use dashmap::DashMap;
-use futures::TryStreamExt;
 use heck::ToTitleCase;
 use modrinth_app_analytics_sdk::types::enums::{
     MinecraftAuthErrorCode, MinecraftAuthStep as AnalyticsAuthStep,
@@ -22,6 +24,7 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 use sha2::Digest;
+use sqlx::Row;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
@@ -339,6 +342,7 @@ pub async fn login_finish(
         expires: oauth_token.date
             + Duration::seconds(oauth_token.value.expires_in as i64),
         active: true,
+        is_offline: false,
     };
 
     // During login, we need to fetch the online profile at least once to get the
@@ -374,6 +378,8 @@ pub struct Credentials {
     pub refresh_token: String,
     pub expires: DateTime<Utc>,
     pub active: bool,
+    #[serde(default)]
+    pub is_offline: bool,
 }
 
 /// An entry in the player profile cache, keyed by player UUID.
@@ -457,12 +463,32 @@ fn needs_refresh(expires: DateTime<Utc>) -> bool {
 }
 
 impl Credentials {
+    pub fn new_offline(username: &str) -> crate::Result<Self> {
+        let valid_username = validate_offline_username(username)?;
+        let id = offline_player_uuid(valid_username);
+        Ok(Self {
+            offline_profile: MinecraftProfile {
+                id,
+                name: valid_username.to_string(),
+                ..MinecraftProfile::default()
+            },
+            access_token: "0".to_string(),
+            refresh_token: String::new(),
+            expires: Utc::now() + Duration::days(365 * 100),
+            active: true,
+            is_offline: true,
+        })
+    }
+
     /// Refreshes the authentication tokens for this user if they are expired, or
     /// very close to expiration.
     async fn refresh(
         &mut self,
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
     ) -> crate::Result<()> {
+        if self.is_offline {
+            return Ok(());
+        }
         if !needs_refresh(self.expires) {
             return Ok(());
         }
@@ -590,6 +616,9 @@ impl Credentials {
         &self,
         cache_intent: OnlineProfileCacheIntent,
     ) -> Option<Arc<MinecraftProfile>> {
+        if self.is_offline {
+            return None;
+        }
         let max_age = cache_intent.max_age();
         let stale_profile = {
             let mut profile_cache = PROFILE_CACHE.lock().await;
@@ -751,34 +780,41 @@ impl Credentials {
     pub async fn get_active(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
     ) -> crate::Result<Option<Self>> {
-        let res = sqlx::query!(
+        let res = sqlx::query(
             "
             SELECT
-                uuid, active, username, access_token, refresh_token, expires
+                uuid, active, username, access_token, refresh_token, expires, is_offline
             FROM minecraft_users
             WHERE active = TRUE
-            "
+            ",
         )
         .fetch_optional(exec)
         .await?;
 
         Ok(match res {
             Some(x) => {
-                let credentials = Self {
+                let uuid_str: String = x.try_get("uuid")?;
+                let active: i64 = x.try_get("active")?;
+                let username: String = x.try_get("username")?;
+                let access_token: String = x.try_get("access_token")?;
+                let refresh_token: String = x.try_get("refresh_token")?;
+                let expires: i64 = x.try_get("expires")?;
+                let is_offline: i64 = x.try_get("is_offline")?;
+                Some(Self {
                     offline_profile: MinecraftProfile {
-                        id: Uuid::parse_str(&x.uuid).unwrap_or_default(),
-                        name: x.username,
+                        id: Uuid::parse_str(&uuid_str).unwrap_or_default(),
+                        name: username,
                         ..MinecraftProfile::default()
                     },
-                    access_token: x.access_token,
-                    refresh_token: x.refresh_token,
+                    access_token,
+                    refresh_token,
                     expires: Utc
-                        .timestamp_opt(x.expires, 0)
+                        .timestamp_opt(expires, 0)
                         .single()
                         .unwrap_or_else(Utc::now),
-                    active: x.active == 1,
-                };
-                Some(credentials)
+                    active: active == 1,
+                    is_offline: is_offline == 1,
+                })
             }
             None => None,
         })
@@ -787,41 +823,48 @@ impl Credentials {
     pub async fn get_all(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
     ) -> crate::Result<DashMap<Uuid, Self>> {
-        let res = sqlx::query!(
+        let rows = sqlx::query(
             "
             SELECT
-                uuid, active, username, access_token, refresh_token, expires
+                uuid, active, username, access_token, refresh_token, expires, is_offline
             FROM minecraft_users
-            "
+            ",
         )
-        .fetch(exec)
-        .try_fold(DashMap::new(), |acc, x| {
-            let uuid = Uuid::parse_str(&x.uuid).unwrap_or_default();
+        .fetch_all(exec)
+        .await?;
+
+        let acc = DashMap::new();
+        for x in rows {
+            let uuid_str: String = x.try_get("uuid")?;
+            let active: i64 = x.try_get("active")?;
+            let username: String = x.try_get("username")?;
+            let access_token: String = x.try_get("access_token")?;
+            let refresh_token: String = x.try_get("refresh_token")?;
+            let expires: i64 = x.try_get("expires")?;
+            let is_offline: i64 = x.try_get("is_offline")?;
+            let uuid = Uuid::parse_str(&uuid_str).unwrap_or_default();
             let mut credentials = Self {
                 offline_profile: MinecraftProfile {
                     id: uuid,
-                    name: x.username,
+                    name: username,
                     ..MinecraftProfile::default()
                 },
-                access_token: x.access_token,
-                refresh_token: x.refresh_token,
+                access_token,
+                refresh_token,
                 expires: Utc
-                    .timestamp_opt(x.expires, 0)
+                    .timestamp_opt(expires, 0)
                     .single()
                     .unwrap_or_else(Utc::now),
-                active: x.active == 1,
+                active: active == 1,
+                is_offline: is_offline == 1,
             };
-
-            async move {
+            if !credentials.is_offline {
                 credentials.refresh(exec).await.ok();
-                acc.insert(uuid, credentials);
-
-                Ok(acc)
             }
-        })
-        .await?;
+            acc.insert(uuid, credentials);
+        }
 
-        Ok(res)
+        Ok(acc)
     }
 
     pub async fn upsert(
@@ -831,9 +874,11 @@ impl Credentials {
         let profile = self.maybe_online_profile().await;
         let expires = self.expires.timestamp();
         let uuid = profile.id.as_hyphenated().to_string();
+        let active = i64::from(self.active);
+        let is_offline = i64::from(self.is_offline);
 
         if self.active {
-            sqlx::query!(
+            sqlx::query(
                 "
                 UPDATE minecraft_users
                 SET active = FALSE
@@ -843,26 +888,28 @@ impl Credentials {
             .await?;
         }
 
-        sqlx::query!(
+        sqlx::query(
             "
-            INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires, is_offline)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (uuid) DO UPDATE SET
                 active = $2,
                 username = $3,
                 access_token = $4,
                 refresh_token = $5,
-                expires = $6
+                expires = $6,
+                is_offline = $7
             ",
-            uuid,
-            self.active,
-            profile.name,
-            self.access_token,
-            self.refresh_token,
-            expires,
         )
-            .execute(exec)
-            .await?;
+        .bind(&uuid)
+        .bind(active)
+        .bind(&profile.name)
+        .bind(&self.access_token)
+        .bind(&self.refresh_token)
+        .bind(expires)
+        .bind(is_offline)
+        .execute(exec)
+        .await?;
 
         Ok(())
     }
@@ -891,37 +938,40 @@ impl Serialize for Credentials {
         &self,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        // Opportunistically hydrate the profile with its online data if possible for frontend
-        // consumption, transparently handling all the possible Tokio runtime states the current
-        // thread may be in the most efficient way
-        let profile = match Handle::try_current().ok() {
-            Some(runtime)
-                if runtime.runtime_flavor() == RuntimeFlavor::CurrentThread =>
-            {
-                runtime.block_on(self.maybe_online_profile())
+        let profile = if self.is_offline {
+            MaybeOnlineMinecraftProfile::Offline(&self.offline_profile)
+        } else {
+            match Handle::try_current().ok() {
+                Some(runtime)
+                    if runtime.runtime_flavor()
+                        == RuntimeFlavor::CurrentThread =>
+                {
+                    runtime.block_on(self.maybe_online_profile())
+                }
+                Some(runtime) => task::block_in_place(|| {
+                    runtime.block_on(self.maybe_online_profile())
+                }),
+                None => tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_or_else(
+                        |_| {
+                            MaybeOnlineMinecraftProfile::Offline(
+                                &self.offline_profile,
+                            )
+                        },
+                        |runtime| runtime.block_on(self.maybe_online_profile()),
+                    ),
             }
-            Some(runtime) => task::block_in_place(|| {
-                runtime.block_on(self.maybe_online_profile())
-            }),
-            None => tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_or_else(
-                    |_| {
-                        MaybeOnlineMinecraftProfile::Offline(
-                            &self.offline_profile,
-                        )
-                    },
-                    |runtime| runtime.block_on(self.maybe_online_profile()),
-                ),
         };
 
-        let mut ser = serializer.serialize_struct("Credentials", 5)?;
+        let mut ser = serializer.serialize_struct("Credentials", 6)?;
         ser.serialize_field("profile", &*profile)?;
         ser.serialize_field("access_token", &self.access_token)?;
         ser.serialize_field("refresh_token", &self.refresh_token)?;
         ser.serialize_field("expires", &self.expires)?;
         ser.serialize_field("active", &self.active)?;
+        ser.serialize_field("is_offline", &self.is_offline)?;
         ser.end()
     }
 }
@@ -1869,4 +1919,82 @@ fn generate_oauth_challenge() -> String {
 
     let bytes: Vec<u8> = (0..64).map(|_| rng.random::<u8>()).collect();
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    #[tokio::test]
+    async fn offline_credentials_sqlite_migration_and_roundtrip()
+    -> crate::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("app.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await?;
+
+        sqlx::migrate!().run(&pool).await?;
+
+        sqlx::query(
+            "
+            INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires)
+            VALUES ($1, 0, 'ExistingMsa', 'msa_tok', 'msa_ref', 9999999999)
+            ",
+        )
+        .bind(Uuid::nil().hyphenated().to_string())
+        .execute(&pool)
+        .await?;
+
+        let existing = Credentials::get_all(&pool).await?;
+        let msa_user = existing.get(&Uuid::nil()).unwrap();
+        assert!(!msa_user.is_offline);
+        assert_eq!(msa_user.offline_profile.name, "ExistingMsa");
+
+        let offline = Credentials::new_offline("  Steve  ")?;
+        assert!(offline.is_offline);
+        assert_eq!(offline.access_token, "0");
+        assert_eq!(offline.offline_profile.name, "Steve");
+        assert_eq!(
+            offline.offline_profile.id.hyphenated().to_string(),
+            "5627dd98-e6be-3c21-b8a8-e92344183641"
+        );
+
+        offline.upsert(&pool).await?;
+
+        let active = Credentials::get_active(&pool).await?.unwrap();
+        assert!(active.is_offline);
+        assert!(active.active);
+        assert_eq!(active.offline_profile.id, offline.offline_profile.id);
+        assert_eq!(active.access_token, "0");
+
+        let default_cred = Credentials::get_default_credential(&pool)
+            .await?
+            .unwrap();
+        assert!(default_cred.is_offline);
+        assert_eq!(default_cred.offline_profile.id, offline.offline_profile.id);
+
+        let json = serde_json::to_value(&default_cred)?;
+        assert_eq!(json["is_offline"], serde_json::json!(true));
+        assert_eq!(json["access_token"], serde_json::json!("0"));
+        assert_eq!(
+            json["profile"]["id"],
+            serde_json::json!("5627dd98-e6be-3c21-b8a8-e92344183641")
+        );
+
+        let all = Credentials::get_all(&pool).await?;
+        assert_eq!(all.len(), 2);
+        assert!(all.get(&offline.offline_profile.id).unwrap().is_offline);
+
+        Credentials::remove(offline.offline_profile.id, &pool).await?;
+        assert!(Credentials::get_active(&pool).await?.is_none());
+
+        Ok(())
+    }
 }

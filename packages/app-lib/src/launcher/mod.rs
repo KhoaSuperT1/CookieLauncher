@@ -1349,6 +1349,11 @@ pub async fn launch_minecraft(
         &sandbox_session.access_token,
         &profile.name,
         profile.id,
+        if credentials.is_offline {
+            "legacy"
+        } else {
+            "msa"
+        },
         &version.id,
         &version_info.asset_index.id,
         &instance_path,

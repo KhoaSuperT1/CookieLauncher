@@ -278,6 +278,10 @@ pub async fn get_available_capes() -> crate::Result<Vec<Cape>> {
         .await?
         .ok_or(ErrorKind::NotLoggedIn)?;
 
+    if selected_credentials.is_offline {
+        return Ok(Vec::new());
+    }
+
     let Some(profile) = selected_credentials.online_profile_fresh().await
     else {
         return Ok(Vec::new());
@@ -329,6 +333,10 @@ pub async fn get_available_skins() -> crate::Result<Vec<Skin>> {
             })
             .collect());
     };
+
+    if selected_credentials.is_offline {
+        return Ok(Vec::new());
+    }
 
     let online_profile = selected_credentials.online_profile_fresh().await;
     let profile_id = online_profile

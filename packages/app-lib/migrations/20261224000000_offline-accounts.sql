@@ -1,0 +1,1 @@
+ALTER TABLE minecraft_users ADD COLUMN is_offline INTEGER NOT NULL DEFAULT 0;
