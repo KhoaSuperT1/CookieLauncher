@@ -106,7 +106,7 @@ AGENTS.md
 apps/app-frontend/src/assets/welcome/modrinth-social-icon.png
 apps/app-frontend/src/assets/modrinth_app.svg
 .vscode/
-docs/
+/docs/
 patches/markdown-it@13.0.1.patch
 docker-compose.yml
 .dockerignore
