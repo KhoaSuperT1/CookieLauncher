@@ -2095,4 +2095,134 @@ mod tests {
 
         Ok(())
     }
+
+    #[tokio::test]
+    async fn dual_microsoft_premium_and_offline_accounts_coexist()
+    -> crate::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("app.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await?;
+
+        sqlx::migrate!().run(&pool).await?;
+
+        let msa_uuid = Uuid::from_u128(0x11111111_2222_3333_4444_555555555555);
+        let msa_profile = MinecraftProfile {
+            id: msa_uuid,
+            name: "PremiumUser".to_string(),
+            fetch_time: Some(Instant::now()),
+            ..MinecraftProfile::default()
+        };
+        PROFILE_CACHE.lock().await.insert(
+            msa_uuid,
+            ProfileCacheEntry::Hit(Arc::new(msa_profile.clone())),
+        );
+
+        let mut msa = Credentials {
+            offline_profile: msa_profile,
+            access_token: "msa_live_token".to_string(),
+            refresh_token: "msa_refresh_token".to_string(),
+            expires: Utc::now() + Duration::hours(24),
+            active: true,
+            is_offline: false,
+        };
+        msa.upsert(&pool).await?;
+
+        let mut offline = Credentials::new_offline("LocalDev")?;
+        offline.upsert(&pool).await?;
+
+        let all = Credentials::get_all(&pool).await?;
+        assert_eq!(all.len(), 2);
+        assert!(!all.get(&msa_uuid).unwrap().is_offline);
+        assert!(all.get(&offline.offline_profile.id).unwrap().is_offline);
+
+        let quick_play_version =
+            crate::launcher::quick_play_version::QuickPlayVersion {
+                server: crate::launcher::quick_play_version::QuickPlayServerVersion::Unsupported,
+                singleplayer: crate::launcher::quick_play_version::QuickPlaySingleplayerVersion::Unsupported,
+            };
+
+        msa.active = true;
+        msa.upsert(&pool).await?;
+        let active_msa = Credentials::get_active(&pool).await?.unwrap();
+        assert!(!active_msa.is_offline);
+        assert_eq!(active_msa.access_token, "msa_live_token");
+
+        let msa_args = crate::launcher::args::get_minecraft_arguments(
+            None,
+            Some("--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type}"),
+            &active_msa.access_token,
+            &active_msa.offline_profile.name,
+            active_msa.offline_profile.id,
+            if active_msa.is_offline { "legacy" } else { "msa" },
+            "1.21.4",
+            "19",
+            dir.path(),
+            dir.path(),
+            &minecraft_meta_manifest::minecraft::VersionType::Release,
+            crate::state::WindowSize(854, 480),
+            "x86_64",
+            &crate::instance::QuickPlayType::None,
+            quick_play_version,
+        )?;
+        assert_eq!(
+            msa_args,
+            vec![
+                "--username",
+                "PremiumUser",
+                "--uuid",
+                &msa_uuid.simple().to_string(),
+                "--accessToken",
+                "msa_live_token",
+                "--userType",
+                "msa",
+            ]
+        );
+
+        offline.active = true;
+        offline.upsert(&pool).await?;
+        let active_offline = Credentials::get_active(&pool).await?.unwrap();
+        assert!(active_offline.is_offline);
+        assert_eq!(active_offline.access_token, "0");
+
+        let offline_args = crate::launcher::args::get_minecraft_arguments(
+            None,
+            Some("--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type}"),
+            &active_offline.access_token,
+            &active_offline.offline_profile.name,
+            active_offline.offline_profile.id,
+            if active_offline.is_offline { "legacy" } else { "msa" },
+            "1.21.4",
+            "19",
+            dir.path(),
+            dir.path(),
+            &minecraft_meta_manifest::minecraft::VersionType::Release,
+            crate::state::WindowSize(854, 480),
+            "x86_64",
+            &crate::instance::QuickPlayType::None,
+            quick_play_version,
+        )?;
+        assert_eq!(
+            offline_args,
+            vec![
+                "--username",
+                "LocalDev",
+                "--uuid",
+                &offline.offline_profile.id.simple().to_string(),
+                "--accessToken",
+                "0",
+                "--userType",
+                "legacy",
+            ]
+        );
+
+        PROFILE_CACHE.lock().await.remove(&msa_uuid);
+        Ok(())
+    }
 }

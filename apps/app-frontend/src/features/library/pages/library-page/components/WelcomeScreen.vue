@@ -13,12 +13,8 @@ const { formatMessage } = useVIntl()
 
 const messages = defineMessages({
 	welcomeTitle: {
-		id: 'app.welcome-screen.title',
-		defaultMessage: 'Welcome to Modrinth',
-	},
-	welcomeDescription: {
-		id: 'app.welcome-screen.description',
-		defaultMessage: 'Ready to start playing?',
+		id: 'app.welcome-screen.cookie-title',
+		defaultMessage: 'Welcome to Cookieee',
 	},
 	createInstance: {
 		id: 'app.welcome-screen.create-instance',
@@ -74,9 +70,6 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 					<h1 class="m-0 flex items-center gap-2 text-2xl font-semibold leading-8 text-contrast">
 						{{ formatMessage(messages.welcomeTitle) }}
 					</h1>
-					<p class="m-0 text-center text-base leading-6 text-primary">
-						{{ formatMessage(messages.welcomeDescription) }}
-					</p>
 				</div>
 				<div class="flex w-72 flex-col items-center gap-4">
 					<Button
