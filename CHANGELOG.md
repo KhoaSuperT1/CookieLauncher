@@ -38,5 +38,5 @@ A concise summary of the key differences between **CookieLauncher (`v1.0`)** and
 
 ### 6. Repository Cleanup
 
-- Removed unused upstream Modrinth branding assets, CI workflows, and internal docs from GitHub tracking (`.github/`, `.idea/`, `.mergify.yml`, `standards/`, `AGENTS.md`, `.agents/`, `modrinth-social-icon.png`, `modrinth_app.svg`) in accordance with `COPYING.md`.
+- Removed unused upstream Modrinth branding assets, CI workflows, editor configs, side audit docs, unused patch, Nix/Docker configs, and unrelated upstream scripts from GitHub tracking (`.github/`, `.idea/`, `.vscode/`, `.mergify.yml`, `standards/`, `docs/audits/`, `AGENTS.md`, `.agents/`, `patches/markdown-it@13.0.1.patch`, `docker-compose.yml`, `.dockerignore`, `flake.nix`, `flake.lock`, `_typos.toml`, `tombi.toml`, `.nvmrc`, unused `scripts/*`, `modrinth-social-icon.png`, `modrinth_app.svg`) in accordance with `COPYING.md`.
 - Core monorepo workspace packages in `apps/` and `packages/` remain intact to avoid breaking `pnpm install` or the Cargo workspace.
