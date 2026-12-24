@@ -25,12 +25,7 @@ node_modules
 !.vscode/i18n-ally-custom-framework.yml
 
 # IDE - IntelliJ
-.idea/*
-!.idea/code.iml
-!.idea/gradle.xml
-!.idea/icon.svg
-!.idea/modules.xml
-!.idea/vcs.xml
+.idea/
 
 # misc
 /.sass-cache
@@ -101,3 +96,12 @@ apps/frontend/src/public/robots.txt
 
 packages/tooling-config/script-utils/import-sort.js
 references/
+
+# Upstream Modrinth automation/branding/internal docs excluded from CookieLauncher repo
+.github/
+.mergify.yml
+standards/
+AGENTS.md
+.agents/
+apps/app-frontend/src/assets/welcome/modrinth-social-icon.png
+apps/app-frontend/src/assets/modrinth_app.svg
