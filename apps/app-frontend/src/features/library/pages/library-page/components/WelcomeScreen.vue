@@ -3,7 +3,7 @@ import { ImportIcon, PlusIcon } from '@modrinth/assets'
 import { Button, defineMessages, IntlFormatted, useVIntl } from '@modrinth/ui'
 import { useEventListener, useOnline } from '@vueuse/core'
 
-import modrinthSocialIcon from '@/assets/welcome/modrinth-social-icon.png'
+import cookieWelcomeIcon from '@/assets/welcome/cookie-welcome-icon.png'
 import { injectInstanceCreation } from '@/features/instances/instance-creation-context'
 
 const instanceCreation = injectInstanceCreation()
@@ -64,7 +64,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 					aria-hidden="true"
 				/>
 				<div class="size-[6.25rem]">
-					<img :src="modrinthSocialIcon" alt="" class="pointer-events-none size-full" />
+					<img :src="cookieWelcomeIcon" alt="" class="pointer-events-none size-full" />
 				</div>
 				<div class="flex flex-col items-center gap-2">
 					<h1 class="m-0 flex items-center gap-2 text-2xl font-semibold leading-8 text-contrast">
