@@ -1,8 +1,14 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.0`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.1`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
 
-## Key Differences
+## What's New in v1.1
+
+- **Renamed release executable:** Built as **`CookieLauncher.exe`** instead of `theseus_gui.exe` (`apps/app/Cargo.toml` `[[bin]]` + `default-run`).
+- **First-run Desktop shortcut prompt:** On first launch on Windows, CookieLauncher asks whether to create a `CookieLauncher.lnk` shortcut icon on the Desktop pointing to the running executable (remembered via a `desktop_shortcut_prompted` marker in app data; skipped if the shortcut already exists).
+- **Version bumped** to `1.1.0` in `apps/app/Cargo.toml` and `apps/app-frontend/package.json`.
+
+## Key Differences vs Modrinth App
 
 ### 1. Accounts & Authentication
 

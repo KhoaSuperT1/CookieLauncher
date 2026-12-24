@@ -13,6 +13,9 @@ use theseus::prelude::*;
 
 mod api;
 
+#[cfg(target_os = "windows")]
+mod desktop_shortcut;
+
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -73,6 +76,18 @@ fn show_window(app: tauri::AppHandle) {
         panic!("cannot display application window")
     } else {
         let _ = win.set_focus();
+        #[cfg(target_os = "windows")]
+        {
+            static SHORTCUT_PROMPT_STARTED: AtomicBool =
+                AtomicBool::new(false);
+            if !SHORTCUT_PROMPT_STARTED.swap(true, Ordering::Relaxed)
+                && let Ok(settings_dir) = app.path().app_data_dir()
+            {
+                std::thread::spawn(move || {
+                    desktop_shortcut::maybe_prompt_on_first_run(settings_dir);
+                });
+            }
+        }
     }
 }
 
