@@ -4,12 +4,20 @@ A concise summary of the key differences between **CookieLauncher (`v1.2`)** and
 
 ## What's New in v1.2
 
-- **Dual-Mode Edition Selector (`/`):** Choose between **Java Edition** (`/java/*`) and **Bedrock Edition** (`/bedrock/*`) from a unified launcher shell with warm dark Cookie theming and lazy Java backend initialization (`window-controls.vue` and `App.vue` avoid blocking on `theseus::State::get()` until `/java` is entered).
-- **Pure Rust `packages/bedrock-core` engine:** Isolated `bedrock.db` SQLite WAL database under `%APPDATA%\CookieLauncher\bedrock\`, WinRT `PackageManager` registration/unregistration (`PreserveApplicationData`) & launch polling, Developer Mode detection, and `BedrockPackageBackend` trait abstraction with GDK `1.21.120+` `.msixvc` detection guard (`GDK_FORMAT_PENDING`).
-- **Resumable WU SOAP streaming downloader & extractor:** Targets `client.asmx/secured` (`GetExtendedUpdateInfo2`), filters out `.blockmap` and encrypted `.eappx`/`.eappxbundle`/`.emsix`/`.emsixbundle` URLs, verifies `<FileDigest>` SHA-1/SHA-256 incrementally, supports HTTP `Range` resume with strict `Content-Range` checks, rejects HTML/JSON/XML payloads, uses zero-DOM streaming `versions.json.min` parsing, honors `keep_downloaded_packages`, and applies Windows long-path (`\\?\`) support.
-- **`com.mojang` isolation, backups & recovery:** Process-lock guards, reparse/junction detection with BedrockLauncher migration guidance, streaming `.zip` backup/restore (including restoring backups of deleted installations directly to live `com.mojang`), atomic directory swap with `sync_data`, throttled progress reporting, boot orphan temp sweeping across default/custom/live-parent directories (preserving `.rollback-*` and `downloads/*.part`), and fail-closed WinRT registration checks on version removal.
-- **Bedrock Edition Vue 3 UI:** Play, Installations, Versions, and Settings views under `.bedrock-theme` with `bedrock_` typed IPC isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`, native directory picker (`bedrockPickDirectory`), honest unconfirmed-launch warnings, accurate backup restore notes, and `uwp_query_warning` display.
-- **Version bumped** to `1.2.0` in `apps/app/Cargo.toml` and `apps/app-frontend/package.json`.
+### Bedrock Edition (Dual-Mode)
+
+- **Dual-Mode Edition Selector (`/`):** Choose between **Java Edition** (`/java/*`) and **Bedrock Edition** (`/bedrock/*`) with isolated data (`bedrock.db` under `%APPDATA%\CookieLauncher\bedrock\`) and lazy initialization for Java Edition.
+- **Release Catalog & Streaming Downloads:** Download and extract Bedrock Release versions with 8 GB RAM-friendly streaming, integrity verification, and resumable transfers.
+- **WinRT UWP Management:** Official Developer Mode checks, package registration/unregistration (`PreserveApplicationData`), and verified game launching.
+- **`com.mojang` Isolation & Backups:** Safe backup, restore, and directory syncing across installations (including backups from deleted installations).
+- **GDK `1.21.120+` Readiness:** Detects newer `.msixvc` packages and surfaces clear status guards (full GDK and Beta/Preview support deferred to upcoming releases).
+- **Bedrock UI & Version Bump:** Added Play, Installations, Versions, and Settings views styled with CookieLauncher's warm dark palette; bumped version to `1.2.0` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`).
+
+### Java Edition — Auth & Performance Fixes
+
+- **Modrinth Auth:** Disabled and cleanly decoupled the Modrinth Account login flow (`mr_auth`, related UI/settings) from Minecraft authentication (Microsoft OAuth + Offline profiles).
+- **Backend & Launch Performance:** Added WebView2 low-memory mode and RAM trimming when minimized/unfocused (`apps/app/src/performance.rs`), automatic G1GC / `UseCompactObjectHeaders` JVM flag tuning (Java 17+/25+), and reduced runtime overhead across `packages/app-lib` process/watcher/log handling while playing.
+- **Frontend Performance:** Enabled live log streaming only when listeners are attached and trimmed background listener, skin preview, terminal, and WebView2 memory overhead across `apps/app-frontend` and `packages/ui`.
 
 ## What's New in v1.1
 
