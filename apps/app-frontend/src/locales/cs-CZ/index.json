@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Zobrazit logy"
   },
-  "app.ads-consent.accept": {
-    "message": "Přijmout vše"
-  },
-  "app.ads-consent.body": {
-    "message": "Reklamy umožňují Modrint a vyplatí finanční prostředky partnerům. Naši partneři mohou ukládat nebo přistupovat k cookies v aplikaci, aby přizpůsobili reklamy a změřili výkon."
-  },
-  "app.ads-consent.manage": {
-    "message": "Spravovat preference"
-  },
-  "app.ads-consent.reject": {
-    "message": "Odmítnout vše"
-  },
-  "app.ads-consent.title": {
-    "message": "Vaše soukromí a způsob, jakým reklamy podporují Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Zobrazit instanční knihovny v kompaktních řádcích."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Spuštění a navigace"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Používejte toto nastavení všude, kde jste přihlášeni. Vypněte ho, pokud chcete různé nastavení na různých zařízeních."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Přihlašte se do vašeho Modrinth účtu aby jste si mohli synchronizovat nastavení."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Synchronizovat nastavení mezi různými zařízeními"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Přidání serveru do instance"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Postranní panel"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Použije tyto nastavení všude, kde jste přihlášeni. Vypněte toto pro zachování oddělených nastavení na tomto zařízení."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Přihlaste se Modrinth účtem pro synchronizaci nastavení."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Synchronizovat nastavení napříč zařízeními"
   },
   "app.file-download.canceling": {
     "message": "Rušení stahování…"
@@ -835,9 +802,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Pokud zrušíte přístup pro {username} k této instanci, budete ho muset znovu přizvat aby mohly dostat aktualizaci instance."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Přihlásit se"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Služba sdílených instancí není momentálně dostupná, zkuste to prosím znovu později"
@@ -1439,38 +1403,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "Pro hraní <name>{name}</name> je vyžadována aktualizace. Prosím aktualizujte na nejnovější verzy pro spuštění hry."
   },
-  "app.nav.add-account": {
-    "message": "Přidat účet"
-  },
   "app.nav.create-new-instance": {
     "message": "Vytvořit novou instanci"
   },
   "app.nav.home": {
     "message": "Domov"
   },
-  "app.nav.loading-profile": {
-    "message": "Načítání profilu..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth účet"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Odebrat účet"
-  },
   "app.nav.screenshots": {
     "message": "Screenshoty"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Přihlásit se do Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Upgradovat na Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Zobrazit profil"
   },
   "app.navigation.go-back": {
     "message": "Zpět"
@@ -2792,35 +2735,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Reklamy umožňují provoz Modrinthu a vyplácí tvůrce. Naši partneři mohou ukládat či přistupovat k vašim cookies z důvodu personalizace reklam a měření výkonu. Můžete se odhlásit či upravit svoje preference níže."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Zobrazit Modrinth aplikaci jako vaši aktuální aktivitu na Discordu. Nemá vliv na Rich Presence přidaný módy. Vyžaduje restart aplikace."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth shromažďuje analytické údaje a údaje o používání, například informace o využívaných funkcích, které nám pomáhají zlepšovat aplikaci. Tyto údaje nejsou spojeny s vaším jménem, e-mailovou adresou ani účtem Modrinth. Vypnutím této možnosti se sběr vašich údajů ukončí."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Povolit telemetrii"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "ID instalace je náhodně vygenerovaný identifikátor této instalace aplikace Modrinth. Není spojeno s vaším jménem, e-mailovou adresou ani účtem."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "ID instalace"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Resetovat ID instalace"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "ID instalace bylo resetováno"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetrie"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Zobrazovat možnost Zobrazit podrobnosti, pokud instalace čeká ve frontě nebo právě probíhá. Tato možnost je vždy dostupná u neúspěšných nebo přerušených instalací."
@@ -3242,30 +3161,6 @@
   "app.survey.title": {
     "message": "Ahoj Modrinth uživateli!"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Stahování Modrinth App v{version} bylo dokončeno. Aktualizujte ji znovunačtením nebo se automaticky aktualizuje po zavření."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} je k dispozici. Aktualizujte ji pomocí svého správce balíčků, abyste získali nejnovější funkce a opravy!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} je nyní k dispozici! Protože jste v měřené síti, nebyla stažena automaticky."
-  },
-  "app.update-popup.changelog": {
-    "message": "Seznam změn"
-  },
-  "app.update-popup.download": {
-    "message": "Stáhnout ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Stahování bylo dokončeno"
-  },
-  "app.update-popup.reload": {
-    "message": "Znovu načíst pro aktualizaci"
-  },
-  "app.update-popup.title": {
-    "message": "Aktualizace k dispozici"
-  },
   "app.update.complete-toast.text": {
     "message": "Kliknutím sem zobrazíte seznam změn."
   },
@@ -3281,9 +3176,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Vytvořit instanci"
   },
-  "app.welcome-screen.description": {
-    "message": "Připraveni začít hrát?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Importovat z jiného launcheru"
   },
@@ -3292,9 +3184,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Stiskněte <shortcut>N</shortcut> pro rychlé vytvoření instance"
-  },
-  "app.welcome-screen.title": {
-    "message": "Vítejte v Modrinthu"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "priklad.modrinth.gg"
@@ -3721,9 +3610,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Pouze módy ze strany klientu mohou být přidány na server"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Účet"
   },
   "settings.sidebar.label.display": {
     "message": "Zobrazení"

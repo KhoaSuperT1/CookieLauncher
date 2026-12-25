@@ -113,11 +113,15 @@ export function useSkinPreviewRenderer({
 	}
 
 	let ownerDoc: Document | null = null
+	let ownerWindow: Window | null = null
+	let classObserver: MutationObserver | null = null
+	let isWindowFocused = true
 
 	function shouldPauseRendering() {
 		return (
 			!ownerDoc ||
 			ownerDoc.hidden ||
+			!isWindowFocused ||
 			ownerDoc.documentElement.classList.contains('game-running-hibernated')
 		)
 	}
@@ -136,7 +140,7 @@ export function useSkinPreviewRenderer({
 		})
 	}
 
-	function handleVisibilityChange() {
+	function syncRenderLoopState() {
 		if (shouldPauseRendering()) {
 			if (frameHandle !== null) {
 				frameWindow?.cancelAnimationFrame(frameHandle)
@@ -147,10 +151,22 @@ export function useSkinPreviewRenderer({
 		requestFrame()
 	}
 
+	function handleWindowFocus() {
+		isWindowFocused = true
+		syncRenderLoopState()
+	}
+
+	function handleWindowBlur() {
+		isWindowFocused = false
+		syncRenderLoopState()
+	}
+
 	onMounted(() => {
 		const canvas = canvasElement.value
 		if (!canvas) return
 		ownerDoc = canvas.ownerDocument
+		ownerWindow = getOwnerWindow(canvas)
+		isWindowFocused = ownerDoc.hasFocus()
 
 		renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true })
 		renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -162,13 +178,25 @@ export function useSkinPreviewRenderer({
 			renderFrame()
 		})
 		resizeObserver.observe(canvas)
-		ownerDoc.addEventListener('visibilitychange', handleVisibilityChange)
+		ownerDoc.addEventListener('visibilitychange', syncRenderLoopState)
+		ownerWindow.addEventListener('focus', handleWindowFocus)
+		ownerWindow.addEventListener('blur', handleWindowBlur)
+		classObserver = new MutationObserver(syncRenderLoopState)
+		classObserver.observe(ownerDoc.documentElement, {
+			attributes: true,
+			attributeFilter: ['class'],
+		})
 
 		requestFrame()
 	})
 
 	onUnmounted(() => {
-		ownerDoc?.removeEventListener('visibilitychange', handleVisibilityChange)
+		ownerDoc?.removeEventListener('visibilitychange', syncRenderLoopState)
+		ownerWindow?.removeEventListener('focus', handleWindowFocus)
+		ownerWindow?.removeEventListener('blur', handleWindowBlur)
+		ownerWindow = null
+		classObserver?.disconnect()
+		classObserver = null
 		if (frameHandle !== null) {
 			frameWindow?.cancelAnimationFrame(frameHandle)
 			frameHandle = null

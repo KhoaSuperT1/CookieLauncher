@@ -9,12 +9,20 @@ import AppActionBar from './action-bar.vue'
 import Breadcrumbs from './breadcrumbs.vue'
 import WindowControls from './window-controls.vue'
 
-defineProps<{
-	canNavigateBack: boolean
-	canNavigateForward: boolean
-	showSidebarToggle: boolean
-	sidebarToggled: boolean
-}>()
+withDefaults(
+	defineProps<{
+		canNavigateBack: boolean
+		canNavigateForward: boolean
+		showSidebarToggle: boolean
+		sidebarToggled: boolean
+		showActionBar?: boolean
+		javaReady?: boolean
+	}>(),
+	{
+		showActionBar: true,
+		javaReady: false,
+	},
+)
 
 const emit = defineEmits<{
 	'toggle-sidebar': []
@@ -62,7 +70,7 @@ const messages = defineMessages({
 					/>
 				</IconButton>
 			</div>
-			<Breadcrumbs />
+			<Breadcrumbs v-if="showActionBar" />
 		</div>
 		<section data-tauri-drag-region class="flex shrink-0 ml-auto items-center">
 			<IconButton
@@ -75,12 +83,12 @@ const messages = defineMessages({
 			>
 				<RightArrowIcon />
 			</IconButton>
-			<div class="flex mr-3">
+			<div v-if="showActionBar" class="flex mr-3">
 				<Suspense>
 					<AppActionBar />
 				</Suspense>
 			</div>
-			<WindowControls />
+			<WindowControls :java-ready="javaReady" />
 		</section>
 	</div>
 </template>

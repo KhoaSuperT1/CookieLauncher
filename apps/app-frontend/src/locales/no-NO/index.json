@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Vis logger"
   },
-  "app.ads-consent.accept": {
-    "message": "Godta alt"
-  },
-  "app.ads-consent.body": {
-    "message": "Annonser gjør Modrinth mulig og finansierer betalinger til skapere. Partnerne våre kan lagre eller få tilgang til informasjonskapsler i appen for å tilpasse annonser og måle ytelse."
-  },
-  "app.ads-consent.manage": {
-    "message": "Administrer preferanser"
-  },
-  "app.ads-consent.reject": {
-    "message": "Avslå alle"
-  },
-  "app.ads-consent.title": {
-    "message": "Ditt personvern og hvordan annonser støtter Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Vis instanser i biblioteket i et kompakt radoppsett."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Oppstart og navigasjon"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Bruk disse oppførselsinnstillingene overalt hvor du er logget in. La denne være av for å beholde separate innstillinger på denne enheten."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Logg inn på en Modrinth-konto for å synkronisere innstillinger."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Synkroniser oppførsel på tvers av enheter"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Legger til server til tilfelle"
@@ -469,15 +445,6 @@
   },
   "app.features-settings.show-skin-selector.title": {
     "message": "Vis hudvelger i sidepanelet"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Bruk disse oppførselsinnstillingene overalt hvor du er logget in. La denne være av for å beholde separate innstillinger på denne enheten."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Logg inn på en Modrinth-konto for å synkronisere innstillinger."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Synkroniser oppførsel på tvers av enheter"
   },
   "app.file-download.canceling": {
     "message": "Avbryter nedlasting…"

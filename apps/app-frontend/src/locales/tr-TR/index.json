@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Günlükleri görüntüle"
   },
-  "app.ads-consent.accept": {
-    "message": "Tümünü kabul et"
-  },
-  "app.ads-consent.body": {
-    "message": "Reklamlar, Modrinth'i mümkün kılıyor ve içerik üreticilerine yapılan ödemeleri finanse ediyor. Partnerlerimiz, reklamları kişiselleştirmek ve performansı ölçmek amacıyla uygulama içinde çerez depolayabilir veya bunlara erişebilir."
-  },
-  "app.ads-consent.manage": {
-    "message": "Tercihleri yönet"
-  },
-  "app.ads-consent.reject": {
-    "message": "Tümünü reddet"
-  },
-  "app.ads-consent.title": {
-    "message": "Sizin mahremiyetiniz ve reklamlar Modrinth'i nasıl destekler"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Kütüphane kurulumlarını kompakt satır düzeninde göster."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Başlatma ve gezinme"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Bu davranış ayarlarını oturum açtığınız her yerde kullanın. Bu cihazda ayrı ayarlar tutmak için bunu kapatın."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Ayarları senkronize etmek için Modrinth'e giriş yapın."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Cihazlar arası senkronizasyon davranışı"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Sunucuyu kuruluma ekle"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Yan Menü"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Bu özellik ayarlarını oturumunuzun açık olduğu her yerde kullanın. Bu cihazda farklı ayarlar tutmak için bu özelliği kapatın."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Ayarları eşitlemek için bir Modrinth Hesabı'yla oturum açın."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Cihazlar arası özellikleri eşitle"
   },
   "app.file-download.canceling": {
     "message": "İndirme İptal Ediliyor"
@@ -838,9 +805,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "{username}'nın bu paylaşılan örneğe erişimini iptal ederseniz, bu kişinin güncellemeleri alabilmesi için onu yeniden davet etmeniz gerekecektir."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Giriş yap"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Paylaşımlı örnekler hizmeti şu anda erişilebilir değil, lütfen sonra tekrar deneyin"
@@ -1442,38 +1406,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "<name>{name}</name> içeriğini oynamak için güncelleme gerekli. Oyunu başlatabilmek için lütfen en yeni sürüme güncelleyin."
   },
-  "app.nav.add-account": {
-    "message": "Hesap ekle"
-  },
   "app.nav.create-new-instance": {
     "message": "Yeni kurulum oluştur"
   },
   "app.nav.home": {
     "message": "Ana Sayfa"
   },
-  "app.nav.loading-profile": {
-    "message": "Profil yükleniyor..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth hesabı"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Hesabı kaldır"
-  },
   "app.nav.screenshots": {
     "message": "Ekran görüntüleri"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Modrinth'e giriş yapın"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Modrinth+'a yükselt"
-  },
-  "app.nav.view-profile": {
-    "message": "Profili görüntüle"
   },
   "app.navigation.go-back": {
     "message": "Geri dön"
@@ -2792,35 +2735,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Reklamlar, Modrinth'i mümkün kılıyor ve içerik üreticilerine yapılan ödemeleri finanse ediyor. Partnerlerimiz, reklamları kişiselleştirmek ve performansı ölçmek amacıyla uygulama içinde çerez depolayabilir veya bunlara erişebilir. Aşağıdan tercihinizi yönetebilir veya vazgeçebilirsiniz."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Şu anki Discord aktiviteniz olarak, Modrinth App'i gösterin. Bu, örneğe modlar tarafından eklenen Rich Presence'ı etkilemez. Uygulamayı yeniden başlatmayı gerektirir."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth, uygulama gelişimine destek olması için hangi özelliklerin kullanıldığı gibi analiz ve kullanım verileri toplar. Bu veriler isminize, e-posta adresinize ya da Modrinth hesabınıza bağlı değildir. Bu ayarı kapatarak veri paylaşımından ayrılırsınız ve verileriniz artık toplanmaz."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Telemetriyi etkinleştir"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "Kurulum ID'si, Modrinth uygulamasının bu kopyası için rastgele oluşturulmuş bir kimliktir. İsminize, e-posta adresinize ya da hesabınıza bağlı değildir."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "Kurulum Kimliği"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Kurulum kimliğini sıfırla"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "Kurulum kimliği sıfırlandı"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetri"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Bir yükleme işlemi kuyrukta beklerken veya devam ederken Ayrıntıları İncele eylemini gösterir. Bu eylem, başarısız olan veya kesintiye uğrayan yüklemeler için her zaman kullanılabilir."
@@ -3464,30 +3383,6 @@
   "app.survey.title": {
     "message": "Merhaba Modrinth kullanıcısı!"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} indirildi. Güncellemek için yeniden başlatın veya Modrinth App’i kapattığınızda otomatik olarak güncellenecektir."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} yayımlandı. En yeni özellikler ve hata düzeltmeleri için paket yöneticin üzerinden güncelle!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} mevcut! Kısıtlı bağlantıda olduğunuzdan otomatik olarak indirmedik."
-  },
-  "app.update-popup.changelog": {
-    "message": "Yama Notları"
-  },
-  "app.update-popup.download": {
-    "message": "İndir ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "İndirme tamamlandı"
-  },
-  "app.update-popup.reload": {
-    "message": "Güncellemek için yeniden yükle"
-  },
-  "app.update-popup.title": {
-    "message": "Güncelleme mevcut"
-  },
   "app.update.complete-toast.text": {
     "message": "Yama notlarını görüntülemek için buraya tıklayın."
   },
@@ -3503,9 +3398,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Bir kurulum oluştur"
   },
-  "app.welcome-screen.description": {
-    "message": "Oynamaya hazır mısın?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Başlatıcıdan içeri aktar"
   },
@@ -3514,9 +3406,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Hızlıca bir kurulum oluşturmak için <shortcut>N</shortcut> tuşuna basın"
-  },
-  "app.welcome-screen.title": {
-    "message": "Modrinth'e Hoş Geldiniz"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4109,9 +3998,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Minecraft'a giriş yap"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Modrinth'e giriş yap"
-  },
   "onboarding-checklist.title": {
     "message": "Başlarken"
   },
@@ -4129,9 +4015,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Sunucu örneğine yalnızca istemci tarafında çalışan modlar eklenebilir"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Hesap"
   },
   "settings.sidebar.label.display": {
     "message": "Göster"

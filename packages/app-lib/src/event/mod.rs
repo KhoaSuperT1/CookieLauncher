@@ -198,16 +198,21 @@ pub fn export_app_event_bindings(
 fn fix_postcard_javascript_utf8(
     output: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    const HEADER: &str = "const BITS_PER_BYTE = 8, BITS_PER_VARINT_BYTE = 7, U8_BYTES = 1, U16_BYTES = 2, U32_BYTES = 4, U64_BYTES = 8, U128_BYTES = 16";
+    const DECODER: &str = "const UTF8_DECODER = new TextDecoder()";
     const GENERATED: &str = "deserialize_string = () => { const str = this.pop_n(Number(this.try_take(U32_BYTES))); return String.fromCharCode(...str) }";
-    const UTF8: &str = "deserialize_string = () => new TextDecoder().decode(new Uint8Array(this.pop_n(Number(this.try_take(U32_BYTES)))))";
+    const UTF8: &str = "deserialize_string = () => UTF8_DECODER.decode(new Uint8Array(this.pop_n(Number(this.try_take(U32_BYTES)))))";
 
     let javascript = std::fs::read_to_string(output)?;
-    if !javascript.contains(GENERATED) {
+    if !javascript.contains(GENERATED) || !javascript.contains(HEADER) {
         return Err(
             "postcard-bindgen's generated string decoder changed".into()
         );
     }
-    std::fs::write(output, javascript.replace(GENERATED, UTF8))?;
+    let updated = javascript
+        .replace(HEADER, &format!("{HEADER}\n{DECODER}"))
+        .replace(GENERATED, UTF8);
+    std::fs::write(output, updated)?;
     Ok(())
 }
 

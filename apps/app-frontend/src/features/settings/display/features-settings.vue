@@ -1,13 +1,5 @@
 <script setup lang="ts">
-import {
-	defineMessages,
-	injectAuth,
-	injectNotificationManager,
-	injectUserPreferences,
-	Slider,
-	Toggle,
-	useVIntl,
-} from '@modrinth/ui'
+import { defineMessages, injectNotificationManager, Slider, Toggle, useVIntl } from '@modrinth/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useDebounceFn } from '@vueuse/core'
 import { computed, onBeforeUnmount, ref } from 'vue'
@@ -30,26 +22,11 @@ import { globalSyncedOptionsQueryOptions, syncedOptionsKeys } from '@/helpers/sy
 
 const appSettings = useAppSettings()
 const { formatMessage } = useVIntl()
-const auth = injectAuth()
 const { handleError } = injectNotificationManager()
-const { updatePreferences } = injectUserPreferences()
 const quickInstances = useQuickInstanceLimit()
 const queryClient = useQueryClient()
 
 const messages = defineMessages({
-	syncAcrossDevicesTitle: {
-		id: 'app.features-settings.sync-across-devices.title',
-		defaultMessage: 'Sync features across devices',
-	},
-	syncAcrossDevicesDescription: {
-		id: 'app.features-settings.sync-across-devices.description',
-		defaultMessage:
-			"Use these feature settings everywhere you're signed in. Turn this off to keep separate settings on this device.",
-	},
-	syncAcrossDevicesSignedOutTooltip: {
-		id: 'app.features-settings.sync-across-devices.signed-out-tooltip',
-		defaultMessage: 'Sign into a Modrinth account to sync settings.',
-	},
 	instancePagesTitle: {
 		id: 'app.features-settings.instance-pages.title',
 		defaultMessage: 'Instances',
@@ -111,7 +88,6 @@ const messages = defineMessages({
 })
 
 type FeatureSettingKey =
-	| 'sync_features_across_devices'
 	| 'show_files_tab_in_instances'
 	| 'show_worlds_tab_in_instances'
 	| 'show_screenshots_tab_in_instances'
@@ -137,7 +113,6 @@ const quickInstanceCount = computed(
 )
 
 function applyFeatureSettings(value: AppSettings): void {
-	appSettings.setFeaturesSyncAcrossDevices(value.sync_features_across_devices)
 	appSettings.showFilesTabInInstances = value.show_files_tab_in_instances
 	appSettings.showWorldsTabInInstances = value.show_worlds_tab_in_instances
 	appSettings.showScreenshotsTabInInstances = value.show_screenshots_tab_in_instances
@@ -150,21 +125,6 @@ const settingsMutation = useMutation({
 	scope: { id: 'app-settings' },
 	mutationFn: async (patch: FeaturesSettingsPatch) => {
 		const nextSettings: AppSettings = { ...(await get()), ...patch.settings }
-
-		if (nextSettings.sync_features_across_devices && auth.user.value) {
-			await updatePreferences({
-				behavior: {
-					show_jump_in: nextSettings.show_jump_in,
-					show_files_tab_in_instances: nextSettings.show_files_tab_in_instances,
-					show_worlds_tab_in_instances: nextSettings.show_worlds_tab_in_instances,
-					show_screenshots_tab_in_instances: nextSettings.show_screenshots_tab_in_instances,
-					show_all_screenshots: patch.showAllScreenshots ?? showAllScreenshots.value,
-					show_skin_selector_in_sidebar: nextSettings.show_skin_selector_in_sidebar,
-					quick_instance_count:
-						patch.quickInstanceCount ?? quickInstances.limit.value ?? QUICK_INSTANCE_LIMIT_MAX,
-				},
-			})
-		}
 
 		await Promise.all([
 			patch.settings ? set(nextSettings) : undefined,
@@ -254,34 +214,7 @@ onBeforeUnmount(flushQuickInstanceCount)
 </script>
 
 <template>
-	<section class="border-0 border-b border-surface-5 pb-6">
-		<div class="flex items-center justify-between gap-4">
-			<div>
-				<h2 id="sync-features-across-devices-label" class="m-0 text-lg font-semibold text-contrast">
-					{{ formatMessage(messages.syncAcrossDevicesTitle) }}
-				</h2>
-				<p class="m-0 mt-1 text-secondary">
-					{{ formatMessage(messages.syncAcrossDevicesDescription) }}
-				</p>
-			</div>
-			<span
-				v-tooltip="
-					!auth.user.value ? formatMessage(messages.syncAcrossDevicesSignedOutTooltip) : undefined
-				"
-				class="inline-flex shrink-0"
-			>
-				<Toggle
-					id="sync-features-across-devices"
-					:model-value="Boolean(auth.user.value) && settings.sync_features_across_devices"
-					:disabled="!auth.user.value"
-					aria-labelledby="sync-features-across-devices-label"
-					@update:model-value="updateSetting('sync_features_across_devices', $event)"
-				/>
-			</span>
-		</div>
-	</section>
-
-	<section class="mt-6">
+	<section>
 		<h2 class="m-0 text-xl font-semibold text-contrast">
 			{{ formatMessage(messages.instancePagesTitle) }}
 		</h2>

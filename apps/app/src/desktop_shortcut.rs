@@ -98,11 +98,9 @@ pub fn maybe_prompt_on_first_run(settings_dir: PathBuf) {
         .show()
         .unwrap_or(false);
 
-    if let Err(err) = std::fs::create_dir_all(&settings_dir)
-        .and_then(|()| {
-            std::fs::write(&marker_path, if confirmed { "yes" } else { "no" })
-        })
-    {
+    if let Err(err) = std::fs::create_dir_all(&settings_dir).and_then(|()| {
+        std::fs::write(&marker_path, if confirmed { "yes" } else { "no" })
+    }) {
         tracing::warn!("Failed to save desktop shortcut prompt flag: {err}");
     }
 
@@ -147,7 +145,9 @@ mod tests {
         let dir = Path::new(r"C:\Example\CookieLauncher");
         assert_eq!(
             prompt_marker_path(dir),
-            PathBuf::from(r"C:\Example\CookieLauncher\desktop_shortcut_prompted")
+            PathBuf::from(
+                r"C:\Example\CookieLauncher\desktop_shortcut_prompted"
+            )
         );
     }
 

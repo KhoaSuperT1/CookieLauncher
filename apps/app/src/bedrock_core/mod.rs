@@ -1,0 +1,240 @@
+use bedrock_core::{
+    BedrockBackup, BedrockDownloadProgressEvent, BedrockErrorPayload, BedrockExtractProgressEvent,
+    BedrockInstallation, BedrockLaunchResult, BedrockPackageProgressEvent, BedrockPaths,
+    BedrockProgressSink, BedrockSettings, BedrockSettingsPatch, BedrockState, BedrockSystemStatus,
+    BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockVersion, CreateInstallationInput,
+    UpdateInstallationInput,
+};
+use std::sync::Arc;
+use tauri::Emitter;
+use tokio::sync::OnceCell;
+
+struct TauriProgressSink(tauri::AppHandle);
+
+impl BedrockProgressSink for TauriProgressSink {
+    fn on_download_progress(&self, event: BedrockDownloadProgressEvent) {
+        let _ = self.0.emit("bedrock://download-progress", event);
+    }
+
+    fn on_extract_progress(&self, event: BedrockExtractProgressEvent) {
+        let _ = self.0.emit("bedrock://extract-progress", event);
+    }
+
+    fn on_package_progress(&self, event: BedrockPackageProgressEvent) {
+        let _ = self.0.emit("bedrock://package-progress", event);
+    }
+
+    fn on_task_finished(&self, event: BedrockTaskFinishedEvent) {
+        let _ = self.0.emit("bedrock://task-finished", event);
+    }
+}
+
+static BEDROCK_STATE: OnceCell<Arc<BedrockState>> = OnceCell::const_new();
+
+async fn get_state() -> std::result::Result<Arc<BedrockState>, BedrockErrorPayload> {
+    BEDROCK_STATE
+        .get_or_try_init(|| async { BedrockState::init_default().await.map(Arc::new) })
+        .await
+        .cloned()
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_get_system_status()
+-> std::result::Result<BedrockSystemStatus, BedrockErrorPayload> {
+    let paths = BedrockPaths::default_paths().map_err(BedrockErrorPayload::from)?;
+    bedrock_core::system::get_system_status(&paths)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_open_developer_settings() -> std::result::Result<(), BedrockErrorPayload> {
+    tokio::task::spawn_blocking(bedrock_core::system::open_developer_settings)
+        .await
+        .map_err(|err| BedrockErrorPayload {
+            code: "WINRT_ERROR".to_string(),
+            message: format!("Failed to run developer settings task: {err}"),
+            recoverable: true,
+            action_hint: None,
+        })?
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_get_settings() -> std::result::Result<BedrockSettings, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .get_settings()
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_update_settings(
+    patch: BedrockSettingsPatch,
+) -> std::result::Result<BedrockSettings, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .update_settings(patch)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_list_installations()
+-> std::result::Result<Vec<BedrockInstallation>, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .list_installations()
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_create_installation(
+    input: CreateInstallationInput,
+) -> std::result::Result<BedrockInstallation, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .create_installation(input)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_update_installation(
+    input: UpdateInstallationInput,
+) -> std::result::Result<BedrockInstallation, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .update_installation(input)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_delete_installation(
+    id: String,
+    delete_data: bool,
+) -> std::result::Result<(), BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .delete_installation(id, delete_data)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_refresh_version_catalog()
+-> std::result::Result<Vec<BedrockVersion>, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .refresh_version_catalog()
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_list_versions(
+    query: Option<String>,
+    installed_only: Option<bool>,
+) -> std::result::Result<Vec<BedrockVersion>, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .list_versions(query, installed_only)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_download_and_extract_version(
+    app: tauri::AppHandle,
+    uuid: String,
+) -> std::result::Result<BedrockTaskHandle, BedrockErrorPayload> {
+    let state = get_state().await?;
+    let sink: Arc<dyn BedrockProgressSink> = Arc::new(TauriProgressSink(app));
+    state
+        .download_and_extract_version(uuid, sink)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_cancel_task(
+    task_id: String,
+) -> std::result::Result<(), BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .cancel_task(&task_id)
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_remove_version_files(
+    uuid: String,
+) -> std::result::Result<(), BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .remove_version_files(&uuid)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_launch_installation(
+    app: tauri::AppHandle,
+    installation_id: String,
+) -> std::result::Result<BedrockLaunchResult, BedrockErrorPayload> {
+    let state = get_state().await?;
+    let sink: Arc<dyn BedrockProgressSink> = Arc::new(TauriProgressSink(app));
+    state
+        .launch_installation(installation_id, sink)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_list_backups(
+    installation_id: Option<String>,
+) -> std::result::Result<Vec<BedrockBackup>, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .list_backups(installation_id)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_create_com_mojang_backup(
+    installation_id: Option<String>,
+    label: String,
+) -> std::result::Result<BedrockBackup, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .create_com_mojang_backup(installation_id, label)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_restore_com_mojang_backup(
+    backup_id: String,
+) -> std::result::Result<(), BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .restore_com_mojang_backup(backup_id)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_open_data_folder(
+    target: String,
+) -> std::result::Result<(), BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .open_data_folder(target)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}

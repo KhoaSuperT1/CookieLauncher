@@ -904,7 +904,8 @@ watch(selectedSkin, () => {
 onMounted(() => {
 	window.addEventListener('offline', onOffline)
 	window.addEventListener('online', onOnline)
-	userCheckInterval = window.setInterval(checkUserChanges, 2000)
+	window.addEventListener('focus', onWindowFocus)
+	userCheckInterval = window.setInterval(checkUserChanges, 5000)
 	deleteLegacySkinPreviewStorage()
 })
 
@@ -912,6 +913,7 @@ onUnmounted(() => {
 	isUnmounted = true
 	window.removeEventListener('offline', onOffline)
 	window.removeEventListener('online', onOnline)
+	window.removeEventListener('focus', onWindowFocus)
 
 	if (userCheckInterval !== null) {
 		window.clearInterval(userCheckInterval)
@@ -932,8 +934,18 @@ function onOnline() {
 	void authServerQuery.refetch()
 }
 
-async function checkUserChanges() {
-	if (document.hidden) return
+function onWindowFocus() {
+	void checkUserChanges(true)
+}
+
+async function checkUserChanges(ignoreFocus = false) {
+	if (
+		document.hidden ||
+		document.documentElement.classList.contains('game-running-hibernated') ||
+		(!ignoreFocus && !document.hasFocus())
+	) {
+		return
+	}
 	try {
 		const defaultId = await get_default_user()
 		if (defaultId !== currentUserId.value) {

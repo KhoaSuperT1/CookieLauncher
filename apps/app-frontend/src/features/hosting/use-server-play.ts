@@ -37,7 +37,6 @@ import {
 	wait_for_install_job,
 } from '@/helpers/install'
 import { edit_icon, get, getInstanceIconUrl, list } from '@/helpers/instance'
-import { get as getCredentials } from '@/helpers/mr_auth'
 import { get_by_instance_id } from '@/helpers/process'
 import { cacheIconBytes } from '@/platform/app-lib/icons/commands'
 import { startJoinServer } from '@/platform/app-lib/worlds/commands'
@@ -114,7 +113,7 @@ export function useServerPlay(modals: Ref<ServerPlayModals | undefined>) {
 	}
 
 	async function assertAccount(target: LaunchTarget) {
-		if ((await getCredentials())?.user_id !== target.userId)
+		if (!auth.session_token.value || auth.user.value?.id !== target.userId)
 			throw new Error(formatMessage(messages.accountChanged))
 	}
 
@@ -341,24 +340,10 @@ export function useServerPlay(modals: Ref<ServerPlayModals | undefined>) {
 		pendingUpdate.value = undefined
 	}
 
-	async function waitForAuth() {
-		if (!auth.isReady || auth.isReady.value) return
-		await new Promise<void>((resolve) => {
-			const stop = watch(auth.isReady!, (ready) => {
-				if (ready) {
-					stop()
-					resolve()
-				}
-			})
-		})
-	}
-
 	const prepareMutation = useMutation({
 		mutationFn: async ({ serverId, worldId }: ServerPlayTarget) => {
-			await waitForAuth()
-			if (!auth.session_token.value && !(await modals.value?.showAccountRequired())) return
-			const credentials = await getCredentials()
-			if (!credentials) return
+			if (!auth.session_token.value || !auth.user.value) return
+			const userId = auth.user.value.id
 			const server = await client.archon.servers_v1.get(serverId)
 			const world = server.worlds.find((world) => world.id === worldId && world.is_active)
 			const sharedInstanceId = world?.content?.shared_instance_id
@@ -372,7 +357,7 @@ export function useServerPlay(modals: Ref<ServerPlayModals | undefined>) {
 				worldId,
 				sharedInstanceId,
 				name: server.name,
-				userId: credentials.user_id,
+				userId,
 				icon: getInstanceIconUrl(iconPath),
 				iconPath,
 			}
@@ -387,7 +372,7 @@ export function useServerPlay(modals: Ref<ServerPlayModals | undefined>) {
 				client.archon.servers_v0.get(serverId),
 			])
 			target.name = remote.name
-			if (legacyServer.owner_id === credentials.user_id) {
+			if (legacyServer.owner_id === userId) {
 				await launchMutation.mutateAsync({ target }).catch(() => {})
 				return
 			}

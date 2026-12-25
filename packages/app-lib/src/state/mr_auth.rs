@@ -1,7 +1,5 @@
-use crate::analytics::{self, AppEventType};
-use crate::state::{CacheBehaviour, CachedEntry};
 use crate::util::fetch::{FetchSemaphore, fetch_advanced};
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Duration, Utc};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -20,127 +18,28 @@ pub struct ModrinthCredentials {
 
 impl ModrinthCredentials {
     pub async fn get_and_refresh(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-        semaphore: &FetchSemaphore,
+        _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        _semaphore: &FetchSemaphore,
     ) -> crate::Result<Option<Self>> {
-        let creds = Self::get_active(exec).await?;
-
-        if let Some(mut creds) = creds {
-            if creds.expires < Utc::now() {
-                #[derive(Deserialize)]
-                struct Session {
-                    session: String,
-                }
-
-                let resp = fetch_advanced(
-                    Method::POST,
-                    concat!(env!("MODRINTH_API_URL"), "session/refresh"),
-                    None,
-                    None,
-                    Some(("Authorization", &*creds.session)),
-                    None,
-                    None,
-                    Some("/v2/session/refresh"),
-                    semaphore,
-                    exec,
-                )
-                .await
-                .ok()
-                .and_then(|resp| serde_json::from_slice::<Session>(&resp).ok());
-
-                if let Some(value) = resp {
-                    creds.session = value.session;
-                    creds.expires = Utc::now() + Duration::weeks(2);
-                    creds.upsert(exec).await?;
-
-                    Ok(Some(creds))
-                } else {
-                    Self::remove(&creds.user_id, exec).await?;
-
-                    analytics::add_event(
-                        "Generic",
-                        AppEventType::ModrinthSignOut {
-                            is_refresh_failed: true,
-                        },
-                    );
-
-                    Ok(None)
-                }
-            } else {
-                Ok(Some(creds))
-            }
-        } else {
-            Ok(None)
-        }
+        Ok(None)
     }
 
     pub async fn get_active(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<Option<Self>> {
-        if let Some(cached) = ACTIVE_CREDENTIALS_CACHE.read().as_ref() {
-            return Ok(cached.clone());
-        }
-
-        let res = sqlx::query!(
-            "
-            SELECT
-                id, active, session_id, expires
-            FROM modrinth_users
-            WHERE active = TRUE
-            "
-        )
-        .fetch_optional(exec)
-        .await?;
-
-        let creds = res.map(|x| Self {
-            session: x.session_id,
-            expires: Utc
-                .timestamp_opt(x.expires, 0)
-                .single()
-                .unwrap_or_else(Utc::now),
-            user_id: x.id,
-            active: x.active == 1,
-        });
-
-        *ACTIVE_CREDENTIALS_CACHE.write() = Some(creds.clone());
-
-        Ok(creds)
+        Ok(None)
     }
 
     pub async fn get_active_user_id(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<Option<String>> {
-        Ok(Self::get_active(exec)
-            .await?
-            .map(|credentials| credentials.user_id))
+        Ok(None)
     }
 
     pub async fn get_all(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<Vec<Self>> {
-        let res = sqlx::query!(
-            "
-            SELECT
-                id, active, session_id, expires
-            FROM modrinth_users
-            ORDER BY rowid
-            "
-        )
-        .fetch_all(exec)
-        .await?;
-
-        Ok(res
-            .into_iter()
-            .map(|x| Self {
-                session: x.session_id,
-                expires: Utc
-                    .timestamp_opt(x.expires, 0)
-                    .single()
-                    .unwrap_or_else(Utc::now),
-                user_id: x.id,
-                active: x.active == 1,
-            })
-            .collect())
+        Ok(Vec::new())
     }
 
     pub async fn upsert(
@@ -211,21 +110,9 @@ impl ModrinthCredentials {
     }
 
     pub(crate) async fn refresh_all(
-        pool: &SqlitePool,
-        fetch_semaphore: &FetchSemaphore,
+        _pool: &SqlitePool,
+        _fetch_semaphore: &FetchSemaphore,
     ) -> crate::Result<()> {
-        let all = Self::get_all(pool).await?;
-
-        let user_ids = all.into_iter().map(|x| x.user_id).collect::<Vec<_>>();
-
-        CachedEntry::get_user_many(
-            &user_ids.iter().map(|x| &**x).collect::<Vec<_>>(),
-            Some(CacheBehaviour::Bypass),
-            pool,
-            fetch_semaphore,
-        )
-        .await?;
-
         Ok(())
     }
 }
@@ -305,6 +192,16 @@ mod tests {
         sqlx::migrate!().run(&pool).await?;
 
         assert!(ModrinthCredentials::get_active(&pool).await?.is_none());
+        assert!(ModrinthCredentials::get_active_user_id(&pool).await?.is_none());
+        assert!(ModrinthCredentials::get_all(&pool).await?.is_empty());
+
+        let semaphore = FetchSemaphore(tokio::sync::Semaphore::new(1));
+        assert!(
+            ModrinthCredentials::get_and_refresh(&pool, &semaphore)
+                .await?
+                .is_none()
+        );
+        ModrinthCredentials::refresh_all(&pool, &semaphore).await?;
 
         let creds = ModrinthCredentials {
             session: "sess_test_1".to_string(),
@@ -314,27 +211,11 @@ mod tests {
         };
         creds.upsert(&pool).await?;
 
-        let fetched = ModrinthCredentials::get_active(&pool)
-            .await?
-            .expect("expected active modrinth credentials");
-        assert_eq!(fetched.user_id, "mr_user_1");
-        assert_eq!(fetched.session, "sess_test_1");
-
-        sqlx::query("DELETE FROM modrinth_users WHERE id = $1")
-            .bind("mr_user_1")
-            .execute(&pool)
-            .await?;
-
-        let cached = ModrinthCredentials::get_active(&pool)
-            .await?
-            .expect("expected in-memory cache hit after raw SQL delete");
-        assert_eq!(cached.user_id, "mr_user_1");
+        assert!(ModrinthCredentials::get_active(&pool).await?.is_none());
+        assert!(ModrinthCredentials::get_all(&pool).await?.is_empty());
 
         ModrinthCredentials::deactivate_all(&pool).await?;
         assert!(ModrinthCredentials::get_active(&pool).await?.is_none());
-
-        creds.upsert(&pool).await?;
-        assert!(ModrinthCredentials::get_active(&pool).await?.is_some());
 
         ModrinthCredentials::remove(&creds.user_id, &pool).await?;
         assert!(ModrinthCredentials::get_active(&pool).await?.is_none());

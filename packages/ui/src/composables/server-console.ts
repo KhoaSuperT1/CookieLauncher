@@ -9,7 +9,8 @@ import type { Log4jEvent, LogLevel, LogLine } from '../layouts/shared/console/ty
 const DEBUG_PERF = false
 
 // TODO: for true unbounded history, consider IndexedDB or similar
-const ARCHIVE_CAPACITY = 500_000
+const ARCHIVE_CAPACITY = 50_000
+const INITIAL_RING_CAPACITY = 256
 
 const ENTRY_START_RE = /^\[\d{2}:\d{2}:\d{2}\]/
 
@@ -103,15 +104,12 @@ function decodeLevel(code: LogLevelCode): LogLevel | null {
 // saved at 500k lines). Lines are stored by value — get(i) returns a fresh
 // LogLine each call, so consumers must not rely on reference identity.
 class ColumnarRingBuffer {
-	texts: (string | undefined)[]
-	levels: Uint8Array
+	texts: (string | undefined)[] = []
+	levels: Uint8Array = new Uint8Array(0)
 	private head = 0
 	private _size = 0
 
-	constructor(readonly capacity: number) {
-		this.texts = new Array(capacity)
-		this.levels = new Uint8Array(capacity)
-	}
+	constructor(readonly capacity: number) {}
 
 	get size(): number {
 		return this._size
@@ -119,11 +117,28 @@ class ColumnarRingBuffer {
 
 	push(text: string, level: LogLevel | null): boolean {
 		const wrapped = this._size === this.capacity
-		this.texts[this.head] = text
+		if (wrapped) {
+			this.texts[this.head] = text
+			this.levels[this.head] = encodeLevel(level)
+			this.head = (this.head + 1) % this.capacity
+			return true
+		}
+
+		if (this._size === this.levels.length) {
+			const nextCapacity =
+				this.levels.length === 0
+					? Math.min(INITIAL_RING_CAPACITY, this.capacity)
+					: Math.min(this.levels.length * 2, this.capacity)
+			const nextLevels = new Uint8Array(nextCapacity)
+			nextLevels.set(this.levels)
+			this.levels = nextLevels
+		}
+
+		this.texts.push(text)
 		this.levels[this.head] = encodeLevel(level)
 		this.head = (this.head + 1) % this.capacity
-		if (!wrapped) this._size++
-		return wrapped
+		this._size++
+		return false
 	}
 
 	get(index: number): LogLine {
@@ -153,8 +168,8 @@ class ColumnarRingBuffer {
 	}
 
 	clear(): void {
-		this.texts = new Array(this.capacity)
-		this.levels = new Uint8Array(this.capacity)
+		this.texts = []
+		this.levels = new Uint8Array(0)
 		this.head = 0
 		this._size = 0
 	}
@@ -277,11 +292,10 @@ export function createConsoleState() {
 			arr.push(line)
 		}
 
+		if (arr.length > ARCHIVE_CAPACITY) {
+			arr.splice(0, arr.length - ARCHIVE_CAPACITY)
+		}
 		if (didWrap) {
-			const evictedCount = Math.max(0, arr.length - archive.size)
-			if (evictedCount > 0) {
-				arr.splice(0, evictedCount)
-			}
 			wrapCount++
 		}
 

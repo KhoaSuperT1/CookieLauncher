@@ -923,6 +923,7 @@ async fn fetch_advanced_with_client_and_progress(
 /// Whether `url` points at the Modrinth CDN, compared by scheme and exact
 /// domain so that look-alike hosts such as `cdn.modrinth.com.example.com`
 /// never receive the user's credentials.
+#[cfg(test)]
 fn is_modrinth_cdn_url(url: &str) -> bool {
     let url = url::Url::parse(url);
 
@@ -942,7 +943,7 @@ async fn fetch_advanced_with_target(
     loading_bar: Option<(&LoadingBarId, f64)>,
     uri_path: Option<&'static str>,
     semaphore: &FetchSemaphore,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     client: &reqwest::Client,
     mut progress: Option<&mut FetchProgressFn<'_>>,
     to_file: bool,
@@ -957,16 +958,6 @@ async fn fetch_advanced_with_target(
             .is_ok()
             || WAIT_FOR_LOCAL_API_RATE_LIMIT.try_with(|_| ()).is_ok());
     let mut rate_limit_deadline = None;
-
-    let creds = if header
-        .as_ref()
-        .is_none_or(|x| &*x.0.to_lowercase() != "authorization")
-        && (is_modrinth_cdn_url(url) || is_api_url)
-    {
-        crate::state::ModrinthCredentials::get_active(exec).await?
-    } else {
-        None
-    };
 
     let download_meta_header = download_meta
         .map(|m| (DOWNLOAD_META_HEADER.to_string(), m.to_header_value()));
@@ -1032,10 +1023,6 @@ async fn fetch_advanced_with_target(
 
         if let Some(header) = header {
             req = req.header(header.0, header.1);
-        }
-
-        if let Some(ref creds) = creds {
-            req = req.header("Authorization", &creds.session);
         }
 
         if let Some((name, value)) = &download_meta_header {
@@ -1204,17 +1191,11 @@ pub async fn post_json(
     url: &str,
     json_body: serde_json::Value,
     semaphore: &FetchSemaphore,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
 ) -> crate::Result<()> {
     let _permit = semaphore.0.acquire().await?;
 
-    let mut req = INSECURE_REQWEST_CLIENT.post(url).json(&json_body);
-
-    if let Some(creds) =
-        crate::state::ModrinthCredentials::get_active(exec).await?
-    {
-        req = req.header("Authorization", &creds.session);
-    }
+    let req = INSECURE_REQWEST_CLIENT.post(url).json(&json_body);
 
     req.send().await?.error_for_status()?;
     Ok(())

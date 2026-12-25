@@ -1409,21 +1409,7 @@ pub async fn launch_minecraft(
         }
     }
 
-    let _ = state
-        .presence
-        .discord_rpc
-        .set_activity(&format!("Playing {}", instance.name), true, &state.pool)
-        .await;
-
-    let _ = state
-        .presence
-        .friends_socket
-        .update_status(Some(instance.name.clone()))
-        .await;
-
-    // Create Minecraft child by inserting it into the state
-    // This also spawns the process and prepares the subsequent processes
-    state
+    let process = state
         .process_manager
         .insert_new_process(
             &instance.id,
@@ -1467,5 +1453,29 @@ pub async fn launch_minecraft(
                 Ok(())
             },
         )
-        .await
+        .await?;
+
+    let post_launch_state = Arc::clone(state);
+    let post_launch_name = instance.name.clone();
+    let post_launch_path = instance.path.clone();
+    tokio::spawn(async move {
+        crate::state::instances::watcher::pause_saves_watch(
+            &post_launch_path,
+            &post_launch_state.file_watcher,
+            &post_launch_state.directories,
+        )
+        .await;
+        crate::state::db::shrink_memory(&post_launch_state.pool).await;
+        let _ = post_launch_state
+            .presence
+            .discord_rpc
+            .set_activity(
+                &format!("Playing {post_launch_name}"),
+                true,
+                &post_launch_state.pool,
+            )
+            .await;
+    });
+
+    Ok(process)
 }

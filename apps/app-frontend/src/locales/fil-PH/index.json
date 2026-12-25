@@ -125,21 +125,6 @@
   "app.action-bar.view-logs": {
     "message": "Tignan ang logs"
   },
-  "app.ads-consent.accept": {
-    "message": "Tanggapin lahat"
-  },
-  "app.ads-consent.body": {
-    "message": "Ginagawang posible ng mga advertisement ang Modrinth at pinopondohan nito ang mga bayad sa mga creator. Maaaring mag-imbak o mag-access ng cookies ang aming mga partner sa app upang i-personalize ang mga advertisement at sukatin ang pagsasagawa."
-  },
-  "app.ads-consent.manage": {
-    "message": "Pamahalaan ang mga kagustuhan"
-  },
-  "app.ads-consent.reject": {
-    "message": "Tanggihan lahat"
-  },
-  "app.ads-consent.title": {
-    "message": "Iyong pagkapribado at kung paano sinusuportahan ng mga ad ang Modrinth\n"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Ipakita ang mga instansya ng librerya sa masiksik na layout."
   },
@@ -208,15 +193,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Pagsisimula at nabigasyon"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Gamitin ang mga setting ng gawi na ito saanman ka naka-sign in. I-off ito upang magkaroon ng magkakahiwalay na setting sa device na ito."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Mag sign-in sayong Modrinth account para pagsabayin ang setting"
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Ipagsabay ang gawi sa iba't ibang device"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Idinaragdag ang server sa instansiya"
@@ -397,27 +373,6 @@
   },
   "app.skins.section.modrinth-pride": {
     "message": "Modrinth Pride"
-  },
-  "app.update-popup.body.download-complete": {
-    "message": "Tapos nang ma-download ang Modrinth App v{version}. Mag-reload upang ma-update ngayon, o awtomatiko sa pagsara ng Modrinth App."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Magagamit na ngayon ang Modrinth App v{version}. Gamitin ang iyong package manager upang i-update sa pinabagong tampok at pag-aayos!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Magagamit na ngayon ang Modrinth App v{version}! Hindi namin dinanload kaagad dahil naka-metro ang inyong network."
-  },
-  "app.update-popup.changelog": {
-    "message": "Changelog"
-  },
-  "app.update-popup.download": {
-    "message": "I-download ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Nakumpleto ang pagdownload"
-  },
-  "app.update-popup.title": {
-    "message": "May bagong update"
   },
   "app.update.complete-toast.text": {
     "message": "Dito pumindot upang matingnan ang changelog."

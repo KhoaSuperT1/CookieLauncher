@@ -12,6 +12,8 @@ use tauri_plugin_fs::FsExt;
 use theseus::prelude::*;
 
 mod api;
+mod bedrock_core;
+mod performance;
 
 #[cfg(target_os = "windows")]
 mod desktop_shortcut;
@@ -78,8 +80,7 @@ fn show_window(app: tauri::AppHandle) {
         let _ = win.set_focus();
         #[cfg(target_os = "windows")]
         {
-            static SHORTCUT_PROMPT_STARTED: AtomicBool =
-                AtomicBool::new(false);
+            static SHORTCUT_PROMPT_STARTED: AtomicBool = AtomicBool::new(false);
             if !SHORTCUT_PROMPT_STARTED.swap(true, Ordering::Relaxed)
                 && let Ok(settings_dir) = app.path().app_data_dir()
             {
@@ -147,7 +148,11 @@ fn main() {
 
     theseus::install_crypto_provider();
 
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4))
+        .unwrap_or(2);
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
         .enable_all()
         .build()
         .expect("failed to create app async runtime");
@@ -337,8 +342,8 @@ fn main() {
         });
 
     builder = builder
+        .on_window_event(performance::handle_window_event)
         .plugin(api::auth::init())
-        .plugin(api::mr_auth::init())
         .plugin(api::onboarding_checklist::init())
         .plugin(api::import::init())
         .plugin(api::install::init())
@@ -356,7 +361,6 @@ fn main() {
         .plugin(api::utils::init())
         .plugin(api::cache::init())
         .plugin(api::files::init())
-        .plugin(api::friends::init())
         .plugin(api::worlds::init())
         .manage(PendingUpdateData::default())
         .manage(RestartAfterPendingUpdate::default())
@@ -371,6 +375,24 @@ fn main() {
             toggle_decorations,
             show_window,
             restart_app,
+            bedrock_core::bedrock_get_system_status,
+            bedrock_core::bedrock_open_developer_settings,
+            bedrock_core::bedrock_get_settings,
+            bedrock_core::bedrock_update_settings,
+            bedrock_core::bedrock_list_installations,
+            bedrock_core::bedrock_create_installation,
+            bedrock_core::bedrock_update_installation,
+            bedrock_core::bedrock_delete_installation,
+            bedrock_core::bedrock_refresh_version_catalog,
+            bedrock_core::bedrock_list_versions,
+            bedrock_core::bedrock_download_and_extract_version,
+            bedrock_core::bedrock_cancel_task,
+            bedrock_core::bedrock_remove_version_files,
+            bedrock_core::bedrock_launch_installation,
+            bedrock_core::bedrock_list_backups,
+            bedrock_core::bedrock_create_com_mojang_backup,
+            bedrock_core::bedrock_restore_com_mojang_backup,
+            bedrock_core::bedrock_open_data_folder,
         ]);
 
     tracing::info!("Initializing app...");

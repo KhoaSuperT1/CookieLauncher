@@ -162,6 +162,9 @@ impl ContentStore {
         state: &State,
         purge_unused: bool,
     ) -> crate::Result<u64> {
+        if !purge_unused && self.any_instance_running(state).await? {
+            return Ok(0);
+        }
         let _exclusive = self.cleanup_lock.try_write().map_err(|_| ErrorKind::ContentStoreError("the shared store is busy; try cleanup again after content operations finish".into()))?;
         if catalog::setting(&self.pool, "store_layout_version")
             .await?

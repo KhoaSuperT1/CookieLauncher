@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Bekijk logs"
   },
-  "app.ads-consent.accept": {
-    "message": "Alles accepteren"
-  },
-  "app.ads-consent.body": {
-    "message": "Advertenties maken Modrinth mogelijk en financieren de uitbetalingen aan makers. Onze partners kunnen cookies in de app opslaan of gebruiken om advertenties te personaliseren en de prestaties te meten."
-  },
-  "app.ads-consent.manage": {
-    "message": "Voorkeuren beheren"
-  },
-  "app.ads-consent.reject": {
-    "message": "Alles afwijzen"
-  },
-  "app.ads-consent.title": {
-    "message": "Je privacy en hoe advertenties Modrinth ondersteunen"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Toon bibliotheek instanties in een compacte row lay-out."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Opstarten en navigeren"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Gebruik dit thema overal waar je bent aangemeld. Schakel dit uit om een apart thema op dit apparaat te houden."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Log in op een Modrinth account om instellingen te synchroniseren."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Thema synchroniseren tussen apparaten"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Server toevoegen aan instantie"
@@ -475,15 +451,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Zijbalk"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Gebruik deze instellingen overal waar je ingelogd bent. Zet dit uit om je instellingen apart te houden op dit apparaat."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Log in op je Modrinth-account om instellingen te synchroniseren."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Synchroniseer instellingen tussen apparaten"
   },
   "app.file-download.canceling": {
     "message": "Download annuleren..."
@@ -841,9 +808,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Als je de toegang van {username} tot deze gedeelde instantie intrekt, moet je die persoon opnieuw uitnodigen voordat die updates kunnen ontvangen."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Aanmelden"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "De dienst voor gedeelde instanties is momenteel niet beschikbaar, probeer het later nog eens"
@@ -1472,38 +1436,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "Een update is nodig om <name>{name}</name> te spelen. Update naar de meest recente versie om het spel te starten."
   },
-  "app.nav.add-account": {
-    "message": "Account toevoegen"
-  },
   "app.nav.create-new-instance": {
     "message": "Nieuwe instantie aanmaken"
   },
   "app.nav.home": {
     "message": "Start"
   },
-  "app.nav.loading-profile": {
-    "message": "Profiel wordt geladen..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth-account"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Account verwijderen"
-  },
   "app.nav.screenshots": {
     "message": "Schermafbeeldingen"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Log in bij Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Upgrade naar Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Profiel bekijken"
   },
   "app.navigation.go-back": {
     "message": "Ga terug"
@@ -2828,23 +2771,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Advertenties maken Modrinth mogelijk en financieren de uitbetalingen aan makers. Onze partners kunnen cookies in de app opslaan of gebruiken om advertenties te personaliseren en de prestaties te meten. Je kunt je hieronder afmelden of je voorkeuren beheren."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Laat Modrinth als jouw activiteit op Discord. Dit verandert niet activiteiten toegevoegd door mods."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth verzamelt analytics en gebruiksgegevens, zoals welke functies worden gebruikt, om ons te helpen de app te verbeteren. Deze gegevens zijn niet gekoppeld aan je naam, e-mail of Modrinth account. Door deze optie uit te schakelen meldt u zich uit en zullen uw gegevens niet langer worden verzameld."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Schakel telemetrie in"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetrie"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Toon de actie 'Details inspecteren' terwijl een installatie in de wachtrij staat of wordt uitgevoerd. Het is altijd beschikbaar voor mislukte of onderbroken installaties."
@@ -3572,30 +3503,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Gesyncte bronpakketten"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} is klaar met downloaden. Herlaad om nu te updaten, of automatisch wanneer je de Modrinth App afsluit."
-  },
-  "app.update-popup.body.linux": {
-    "message": "De Modrinth-app v{version} is beschikbaar. Gebruik je pakketbeheerder om bij te werken en zo de nieuwste functies en verbeteringen te krijgen!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} is nu beschikbaar! Omdat je nu op een netwerk met datalimiet zit, is de download niet automatisch gestart."
-  },
-  "app.update-popup.changelog": {
-    "message": "Wijzigingen"
-  },
-  "app.update-popup.download": {
-    "message": "Download ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Downloaden voltooid"
-  },
-  "app.update-popup.reload": {
-    "message": "Herladen om te updaten"
-  },
-  "app.update-popup.title": {
-    "message": "Update beschikbaar"
-  },
   "app.update.complete-toast.text": {
     "message": "Klik hier om het wijzigingenlogboek te bekijken."
   },
@@ -3611,9 +3518,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Nieuwe instantie aanmaken"
   },
-  "app.welcome-screen.description": {
-    "message": "Klaar om te beginnen met spelen?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Importeren vanuit launcher"
   },
@@ -3622,9 +3526,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Druk op <shortcut>N</shortcut> om snel een instantie te maken"
-  },
-  "app.welcome-screen.title": {
-    "message": "Welkom bij Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "voorbeeld.modrinth.gg"
@@ -4322,9 +4223,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Meld je aan bij Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Bij Modrinth aanmelden"
-  },
   "onboarding-checklist.title": {
     "message": "Aan de slag"
   },
@@ -4348,9 +4246,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Alleen client-side mods kunnen toegevoegd worden aan de server instantie"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Account"
   },
   "settings.sidebar.label.display": {
     "message": "Weergave"

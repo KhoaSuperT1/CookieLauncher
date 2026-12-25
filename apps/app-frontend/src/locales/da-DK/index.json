@@ -125,21 +125,6 @@
   "app.action-bar.view-logs": {
     "message": "Vis logs"
   },
-  "app.ads-consent.accept": {
-    "message": "Accepter alle"
-  },
-  "app.ads-consent.body": {
-    "message": "Reklamer gør Modrinth muligt og finansiere skaber udbetalinger. Vores partnere må gemme og tilgå cookies i appen for at personliggøre reklamer og måle effektivitet."
-  },
-  "app.ads-consent.manage": {
-    "message": "Administrer præferencer"
-  },
-  "app.ads-consent.reject": {
-    "message": "Afvis alle"
-  },
-  "app.ads-consent.title": {
-    "message": "Dit privatliv og hvordan reklamer hjælper Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Vis biblioteksinstanser i et kompakt række-layout."
   },
@@ -208,15 +193,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Opstart og navigation"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Brug disse adfærdsindstillinger overalt du er logget på. Slå dette fra for at holde separate indstillinger på denne enhed."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Log ind på en Modrinth-konto for at synkronisere indstillinger."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Synkroniser adfærd på tværs af enheder"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Tilføjet server til instance"
@@ -494,9 +470,6 @@
   "app.instance.share.remove-user-modal.user-avatar-alt": {
     "message": "{username}'s avatar"
   },
-  "app.instance.share.sign-in.button": {
-    "message": "Log ind"
-  },
   "app.instance.shared-instance-already-installed.install-anyway": {
     "message": "Installer alligevel"
   },
@@ -745,30 +718,6 @@
   },
   "app.skins.toggle-ears-features-on": {
     "message": "Slå til"
-  },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} er færdig med at download. Genindlæs for at opdatere nu, eller automatisk når du lukker Modrinth App."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} er nu tilgængelig. Brug din pakke-manager til at opdatere for de nyeste features og fejlrettelser!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} er nu tilgængelig! Siden du er på et begrænset netværk, vi downloadede den ikke automatisk."
-  },
-  "app.update-popup.changelog": {
-    "message": "Ændringslog"
-  },
-  "app.update-popup.download": {
-    "message": "Download ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Download færdiggjort"
-  },
-  "app.update-popup.reload": {
-    "message": "Genindlæs for at opdater"
-  },
-  "app.update-popup.title": {
-    "message": "Opdatering tilgængelig"
   },
   "app.update.complete-toast.text": {
     "message": "Klik her for at vise ændringslog."

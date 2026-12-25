@@ -4,10 +4,10 @@
 
 # CookieLauncher
 
-**A lightweight, privacy-focused Minecraft launcher forked from Modrinth App — with dual Microsoft Premium + Offline support and smoother performance**
+**A lightweight, privacy-focused Dual-Mode Minecraft launcher (Java + Bedrock Edition) forked from Modrinth App — with dual Microsoft Premium + Offline Java auth, pure Rust Bedrock UWP management, and smoother 8 GB RAM performance**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.1"><img src="https://img.shields.io/badge/Release-v1.1-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.1" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.2"><img src="https://img.shields.io/badge/Release-v1.2-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.2" /></a>
   <img src="https://img.shields.io/badge/Rust-1.95-DEA584?style=for-the-badge&logo=rust&logoColor=black" alt="Rust 1.95" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3" />
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.1">Download v1.1</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.2">Download v1.2</a>
   ·
   <a href="CHANGELOG.md">Changelog vs Modrinth App</a>
   ·
@@ -52,13 +52,14 @@
 
 ---
 
-## What's Different in v1.1
+## What's Different in v1.2
 
 See [`CHANGELOG.md`](CHANGELOG.md) for the complete comparison against upstream Modrinth App.
 
 | Area                    | Key Change                                                                                                                                                                               |
 | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Executable & Prompt** | Renamed Windows release binary from `theseus_gui.exe` to **`CookieLauncher.exe`** and added a first-run prompt to create a Desktop shortcut icon (`CookieLauncher.lnk`).                 |
+| **Dual-Mode (Java + Bedrock)** | Unified Edition Selector (`/`) separating **Java Edition** (`/java/*`, lazy-initialized) and **Bedrock Edition** (`/bedrock/*`, pure Rust `packages/bedrock-core` + isolated `bedrock.db` SQLite WAL + WinRT `PackageManager` + WU SOAP streaming downloader with `<FileDigest>` SHA-1/SHA-256 & HTTP `Range` resume + `com.mojang` backup/restore + GDK `1.21.120+` detection guard). |
+| **Executable & Prompt** | Windows release binary named **`CookieLauncher.exe`** with a first-run prompt to create a Desktop shortcut icon (`CookieLauncher.lnk`). |
 | **Dual Auth**           | Keeps default **Minecraft Premium (Microsoft OAuth)** login intact and adds **Offline Profiles** (`3–16` chars, canonical UUID v3 `OfflinePlayer:<username>`, `--userType legacy`).      |
 | **Privacy Cleanup**     | Disables the `ads` plugin / secondary `ads-window`, Hosting promos, Modrinth+, Intercom, SurveyPopup, Sentry, Tally, and analytics (`installation_id` cleared). Tightened CSP allowlist. |
 | **Auto-Updater Off**    | `tauri-plugin-updater` made optional (off by default) and `checkUpdates()` disabled so custom builds are never overwritten.                                                              |
@@ -87,7 +88,7 @@ flowchart LR
 
 ## Quick Start (Pre-built Release)
 
-1. Download **`CookieLauncher-v1.1-windows-x64.exe`** (`54.70 MiB`) from [`v1.1`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.1).
+1. Download the Windows x64 release from [`v1.2`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.2) (or build locally from source below).
 2. Ensure **WebView2 Runtime** is available (pre-installed on Windows 10/11).
 3. Launch **`CookieLauncher.exe`**. On first run, it will ask if you want to create a **CookieLauncher** shortcut icon on your Desktop.
 4. Choose either:

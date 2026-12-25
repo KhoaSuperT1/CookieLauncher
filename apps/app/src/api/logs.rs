@@ -13,8 +13,12 @@ pub struct Logs {
 */
 
 pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    tauri::plugin::Builder::new("logs")
-        .js_init_script(include_str!("webview-logs.js"))
+    let mut builder = tauri::plugin::Builder::new("logs");
+    #[cfg(debug_assertions)]
+    {
+        builder = builder.js_init_script(include_str!("webview-logs.js"));
+    }
+    builder
         .invoke_handler(tauri::generate_handler![
             logs_get_logs,
             logs_get_logs_by_filename,
@@ -24,9 +28,15 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             logs_get_latest_log_cursor,
             logs_get_live_log_buffer,
             logs_clear_live_log_buffer,
+            logs_set_live_stream_enabled,
             logs_log_webview,
         ])
         .build()
+}
+
+#[tauri::command]
+pub fn logs_set_live_stream_enabled(enabled: bool) {
+    theseus::process::set_live_log_stream_enabled(enabled);
 }
 
 #[tauri::command]

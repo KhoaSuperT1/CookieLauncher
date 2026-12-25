@@ -1,12 +1,5 @@
 <script setup lang="ts">
-import {
-	defineMessages,
-	injectAuth,
-	injectNotificationManager,
-	injectUserPreferences,
-	Toggle,
-	useVIntl,
-} from '@modrinth/ui'
+import { defineMessages, injectNotificationManager, Toggle, useVIntl } from '@modrinth/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed } from 'vue'
 
@@ -22,25 +15,10 @@ import {
 
 const appSettings = useAppSettings()
 const { formatMessage } = useVIntl()
-const auth = injectAuth()
 const { handleError } = injectNotificationManager()
-const { updatePreferences } = injectUserPreferences()
 const queryClient = useQueryClient()
 
 const messages = defineMessages({
-	syncAcrossDevicesTitle: {
-		id: 'app.behavior-settings.sync-across-devices.title',
-		defaultMessage: 'Sync behavior across devices',
-	},
-	syncAcrossDevicesDescription: {
-		id: 'app.behavior-settings.sync-across-devices.description',
-		defaultMessage:
-			"Use these behavior settings everywhere you're signed in. Turn this off to keep separate settings on this device.",
-	},
-	syncAcrossDevicesSignedOutTooltip: {
-		id: 'app.behavior-settings.sync-across-devices.signed-out-tooltip',
-		defaultMessage: 'Sign into a Modrinth account to sync settings.',
-	},
 	startupAndNavigationTitle: {
 		id: 'app.behavior-settings.startup-and-navigation.title',
 		defaultMessage: 'Startup and navigation',
@@ -130,7 +108,6 @@ const messages = defineMessages({
 })
 
 type BehaviorSettingKey =
-	| 'sync_behavior_across_devices'
 	| 'hide_on_process_start'
 	| 'refocus_on_game_close'
 	| 'toggle_sidebar'
@@ -148,7 +125,6 @@ await settingsQuery.suspense()
 const settings = computed(() => settingsQuery.data.value!)
 
 function applyBehaviorSettings(value: AppSettings): void {
-	appSettings.setBehaviorSyncAcrossDevices(value.sync_behavior_across_devices)
 	appSettings.refocusOnGameClose = value.refocus_on_game_close
 	appSettings.compactInstanceCards = value.compact_instance_cards
 	appSettings.showPlayTime = value.show_play_time
@@ -163,22 +139,6 @@ const settingsMutation = useMutation({
 	scope: { id: 'app-settings' },
 	mutationFn: async (patch: BehaviorSettingsPatch) => {
 		const nextSettings: AppSettings = { ...(await get()), ...patch }
-
-		if (nextSettings.sync_behavior_across_devices && auth.user.value) {
-			await updatePreferences({
-				behavior: {
-					minimize_app: nextSettings.hide_on_process_start,
-					refocus_on_game_close: nextSettings.refocus_on_game_close,
-					hide_right_sidebar: nextSettings.toggle_sidebar,
-					compact_instance_cards: nextSettings.compact_instance_cards,
-					show_play_time: nextSettings.show_play_time,
-					hide_nametag: nextSettings.hide_nametag_skins_page,
-					warn_on_unknown_modpacks: nextSettings.warn_on_unknown_modpacks,
-					skip_non_essential_warnings: nextSettings.skip_non_essential_warnings,
-				},
-			})
-		}
-
 		await set(nextSettings)
 	},
 	onMutate: async (patch) => {
@@ -210,34 +170,7 @@ function updateSetting<K extends BehaviorSettingKey>(key: K, value: AppSettings[
 }
 </script>
 <template>
-	<section class="border-0 border-b border-divider pb-6">
-		<div class="flex items-center justify-between gap-4">
-			<div>
-				<h2 id="sync-behavior-across-devices-label" class="m-0 text-lg font-semibold text-contrast">
-					{{ formatMessage(messages.syncAcrossDevicesTitle) }}
-				</h2>
-				<p class="m-0 mt-1 text-secondary">
-					{{ formatMessage(messages.syncAcrossDevicesDescription) }}
-				</p>
-			</div>
-			<span
-				v-tooltip="
-					!auth.user.value ? formatMessage(messages.syncAcrossDevicesSignedOutTooltip) : undefined
-				"
-				class="inline-flex shrink-0"
-			>
-				<Toggle
-					id="sync-behavior-across-devices"
-					:model-value="Boolean(auth.user.value) && settings.sync_behavior_across_devices"
-					:disabled="!auth.user.value"
-					aria-labelledby="sync-behavior-across-devices-label"
-					@update:model-value="updateSetting('sync_behavior_across_devices', $event)"
-				/>
-			</span>
-		</div>
-	</section>
-
-	<section class="mt-6">
+	<section>
 		<h2 class="m-0 text-xl font-semibold text-contrast">
 			{{ formatMessage(messages.startupAndNavigationTitle) }}
 		</h2>

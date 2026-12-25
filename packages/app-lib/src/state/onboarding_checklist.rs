@@ -40,7 +40,9 @@ pub(crate) async fn get_onboarding_checklist(
         has_created_instance: row.has_created_instance == 1,
         has_logged_into_minecraft: row.has_logged_into_minecraft == 1,
         has_logged_into_modrinth: row.has_logged_into_modrinth == 1,
-        show_checklist: row.show_checklist == 1,
+        show_checklist: row.show_checklist == 1
+            && !(row.has_created_instance == 1
+                && row.has_logged_into_minecraft == 1),
     })
 }
 
@@ -88,16 +90,8 @@ pub(crate) async fn mark_onboarding_checklist_item(
         return Ok(None);
     }
 
-    sqlx::query!(
-        "
-        UPDATE onboarding_checklist
-        SET show_checklist = FALSE
-        WHERE id = 0
-            AND show_checklist = TRUE
-            AND has_created_instance = TRUE
-            AND has_logged_into_minecraft = TRUE
-            AND has_logged_into_modrinth = TRUE
-        "
+    sqlx::query(
+        "UPDATE onboarding_checklist SET show_checklist = FALSE WHERE id = 0 AND show_checklist = TRUE AND has_created_instance = TRUE AND has_logged_into_minecraft = TRUE",
     )
     .execute(pool)
     .await?;

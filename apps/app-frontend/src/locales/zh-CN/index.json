@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "查看日志"
   },
-  "app.ads-consent.accept": {
-    "message": "全部接受"
-  },
-  "app.ads-consent.body": {
-    "message": "​广告维持着 Modrinth 的持续运营，并为创作者收益提供资金支持。我们的合作伙伴可能会在应用中存储或读取 Cookie，以提供个性化广告并评估广告效果。"
-  },
-  "app.ads-consent.manage": {
-    "message": "管理偏好设置"
-  },
-  "app.ads-consent.reject": {
-    "message": "全部拒绝"
-  },
-  "app.ads-consent.title": {
-    "message": "您的隐私以及广告如何支持 Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "用紧凑行式布局显示库实例。"
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "启动与导航"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "在你登录的所有设备上使用这些行为设置。关闭它后可以在设备上单独设置。"
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "登录 Modrinth 账户以同步设置。"
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "跨设备同步行为"
   },
   "app.browse.add-servers-to-instance": {
     "message": "添加服务器到实例"
@@ -484,15 +460,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "侧边栏"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "在你登录的所有设备上使用这些行为设置。关闭它后可以在设备上单独设置。"
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "登录到一个Modrinth账号以同步设置。"
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "跨设备同步功能"
   },
   "app.file-download.canceling": {
     "message": "正在取消下载……"
@@ -853,9 +820,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "若撤销 {username} 对该共享实例的访问权限，你需要重新向其发送邀请才能使其接收后续更新。"
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "登录"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "共享实例服务暂时无法访问，请稍后再试"
@@ -1544,38 +1508,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "需要更新至最新版本才能运行<name> {name}</name>。请更新后启动游戏。"
   },
-  "app.nav.add-account": {
-    "message": "添加账户"
-  },
   "app.nav.create-new-instance": {
     "message": "创建实例"
   },
   "app.nav.home": {
     "message": "首页"
   },
-  "app.nav.loading-profile": {
-    "message": "个人主页加载中……"
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth账户"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "移除账户"
-  },
   "app.nav.screenshots": {
     "message": "截图"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "登录到 Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "升级至Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "查看个人主页"
   },
   "app.navigation.go-back": {
     "message": "返回"
@@ -2906,35 +2849,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "广告使 Modrinth 得以运营，并为创作者报酬提供资金支持。我们的合作伙伴可能会在应用中存储或访问 Cookie，以便实现广告个性化和效果衡量。您可以在下方选择退出或管理您的偏好设置。"
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "在 Discord 上将 Modrinth App 显示为您当前的活动。这不会影响模组为游戏实例添加的 Rich Presence。需要重启应用生效。"
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth 会收集分析和使用数据，例如哪些功能被使用，以帮助我们改进应用。这些数据不会与你的姓名、邮箱或 Modrinth 账号关联。禁用此选项即表示你选择退出，你的数据将不再被收集。"
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "启用遥测"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "安装ID 是随机生成的 Modrints 应用程序副本的标识符。它没有链接到您的名称、电子邮件或帐户。"
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "安装ID"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "重置安装ID"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "安装ID已重置"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "遥测"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "安装操作处于队列中或正在执行时显示检查详细信息操作。对于失败或中断的安装，它始终可用。"
@@ -3776,30 +3695,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "同步的资源包"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} 更新已下载完成！立即重启更新，或退出时自动安装。"
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} 现已发布。请使用你的软件包管理器进行更新，获取最新功能与修复！"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} 现已发布！由于你正在使用按流量计费的网络，该更新未自动下载。"
-  },
-  "app.update-popup.changelog": {
-    "message": "更新日志"
-  },
-  "app.update-popup.download": {
-    "message": "下载（{size}）"
-  },
-  "app.update-popup.download-complete": {
-    "message": "下载完成"
-  },
-  "app.update-popup.reload": {
-    "message": "重新加载以更新"
-  },
-  "app.update-popup.title": {
-    "message": "有可用的更新"
-  },
   "app.update.complete-toast.text": {
     "message": "点击此处查看更新日志。"
   },
@@ -3815,9 +3710,6 @@
   "app.welcome-screen.create-instance": {
     "message": "创建一个实例"
   },
-  "app.welcome-screen.description": {
-    "message": "准备好开始游戏了吗？"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "从其他启动器导入实例"
   },
@@ -3826,9 +3718,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "按 <shortcut>N</shortcut> 键快速创建实例"
-  },
-  "app.welcome-screen.title": {
-    "message": "欢迎使用 Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4760,9 +4649,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "登录 Minecraft 账号"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "登录 Modrinth 账号"
-  },
   "onboarding-checklist.title": {
     "message": "新手引导"
   },
@@ -4795,9 +4681,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "只能将客户端模组添加到服务器实例中"
-  },
-  "settings.sidebar.label.account": {
-    "message": "账户"
   },
   "settings.sidebar.label.display": {
     "message": "显示"

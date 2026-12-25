@@ -6,7 +6,6 @@
 			variant="app"
 			site-url="https://modrinth.com"
 			project-link-mode="app"
-			:edit-profile-link="openProfileSettings"
 			external-navigation
 		>
 			<template #project-actions="{ project }">
@@ -97,7 +96,6 @@ import { computed, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 
 import { useServerInstallContent } from '@/features/browse/server-install-content'
-import { injectSettingsActions } from '@/features/settings/settings-actions'
 import { get_project, get_version_many } from '@/helpers/cache.js'
 import {
 	block_user,
@@ -116,7 +114,6 @@ import { useBreadcrumb } from '@/shared/breadcrumbs'
 
 const route = useRoute()
 const router = useRouter()
-const { openProfile: openProfileSettings } = injectSettingsActions()
 const queryClient = useQueryClient()
 const { formatMessage } = useVIntl()
 const { handleError } = injectNotificationManager()

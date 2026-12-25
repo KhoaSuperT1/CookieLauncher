@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import {
 	AppearanceSettingsLayout,
-	injectAuth,
 	injectNotificationManager,
-	injectUserPreferences,
 	provideAppearanceSettings,
 } from '@modrinth/ui'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
@@ -17,25 +15,17 @@ import { type AppSettings, appSettingsKeys, get, set } from '@/helpers/settings.
 
 const theme = useTheme()
 const appSettings = useAppSettings()
-const auth = injectAuth()
 const { handleError } = injectNotificationManager()
-const { updatePreferences } = injectUserPreferences()
 const queryClient = useQueryClient()
 const os = platform()
 
-type AppearanceSettingKey =
-	| 'theme'
-	| 'sync_theme_across_devices'
-	| 'advanced_rendering'
-	| 'app_zoom'
-	| 'native_decorations'
+type AppearanceSettingKey = 'theme' | 'advanced_rendering' | 'app_zoom' | 'native_decorations'
 
 type AppearanceSettings = Pick<AppSettings, AppearanceSettingKey>
 
 function readAppearanceSettings(): AppearanceSettings {
 	return {
 		theme: theme.preferred,
-		sync_theme_across_devices: theme.syncAcrossDevices,
 		advanced_rendering: theme.advancedRendering,
 		app_zoom: appSettings.appZoom,
 		native_decorations: appSettings.nativeDecorations,
@@ -49,7 +39,6 @@ function applyAppearanceSettings(value: AppearanceSettings, preferredDark?: Dark
 		theme.preferredDark = value.theme
 	}
 	theme.preferred = value.theme
-	theme.syncAcrossDevices = value.sync_theme_across_devices
 	theme.advancedRendering = value.advanced_rendering
 	appSettings.appZoom = value.app_zoom
 	appSettings.nativeDecorations = value.native_decorations
@@ -106,10 +95,6 @@ function setTheme(value: ColorTheme): Promise<void> {
 	return settingsMutation.mutateAsync({ theme: value })
 }
 
-function setSyncAcrossDevices(enabled: boolean): Promise<void> {
-	return settingsMutation.mutateAsync({ sync_theme_across_devices: enabled })
-}
-
 function setAdvancedRendering(enabled: boolean): Promise<void> {
 	return settingsMutation.mutateAsync({ advanced_rendering: enabled })
 }
@@ -125,11 +110,6 @@ provideAppearanceSettings({
 		system: computed(() => (theme.native === 'light' ? 'light' : preferredDarkTheme.value)),
 		preferredDark: preferredDarkTheme,
 		set: setTheme,
-		syncAcrossDevices: {
-			value: computed(() => theme.syncAcrossDevices),
-			set: setSyncAcrossDevices,
-		},
-		syncDisabled: computed(() => !auth.user.value),
 	},
 	zoom: {
 		value: zoom,
@@ -149,7 +129,6 @@ provideAppearanceSettings({
 					set: setNativeDecorations,
 				}
 			: undefined,
-	updatePreferences,
 })
 </script>
 

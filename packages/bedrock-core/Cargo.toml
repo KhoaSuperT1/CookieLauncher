@@ -1,0 +1,40 @@
+[package]
+name = "bedrock-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
+dashmap = { workspace = true }
+dirs = { workspace = true }
+futures-util = { workspace = true }
+open = { workspace = true }
+quick-xml = { workspace = true }
+reqwest = { workspace = true, features = ["deflate", "gzip", "http2", "json", "rustls-no-provider", "stream", "system-proxy"] }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha1_smol = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }
+sysinfo = { workspace = true, features = ["disk", "system"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v4"] }
+zip = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winreg = { workspace = true }
+windows-core = { workspace = true }
+windows = { workspace = true, features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Storage", "Storage_Search", "Win32_Foundation", "Win32_System_WinRT"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

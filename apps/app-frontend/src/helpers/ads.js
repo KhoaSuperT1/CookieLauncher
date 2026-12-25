@@ -1,4 +1,4 @@
-export async function init_ads_window(_overrideShown = false) {
+export async function init_ads_window() {
 	return null
 }
 
@@ -10,7 +10,7 @@ export async function release_ads_window_hold() {
 	return null
 }
 
-export async function hide_ads_window(_reset) {
+export async function hide_ads_window() {
 	return null
 }
 
@@ -18,7 +18,7 @@ export async function should_show_ads_consent_popup() {
 	return false
 }
 
-export async function perform_ads_consent_action(_action) {
+export async function perform_ads_consent_action() {
 	return null
 }
 
@@ -30,7 +30,7 @@ export async function record_ads_click() {
 	return null
 }
 
-export async function open_ads_link(_path, _origin) {
+export async function open_ads_link() {
 	return null
 }
 

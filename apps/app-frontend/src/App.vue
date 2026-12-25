@@ -4,25 +4,15 @@ import {
 	ArrowLeftRightIcon,
 	CompassIcon,
 	ImageIcon,
-	LogInIcon,
-	LogOutIcon,
 	PlayIcon,
 	PlusIcon,
 	RefreshCwIcon,
 	SettingsIcon,
 	ShirtIcon,
-	SpinnerIcon,
-	ToggleRightIcon,
-	UserIcon,
-	UserPlusIcon,
-	XIcon,
 } from '@modrinth/assets'
 import {
-	AccountSwitchOverlay,
 	Admonition,
-	Avatar,
 	commonMessages,
-	commonSettingsMessages,
 	ContentInstallModal,
 	ContentUpdaterModal,
 	createServerInviteHandoff,
@@ -30,7 +20,6 @@ import {
 	CreationFlowModal,
 	defineMessages,
 	I18nDebugPanel,
-	IconButton,
 	LoadingBar,
 	MarkdownBody,
 	NotificationPanel,
@@ -47,11 +36,9 @@ import {
 	provideServerOnboardingFlow,
 	provideServerPlay,
 	ServerOnboardingModal,
-	TeleportOverflowMenu,
 	TooltipDirective,
 	useDebugLogger,
 	useHostingIntercom,
-	UserRoleIcon,
 	useVIntl,
 } from '@modrinth/ui'
 import { renderString } from '@modrinth/utils/parse'
@@ -60,14 +47,11 @@ import { getVersion } from '@tauri-apps/api/app'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { type } from '@tauri-apps/plugin-os'
-import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
-import { getReusableStoredAccount } from '@/app/runtime/reusable-stored-account'
 import { useAppZoom } from '@/app/runtime/use-app-zoom'
 import { useRouteLoading } from '@/app/runtime/use-route-loading'
 import { useSharedInstanceLockSync } from '@/app/runtime/use-shared-instance-lock-sync'
@@ -84,7 +68,6 @@ import MinecraftAuthErrorModal from '@/components/ui/minecraft-auth-error-modal/
 import MinecraftRequiredModal from '@/components/ui/minecraft-required-modal/MinecraftRequiredModal.vue'
 import InstallToPlayModal from '@/components/ui/modal/InstallToPlayModal.vue'
 import ModpackAlreadyInstalledModal from '@/components/ui/modal/ModpackAlreadyInstalledModal.vue'
-import ModrinthAccountRequiredModal from '@/components/ui/modal/ModrinthAccountRequiredModal.vue'
 import UpdateToPlayModal from '@/components/ui/modal/UpdateToPlayModal.vue'
 import NavButton from '@/components/ui/NavButton.vue'
 import QuickInstanceSwitcher from '@/components/ui/QuickInstanceSwitcher.vue'
@@ -95,52 +78,29 @@ import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
-import { useQuickInstanceLimit } from '@/composables/use-quick-instance-limit.ts'
-import { isDarkTheme, useTheme } from '@/composables/use-theme.ts'
-import { config } from '@/config'
+import { useTheme } from '@/composables/use-theme.ts'
 import { useBrowseRoutePrefetch } from '@/features/browse/use-browse-route-prefetch'
 import ServerPlayHandler from '@/features/hosting/play-handler.vue'
-import { prefetchHostingData } from '@/features/hosting/prefetch'
 import InstanceActionModals from '@/features/instances/instance-actions/instance-action-modals.vue'
 import {
 	createInstanceLaunchState,
 	provideInstanceLaunchState,
 } from '@/features/instances/launch-state'
-import {
-	instanceKeys,
-	instanceListQueryOptions,
-	screenshotKeys,
-} from '@/features/instances/queries'
+import { instanceListQueryOptions } from '@/features/instances/queries'
 import SharedInstanceLockNotice from '@/features/instances/SharedInstanceLockNotice.vue'
 import { maxMemoryQueryOptions } from '@/features/java/queries'
 import SharedInstanceModals from '@/features/library/shared-instances/SharedInstanceModals.vue'
 import { provideMinecraftAccounts } from '@/features/minecraft-accounts/context'
 import AppSettingsModal from '@/features/settings/app-settings-modal/index.vue'
 import { provideSettingsActions } from '@/features/settings/settings-actions'
-import { getAccountAppearance, rememberAccountAppearance } from '@/helpers/account-appearance.ts'
 import { check_reachable } from '@/helpers/auth.js'
-import { get_user, get_user_many, get_version } from '@/helpers/cache.js'
+import { get_user, get_version } from '@/helpers/cache.js'
 import { gameSettingsQueryOptions } from '@/helpers/game-options'
 import { install_create_modpack_instance, install_get_modpack_preview } from '@/helpers/install'
-import {
-	can_current_user_use_shared_instances,
-	get as getInstance,
-	run,
-	set_global_synced_option,
-} from '@/helpers/instance'
-import {
-	get as getCreds,
-	getAll as getAllCreds,
-	login,
-	logout,
-	removeUser,
-	reportSessionValidation,
-	setActive,
-} from '@/helpers/mr_auth.ts'
+import { get as getInstance, run } from '@/helpers/instance'
 import { get_all as getRunningProcesses } from '@/helpers/process'
 import { mergeUrlQuery, parseModrinthLink } from '@/helpers/project-links.ts'
 import {
-	appSettingsKeys,
 	appSettingsQueryOptions,
 	get as getSettings,
 	set as setSettings,
@@ -151,15 +111,12 @@ import {
 	gameOptionsSyncSourcesQueryOptions,
 	globalSyncedOptionsQueryOptions,
 	initializedSyncedOptionsQueryOptions,
-	syncedOptionsKeys,
 	syncedServersQueryOptions,
 } from '@/helpers/synced-options'
 import { syncedPackQueryOptions } from '@/helpers/synced-packs'
-import { hasActivePride26Midas, hasMidasBadge } from '@/helpers/user-campaigns.ts'
-import { get_user_preferences } from '@/helpers/user-preferences.ts'
 import { parse_modrinth_user_link } from '@/helpers/users'
 import { getOS, isDev } from '@/helpers/utils.js'
-import i18n, { setLocale } from '@/i18n.config'
+import { setLocale } from '@/i18n.config'
 import { createFileDownload } from '@/platform/adapters/file-download'
 import { createIconCache } from '@/platform/adapters/icon-cache'
 import { startJoinServer, startJoinSingleplayerWorld } from '@/platform/app-lib/worlds/commands'
@@ -182,7 +139,6 @@ import { AppPopupNotificationManager } from './providers/app-popup-notifications
 debugStartup('App setup entered')
 const appSettings = useAppSettings()
 const appTheme = useTheme()
-const quickInstances = useQuickInstanceLimit()
 const router = useRouter()
 const route = useRoute()
 const { channel: appEventChannel, events: appEvents } = setupAppEventsProvider()
@@ -192,10 +148,6 @@ provideBreadcrumbManager(breadcrumbManager)
 
 const APP_LEFT_NAV_WIDTH = '4rem'
 const INTERCOM_BUBBLE_DEFAULT_PADDING = 20
-const credentials = ref()
-const storedModrinthAccounts = ref([])
-let credentialsRefreshId = 0
-let startupCredentialsChecked = false
 const sidebarToggled = ref(true)
 watch(
 	() => appSettings.toggleSidebar,
@@ -203,33 +155,42 @@ watch(
 		sidebarToggled.value = !toggleSidebar
 	},
 )
+const currentEdition = computed(() => {
+	if (route.matched.length === 0) {
+		const initialPath = window.location.pathname
+		if (initialPath === '/' || initialPath === '/index.html') {
+			return 'selector'
+		}
+		if (initialPath.startsWith('/bedrock')) {
+			return 'bedrock'
+		}
+		return 'java'
+	}
+	return String(route.meta?.edition ?? 'java')
+})
+const isJavaRoute = computed(() => currentEdition.value === 'java')
+const shellReady = ref(false)
+const javaStateInitialized = ref(false)
+const stateInitialized = computed(
+	() => shellReady.value && (!isJavaRoute.value || javaStateInitialized.value),
+)
+const javaReady = computed(() => isJavaRoute.value && javaStateInitialized.value)
 const forceSidebar = computed(
 	() =>
 		route.path.startsWith('/browse') ||
 		route.path.startsWith('/project') ||
 		route.path.startsWith('/user'),
 )
-const sidebarVisible = computed(() => sidebarToggled.value || forceSidebar.value)
-const hostingRouteActive = computed(() => route.path.startsWith('/hosting'))
-const hostingUpdateRequired = computed(
-	() =>
-		hostingRouteActive.value &&
-		!!appUpdateState.availableUpdate.value &&
-		appUpdateState.updatesEnabled.value,
+const sidebarVisible = computed(
+	() => javaReady.value && (sidebarToggled.value || forceSidebar.value),
 )
-const hostingIntercomIdentityKey = computed(() => {
-	const rawServerId = route.params.id
-	const serverId = Array.isArray(rawServerId) ? rawServerId[0] : rawServerId
-	const userId = credentials.value?.user_id ?? credentials.value?.user?.id ?? 'anonymous'
-	return `${userId}:${serverId ?? 'hosting'}`
-})
 const hostingIntercom = useHostingIntercom({
 	enabled: computed(() => false),
 	appId: '',
 	fetchToken: async () => {
 		throw new Error('Disabled')
 	},
-	identityKey: hostingIntercomIdentityKey,
+	identityKey: computed(() => 'anonymous'),
 	horizontalPadding: computed(() => INTERCOM_BUBBLE_DEFAULT_PADDING),
 })
 
@@ -255,7 +216,14 @@ const { addPopupNotification } = popupNotificationManager
 
 const tauriApiClient = createAppClient()
 provideModrinthClient(tauriApiClient)
-useBrowseRoutePrefetch(tauriApiClient)
+const JavaRuntimeHooks = defineComponent({
+	name: 'JavaRuntimeHooks',
+	setup() {
+		useBrowseRoutePrefetch(tauriApiClient)
+		useSharedInstanceLockSync()
+		return () => null
+	},
+})
 provideServerOnboardingFlow(createServerOnboardingFlow())
 provideServerInviteHandoff(createServerInviteHandoff())
 provideFileDownload(createFileDownload(tauriApiClient, trackExternalFileDownload))
@@ -270,29 +238,7 @@ const serverPlay = {
 	},
 }
 provideServerPlay(serverPlay)
-const { data: authenticatedModrinthUser } = useQuery({
-	queryKey: computed(() => ['authenticated-user', 'campaigns', credentials.value?.user?.id]),
-	queryFn: () => tauriApiClient.labrinth.users_v3.getAuthenticated(),
-	enabled: () => !!credentials.value?.session,
-	retry: false,
-})
-useQuery({
-	queryKey: computed(() => instanceKeys.sharedEligibility(credentials.value?.user?.id)),
-	queryFn: can_current_user_use_shared_instances,
-	enabled: () => !!credentials.value?.session && !!credentials.value?.user?.id,
-	retry: false,
-	staleTime: Infinity,
-	refetchOnMount: false,
-	refetchOnWindowFocus: false,
-	refetchOnReconnect: false,
-})
-const hasPlus = computed(
-	() =>
-		!!credentials.value?.user &&
-		(hasMidasBadge(credentials.value.user) ||
-			hasActivePride26Midas(authenticatedModrinthUser.value?.campaigns?.pride_26)),
-)
-const { width: sidebarWidth, animatedWidth: animatedSidebarWidth } = useSidebarSize(hasPlus)
+const { animatedWidth: animatedSidebarWidth } = useSidebarSize(false)
 const sidebarWidthPx = computed(() => `${animatedSidebarWidth.value}px`)
 const offline = ref(!navigator.onLine)
 window.addEventListener('offline', () => {
@@ -388,16 +334,15 @@ function onCreationIconSaved(iconPath, config) {
 
 const displayedServerInviteNotifications = new Set()
 const serverInvitePopupNotificationIds = new Set()
-let liveNotificationGeneration = 0
-let liveNotificationsEnabled = true
+const liveNotificationGeneration = 0
+const liveNotificationsEnabled = false
 
 const os = ref('')
 const isDevEnvironment = ref(false)
 
-const stateInitialized = ref(false)
 const globalSyncedOptionsQuery = useQuery({
 	...globalSyncedOptionsQueryOptions(),
-	enabled: computed(() => stateInitialized.value),
+	enabled: javaReady,
 })
 useQueries({
 	queries: computed(() =>
@@ -413,7 +358,7 @@ useQueries({
 			syncedPackQueryOptions('datapack'),
 		].map((options) => ({
 			...options,
-			enabled: stateInitialized.value && options.enabled !== false,
+			enabled: javaReady.value && options.enabled !== false,
 		})),
 	),
 })
@@ -438,6 +383,7 @@ const authServerQuery = useQuery({
 	refetchInterval: 5 * 60 * 1000, // 5 minutes
 	retry: false,
 	refetchOnWindowFocus: false,
+	enabled: javaReady,
 })
 
 const authUnreachable = computed(() => {
@@ -449,6 +395,8 @@ const authUnreachable = computed(() => {
 })
 
 let unlistenEditMenu
+let unlistenResize
+let isUnmounted = false
 
 function handleEditMenuAction(action) {
 	const event = new CustomEvent(`edit-menu:${action}`, { cancelable: true })
@@ -470,7 +418,9 @@ async function syncRunningProcessHibernation() {
 useAppEvent(
 	'process',
 	() => {
-		void syncRunningProcessHibernation()
+		if (javaStateInitialized.value) {
+			void syncRunningProcessHibernation()
+		}
 	},
 	appEvents,
 )
@@ -487,7 +437,6 @@ onMounted(async () => {
 	}
 
 	await useCheckDisableMouseover()
-	void syncRunningProcessHibernation()
 
 	document.querySelector('body').addEventListener('click', handleClick)
 	document.querySelector('body').addEventListener('auxclick', handleAuxClick)
@@ -497,11 +446,13 @@ onMounted(async () => {
 })
 
 onUnmounted(async () => {
+	isUnmounted = true
 	document.querySelector('body').removeEventListener('click', handleClick)
 	document.querySelector('body').removeEventListener('auxclick', handleAuxClick)
 	document.querySelector('body').removeEventListener('contextmenu', handleContextMenu)
 	document.documentElement.classList.remove('game-running-hibernated')
 	unlistenEditMenu?.()
+	unlistenResize?.()
 })
 
 const { formatMessage } = useVIntl()
@@ -541,49 +492,55 @@ const messages = defineMessages({
 		id: 'app.nav.create-new-instance',
 		defaultMessage: 'Create new instance',
 	},
-	modrinthAccount: {
-		id: 'app.nav.modrinth-account',
-		defaultMessage: 'Modrinth account',
-	},
-	viewProfile: {
-		id: 'app.nav.view-profile',
-		defaultMessage: 'View profile',
-	},
-	addFriend: {
-		id: 'friends.action.add-friend',
-		defaultMessage: 'Add a friend',
-	},
-	signInToModrinthAccount: {
-		id: 'app.nav.sign-in-to-modrinth-account',
-		defaultMessage: 'Sign into Modrinth',
-	},
-	loadingProfile: {
-		id: 'app.nav.loading-profile',
-		defaultMessage: 'Loading profile...',
-	},
-	addAccount: {
-		id: 'app.nav.add-account',
-		defaultMessage: 'Add account',
-	},
-	removeAccount: {
-		id: 'app.nav.remove-account',
-		defaultMessage: 'Remove account',
-	},
 	restarting: {
 		id: 'app.restarting',
 		defaultMessage: 'Restarting...',
 	},
-	upgradeToModrinthPlus: {
-		id: 'app.nav.upgrade-to-modrinth-plus',
-		defaultMessage: 'Upgrade to Modrinth+',
-	},
 })
 
-async function setupApp() {
-	const startupCredentials = traceStartupStep('Refresh startup credentials', fetchCredentials)
-	tags.initialize()
-	await traceStartupStep('Initialize onboarding checklist', () => onboardingChecklist.initialize())
+async function setupShell() {
+	const [maximized, fullscreen, operatingSystem, dev, osType] = await Promise.all([
+		traceStartupStep('Read window maximized state', () => getCurrentWindow().isMaximized()),
+		traceStartupStep('Read window fullscreen state', () => getCurrentWindow().isFullscreen()),
+		traceStartupStep('Read operating system', getOS),
+		traceStartupStep('Read development mode', isDev),
+		traceStartupStep('Read operating system type', async () => type()),
+		traceStartupStep('Read app version', getVersion),
+	])
+	isMaximized.value = maximized
+	isFullscreen.value = fullscreen
+	os.value = operatingSystem
+	isDevEnvironment.value = dev
 
+	if (osType === 'macos') {
+		document.getElementsByTagName('html')[0].classList.add('mac')
+	} else {
+		document.getElementsByTagName('html')[0].classList.add('windows')
+	}
+
+	shellReady.value = true
+	debugStartup('Shell ready')
+	await traceStartupStep('Render initialized shell', nextTick)
+
+	const stopResizeListener = await traceStartupStep('Register window resize listener', () =>
+		getCurrentWindow().onResized(async () => {
+			isMaximized.value = await getCurrentWindow().isMaximized()
+			isFullscreen.value = await getCurrentWindow().isFullscreen()
+		}),
+	)
+	if (isUnmounted) {
+		stopResizeListener()
+	} else {
+		unlistenResize = stopResizeListener
+	}
+}
+
+async function setupApp() {
+	tags.initialize()
+	const [, settings] = await Promise.all([
+		traceStartupStep('Initialize onboarding checklist', () => onboardingChecklist.initialize()),
+		traceStartupStep('Read startup settings', getSettings),
+	])
 	const {
 		native_decorations,
 		theme,
@@ -617,27 +574,17 @@ async function setupApp() {
 		developer_mode,
 		feature_flags,
 		pending_update_toast_for_version,
-	} = await traceStartupStep('Read startup settings', getSettings)
+	} = settings
 
-	// Initialize locale from saved settings
 	if (locale) {
 		await traceStartupStep('Apply startup locale', () => setLocale(locale))
 	}
 
 	appSettings.appZoom = app_zoom
 	Object.assign(appSettings.featureFlags, feature_flags)
-	isMaximized.value = await traceStartupStep('Read window maximized state', () =>
-		getCurrentWindow().isMaximized(),
-	)
-	isFullscreen.value = await traceStartupStep('Read window fullscreen state', () =>
-		getCurrentWindow().isFullscreen(),
-	)
-	os.value = await traceStartupStep('Read operating system', getOS)
-	const dev = await traceStartupStep('Read development mode', isDev)
-	isDevEnvironment.value = dev
-	const version = await traceStartupStep('Read app version', getVersion)
 	appSettings.nativeDecorations = native_decorations
-	if (os.value !== 'MacOS') {
+	const currentOs = os.value || (await getOS())
+	if (currentOs !== 'MacOS') {
 		await traceStartupStep('Apply window decorations', () =>
 			getCurrentWindow().setDecorations(native_decorations),
 		)
@@ -670,24 +617,7 @@ async function setupApp() {
 	appSettings.friendsPendingCollapsed = friends_pending_collapsed
 	appSettings.friendsRequestsCollapsed = friends_requests_collapsed
 	appSettings.devMode = developer_mode
-	await startupCredentials
-	stateInitialized.value = true
 	debugStartup('App state initialized')
-	await traceStartupStep('Render initialized app', nextTick)
-
-	await traceStartupStep('Register window resize listener', () =>
-		getCurrentWindow().onResized(async () => {
-			isMaximized.value = await getCurrentWindow().isMaximized()
-			isFullscreen.value = await getCurrentWindow().isFullscreen()
-		}),
-	)
-
-	const osType = await traceStartupStep('Read operating system type', async () => type())
-	if (osType === 'macos') {
-		document.getElementsByTagName('html')[0].classList.add('mac')
-	} else {
-		document.getElementsByTagName('html')[0].classList.add('windows')
-	}
 
 	traceStartupStep('Read opening command', get_opening_command).then(handleCommand)
 
@@ -702,6 +632,35 @@ async function setupApp() {
 }
 
 const stateFailed = ref(false)
+let backendStateInitialized = false
+let javaInitPromise = null
+
+async function ensureJavaInitialized() {
+	if (javaStateInitialized.value) return
+	if (javaInitPromise) return javaInitPromise
+
+	stateFailed.value = false
+	javaInitPromise = (async () => {
+		try {
+			if (!backendStateInitialized) {
+				await traceStartupStep('Initialize backend state', () => initialize_state(appEventChannel))
+				backendStateInitialized = true
+			}
+			await traceStartupStep('Initialize frontend state', setupApp)
+			javaStateInitialized.value = true
+			await traceStartupStep('Sync running process hibernation', syncRunningProcessHibernation)
+			await traceStartupStep('Render initialized app', nextTick)
+		} catch (err) {
+			javaInitPromise = null
+			stateFailed.value = true
+			console.error('Failed to initialize app', err)
+			error.showError(err, null, false, 'state_init')
+		}
+	})()
+
+	return javaInitPromise
+}
+
 const {
 	loading,
 	canNavigateBack,
@@ -710,43 +669,25 @@ const {
 	onSuspensePending,
 	onSuspenseResolve,
 } = useRouteLoading({ stateInitialized, stateFailed })
-useSharedInstanceLockSync()
 provideLoadingState(loading)
 
-traceStartupStep('Initialize backend state', () => initialize_state(appEventChannel))
-	.then(() => {
-		traceStartupStep('Initialize frontend state', setupApp).catch((err) => {
-			stateFailed.value = true
-			console.error(err)
-			error.showError(err, null, false, 'state_init')
-		})
-	})
-	.catch((err) => {
-		stateFailed.value = true
-		console.error('Failed to initialize app', err)
-		error.showError(err, null, false, 'state_init')
-	})
-
-const handleClose = async () => {
-	await saveWindowState(StateFlags.ALL)
-	await getCurrentWindow().close()
-}
-
-const queryClient = useQueryClient()
+traceStartupStep('Initialize shell', setupShell).catch((err) => {
+	stateFailed.value = true
+	console.error('Failed to initialize shell', err)
+	error.showError(err, null, false, 'state_init')
+})
 
 watch(
-	() => stateInitialized.value && credentials.value?.session,
-	(session) => {
-		if (!session) return
-
-		void prefetchHostingData(
-			queryClient,
-			tauriApiClient,
-			iconCache,
-			() => credentials.value?.session === session,
-		)
+	isJavaRoute,
+	(active) => {
+		if (active) {
+			void ensureJavaInitialized()
+		}
 	},
+	{ immediate: true },
 )
+
+const queryClient = useQueryClient()
 
 const error = useError()
 const errorModal = ref()
@@ -842,407 +783,58 @@ const sharedInstanceInviteHandler = ref()
 const sharedInstanceLockNotice = ref()
 const updateToPlayModal = ref()
 
-const modrinthLoginModal = ref()
 const appSettingsModal = ref()
 
 const settingsActions = provideSettingsActions({
 	openSettings: () => appSettingsModal.value?.show(),
-	openProfile: () => appSettingsModal.value?.showProfile(),
 	openFeatureFlags: () => appSettingsModal.value?.showFeatureFlags(),
 	openSyncedOptions: () => appSettingsModal.value?.showSyncedOptions(),
 	openInstanceDefaults: (tab) => appSettingsModal.value?.showInstanceDefaults(tab),
 })
 
+watch(minecraftAuthErrorModal, (modal) => {
+	error.setMinecraftAuthErrorModal(modal ?? null)
+})
+
+watch(minecraftRequiredModal, (modal) => {
+	error.setMinecraftRequiredModal(modal ?? null)
+})
+
 watch(incompatibilityWarningModal, (modal) => {
-	if (modal) {
-		setContentIncompatibilityWarningModal(modal)
-	}
+	setContentIncompatibilityWarningModal(modal ?? null)
 })
 
-const authProvider = setupAuthProvider(credentials, async (_redirectPath, flow, options) => {
-	if (options?.showModal === false) {
-		await signIn(flow)
-	} else {
-		await requestSignIn(flow)
-	}
+watch(modInstallModal, (modal) => {
+	setContentInstallModal(modal ?? null)
 })
 
-const userPreferences = setupAppUserPreferencesProvider(authProvider, notificationManager)
-let userPreferencesSync = Promise.resolve()
-
-watch(
-	[userPreferences.preferences, stateInitialized],
-	([preferences, initialized]) => {
-		if (!preferences || !initialized) return
-
-		userPreferencesSync = userPreferencesSync
-			.then(async () => {
-				const settings = await getSettings()
-				const selectedTheme = preferences.appearance.auto ? 'system' : preferences.appearance.theme
-				const userId = credentials.value?.user_id ?? credentials.value?.user?.id
-				if (userId) {
-					rememberAccountAppearance(userId, preferences.appearance)
-				}
-				if (appTheme.syncAcrossDevices && isDarkTheme(preferences.appearance.theme)) {
-					appTheme.preferredDark = preferences.appearance.theme
-				}
-				const locale = preferences.localization.locale
-				const behavior = preferences.behavior
-				let settingsChanged = false
-
-				if (appTheme.syncAcrossDevices && appTheme.preferred !== selectedTheme) {
-					appTheme.preferred = selectedTheme
-				}
-				if (i18n.global.locale.value !== locale) {
-					await setLocale(locale)
-				}
-
-				if (appTheme.syncAcrossDevices && settings.theme !== selectedTheme) {
-					settings.theme = selectedTheme
-					settingsChanged = true
-				}
-				if (settings.locale !== locale) {
-					settings.locale = locale
-					settingsChanged = true
-				}
-
-				if (behavior && appSettings.syncBehaviorAcrossDevices) {
-					const behaviorSettings = {
-						refocus_on_game_close: 'refocusOnGameClose',
-						compact_instance_cards: 'compactInstanceCards',
-						show_play_time: 'showPlayTime',
-						warn_on_unknown_modpacks: 'warnOnUnknownModpacks',
-						skip_non_essential_warnings: 'skipNonEssentialWarnings',
-					}
-					for (const [key, stateKey] of Object.entries(behaviorSettings)) {
-						const value = behavior[key] ?? settings[key]
-						appSettings[stateKey] = value
-						if (settings[key] !== value) {
-							settings[key] = value
-							settingsChanged = true
-						}
-					}
-
-					appSettings.toggleSidebar = behavior.hide_right_sidebar
-					appSettings.hideNametagSkinsPage = behavior.hide_nametag
-
-					if (settings.hide_on_process_start !== behavior.minimize_app) {
-						settings.hide_on_process_start = behavior.minimize_app
-						settingsChanged = true
-					}
-					if (settings.toggle_sidebar !== behavior.hide_right_sidebar) {
-						settings.toggle_sidebar = behavior.hide_right_sidebar
-						settingsChanged = true
-					}
-					if (settings.hide_nametag_skins_page !== behavior.hide_nametag) {
-						settings.hide_nametag_skins_page = behavior.hide_nametag
-						settingsChanged = true
-					}
-				}
-
-				if (behavior && appSettings.syncFeaturesAcrossDevices) {
-					const featureSettings = {
-						show_jump_in: 'showJumpIn',
-						show_files_tab_in_instances: 'showFilesTabInInstances',
-						show_worlds_tab_in_instances: 'showWorldsTabInInstances',
-						show_screenshots_tab_in_instances: 'showScreenshotsTabInInstances',
-						show_skin_selector_in_sidebar: 'showSkinSelectorInSidebar',
-					}
-					for (const [key, stateKey] of Object.entries(featureSettings)) {
-						const value = behavior[key] ?? settings[key]
-						appSettings[stateKey] = value
-						if (settings[key] !== value) {
-							settings[key] = value
-							settingsChanged = true
-						}
-					}
-					if (typeof behavior.quick_instance_count === 'number') {
-						quickInstances.setLimit(behavior.quick_instance_count)
-					}
-
-					const showAllScreenshots = behavior.show_all_screenshots
-					if (typeof showAllScreenshots === 'boolean') {
-						const globalSyncedOptions =
-							globalSyncedOptionsQuery.data.value ??
-							(await queryClient.fetchQuery(globalSyncedOptionsQueryOptions()))
-						if (globalSyncedOptions.screenshots !== showAllScreenshots) {
-							const updatedGlobalSyncedOptions = await set_global_synced_option(
-								'screenshots',
-								showAllScreenshots,
-							)
-							queryClient.setQueryData(syncedOptionsKeys.global, updatedGlobalSyncedOptions)
-							await queryClient.invalidateQueries({ queryKey: screenshotKeys.all })
-						}
-					}
-				}
-
-				if (settingsChanged) {
-					await setSettings(settings)
-					queryClient.setQueryData(appSettingsKeys.all, settings)
-				}
-			})
-			.catch(handleError)
-	},
-	{ immediate: true },
-)
-
-async function validateSession(sessionToken) {
-	try {
-		const response = await tauriFetch(`${config.labrinthBaseUrl}/v2/user`, {
-			method: 'GET',
-			headers: { Authorization: sessionToken },
-		})
-		if (response.status === 401) return 'invalid'
-		if (response.ok) return 'valid'
-		return 'unknown'
-	} catch {
-		return 'unknown'
-	}
-}
-
-async function fetchCredentials() {
-	const isStartupCheck = !startupCredentialsChecked
-	startupCredentialsChecked = true
-	const hadSession = !!credentials.value?.session
-	const refreshId = ++credentialsRefreshId
-	credentials.value = undefined
-
-	const creds = await traceStartupStep('Read stored credentials', getCreds).catch(handleError)
-	if (refreshId !== credentialsRefreshId) return
-	if (!creds && hadSession) clearLiveNotifications()
-
-	if (creds && creds.user_id) {
-		const validation = creds.session
-			? await traceStartupStep('Validate stored session', () => validateSession(creds.session))
-			: null
-		if (validation && isStartupCheck) {
-			reportSessionValidation(validation).catch(() => {})
-		}
-		if (validation === 'invalid') {
-			if (refreshId !== credentialsRefreshId) return
-
-			clearLiveNotifications()
-			await removeUser(creds.user_id, true).catch(handleError)
-			if (refreshId !== credentialsRefreshId) return
-
-			credentials.value = null
-			liveNotificationsEnabled = false
-			await fetchStoredModrinthAccounts()
-			return
-		}
-		creds.user = await traceStartupStep('Fetch signed-in user', () =>
-			get_user(creds.user_id, 'bypass').catch(() => get_user(creds.user_id)),
-		).catch(handleError)
-		if (refreshId !== credentialsRefreshId) return
-	}
-	credentials.value = creds ?? null
-	liveNotificationsEnabled = !!creds?.session
-	await traceStartupStep('Load stored account profiles', fetchStoredModrinthAccounts)
-}
-
-async function signIn(flow = 'sign-in', addAccount = false) {
-	try {
-		await login(flow, addAccount)
-		await fetchCredentials()
-	} catch (error) {
-		if (error?.code === 'login_canceled') {
-			// user closed the login window
-		} else {
-			handleError(error)
-		}
-	}
-}
-
-async function requestSignIn(flow = 'sign-in', addAccount = false) {
-	const reusableAccount = getReusableStoredAccount(
-		{ flow, addAccount, hasSession: !!credentials.value?.session },
-		storedModrinthAccounts.value,
-	)
-	if (reusableAccount) {
-		await switchModrinthAccount(reusableAccount)
-		return
-	}
-
-	await modrinthLoginModal.value?.showSigningIn(flow, addAccount)
-}
-
-async function requestModrinthAuth(flow = 'sign-in', addAccount = false) {
-	await signIn(flow, addAccount)
-	return !!credentials.value?.session
-}
-
-async function logOut() {
-	if (!credentials.value?.user) return
-	await completeAccountSwitch(() => logout())
-}
-
-async function fetchStoredModrinthAccounts() {
-	const all = (await getAllCreds().catch(handleError)) ?? []
-	const ids = all.map((account) => account.user_id)
-	const users = ids.length ? ((await get_user_many(ids).catch(handleError)) ?? []) : []
-	const usersById = new Map(users.map((user) => [user.id, user]))
-
-	storedModrinthAccounts.value = all.map((account) => ({
-		...account,
-		user: usersById.get(account.user_id) ?? {
-			id: account.user_id,
-			username: account.user_id,
-			avatar_url: null,
-			role: 'developer',
-		},
-	}))
-}
-
-const accountSwitcherAccounts = computed(() => {
-	const currentId = credentials.value?.session ? credentials.value.user_id : null
-
-	return storedModrinthAccounts.value.map((account) => ({
-		...account,
-		optionId: `account-${account.user_id}`,
-		current: account.user_id === currentId,
-	}))
+watch(contentInstallModpackAlreadyInstalledModal, (modal) => {
+	setContentInstallModpackAlreadyInstalledModal(modal ?? null)
 })
 
-const profileButtonTooltip = computed(() => {
-	if (credentials.value === undefined) return formatMessage(messages.loadingProfile)
-	if (credentials.value?.user) return formatMessage(messages.modrinthAccount)
-	return formatMessage(messages.signInToModrinthAccount)
+watch(modpackAlreadyInstalledModal, (modal) => {
+	setModpackAlreadyInstalledModal(modal ?? null)
 })
 
-const accountSwitcherOptions = computed(() => [
-	...accountSwitcherAccounts.value.map((account) => ({
-		id: account.optionId,
-		label: account.user.username,
-		selected: account.current,
-		action: () => switchModrinthAccount(account),
-		trailingAction: {
-			label: formatMessage(messages.removeAccount),
-			icon: XIcon,
-			color: 'red',
-			action: () => forgetModrinthAccount(account.user_id),
-		},
-	})),
-	{
-		type: 'divider',
-	},
-	{
-		id: 'add-account',
-		label: formatMessage(messages.addAccount),
-		icon: PlusIcon,
-		action: () => requestSignIn('sign-in', true),
-	},
-])
+watch(addServerToInstanceModal, (modal) => {
+	setServerAddServerToInstanceModal(modal ?? null)
+})
 
-const isSwitchingAccount = ref(false)
+watch(installToPlayModal, (modal) => {
+	setServerInstallToPlayModal(modal ?? null)
+})
 
-async function persistAppearanceTheme(appearance) {
-	const selectedTheme = appearance.auto ? 'system' : appearance.theme
-	appTheme.applyAccountAppearance(appearance)
-	const settings = await getSettings()
-	if (settings.theme !== selectedTheme) {
-		settings.theme = selectedTheme
-		await setSettings(settings)
-	}
-}
+watch(updateToPlayModal, (modal) => {
+	setServerUpdateToPlayModal(modal ?? null)
+})
 
-async function completeAccountSwitch(task) {
-	isSwitchingAccount.value = true
-	await nextTick()
-	try {
-		await task()
-		window.location.reload()
-	} catch (error) {
-		isSwitchingAccount.value = false
-		handleError(error)
-	}
-}
-
-async function switchModrinthAccount(account) {
-	if (account.current) return
-
-	const cached = getAccountAppearance(account.user_id)
-	if (cached) await persistAppearanceTheme(cached)
-	await nextTick()
-
-	await completeAccountSwitch(async () => {
-		await setActive(account.user_id)
-		if (cached) return
-
-		try {
-			const preferences = await get_user_preferences(account.user_id)
-			rememberAccountAppearance(account.user_id, preferences.appearance)
-			await persistAppearanceTheme(preferences.appearance)
-			await nextTick()
-		} catch {
-			// no saved appearance for this account
-		}
-	})
-}
-
-async function forgetModrinthAccount(userId) {
-	const isCurrent = credentials.value?.user_id === userId && !!credentials.value?.session
-	if (isCurrent) {
-		await completeAccountSwitch(() => removeUser(userId))
-		return
-	}
-
-	await removeUser(userId).catch(handleError)
-	await fetchStoredModrinthAccounts()
-}
-
-const modrinthAccountMenuOptions = computed(() => [
-	{
-		id: 'view-profile',
-		label: formatMessage(messages.viewProfile),
-		icon: UserIcon,
-		action: () => router.push(`/user/${encodeURIComponent(credentials.value.user.username)}`),
-	},
-	{
-		id: 'add-friend',
-		label: formatMessage(messages.addFriend),
-		icon: UserPlusIcon,
-		action: () => sidebar.value?.showAddFriendModal(),
-	},
-	{
-		id: 'flags',
-		label: formatMessage(commonSettingsMessages.featureFlags),
-		icon: ToggleRightIcon,
-		shown: appSettings.devMode,
-		action: settingsActions.openFeatureFlags,
-	},
-	{
-		type: 'divider',
-	},
-	{
-		id: 'switch-account',
-		label: formatMessage(commonMessages.switchAccountButton),
-		icon: ArrowLeftRightIcon,
-		type: 'submenu',
-		options: accountSwitcherOptions.value,
-	},
-	{
-		id: 'sign-out',
-		label: formatMessage(commonMessages.signOutButton),
-		icon: LogOutIcon,
-		tone: 'red',
-		action: () => logOut(),
-	},
-])
+const authProvider = setupAuthProvider()
+setupAppUserPreferencesProvider(authProvider, notificationManager)
 
 onMounted(() => {
 	void showMainWindow()
 
 	error.setErrorModal(errorModal.value)
-	error.setMinecraftAuthErrorModal(minecraftAuthErrorModal.value)
-	error.setMinecraftRequiredModal(minecraftRequiredModal.value)
-
-	setContentIncompatibilityWarningModal(incompatibilityWarningModal.value)
-	setContentInstallModal(modInstallModal.value)
-	setContentInstallModpackAlreadyInstalledModal(contentInstallModpackAlreadyInstalledModal.value)
-	setModpackAlreadyInstalledModal(modpackAlreadyInstalledModal.value)
-	setServerAddServerToInstanceModal(addServerToInstanceModal.value)
-	setServerInstallToPlayModal(installToPlayModal.value)
-	setServerUpdateToPlayModal(updateToPlayModal.value)
 })
 
 const sidebar = ref(null)
@@ -1334,18 +926,6 @@ async function handleLiveNotification(notification) {
 		})
 		serverInvitePopupNotificationIds.add(popupNotification.id)
 	}
-}
-
-function clearLiveNotifications() {
-	liveNotificationGeneration++
-	liveNotificationsEnabled = false
-	for (const id of serverInvitePopupNotificationIds) {
-		popupNotificationManager.removeNotification(id)
-	}
-	displayedServerInviteNotifications.clear()
-	serverInvitePopupNotificationIds.clear()
-	sharedInstanceInviteHandler.value?.clearNotifications()
-	sharedInstanceLockNotice.value?.clearNotifications()
 }
 
 async function handleCommand(e) {
@@ -1510,11 +1090,11 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 
 <template>
 	<TooltipDirective />
+	<JavaRuntimeHooks v-if="javaReady" />
 	<SplashScreen v-if="!stateFailed" ref="splashScreen" data-tauri-drag-region />
 	<div id="teleports"></div>
-	<AccountSwitchOverlay :show="isSwitchingAccount" />
 	<div
-		v-if="stateInitialized"
+		v-if="shellReady"
 		class="app-grid-layout relative"
 		:class="{ 'disable-advanced-rendering': !appTheme.advancedRendering }"
 		:style="{ '--right-bar-width': sidebarWidthPx }"
@@ -1534,11 +1114,9 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				</span>
 			</div>
 		</Transition>
-		<AppSettingsModal ref="appSettingsModal" />
-		<Suspense>
-			<ModrinthAccountRequiredModal ref="modrinthLoginModal" :request-auth="requestModrinthAuth" />
-		</Suspense>
+		<AppSettingsModal v-if="javaReady" ref="appSettingsModal" />
 		<CreationFlowModal
+			v-if="javaReady"
 			ref="installationModal"
 			type="instance"
 			show-snapshot-toggle
@@ -1553,26 +1131,29 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			@browse-modpacks="handleBrowseModpacks"
 		/>
 		<ServerOnboardingModal
+			v-if="javaReady"
 			browse-path="/browse/modpack"
 			:get-loader-manifest="getLoaderManifest"
 			:navigate="(to) => router.push(to)"
 			:page-ready="onboardingPageReady"
 		/>
 		<IconEditorModal
+			v-if="javaReady"
 			ref="creationIconEditorModal"
 			:config="creationGeneratedIcon?.config"
 			@saved="onCreationIconSaved"
 		/>
-		<UnknownPackWarningModal ref="unknownPackWarningModal" />
-		<InstanceActionModals ref="instanceActionModals" />
-		<SharedInstanceModals ref="sharedInstanceModals" />
+		<UnknownPackWarningModal v-if="javaReady" ref="unknownPackWarningModal" />
+		<InstanceActionModals v-if="javaReady" ref="instanceActionModals" />
+		<SharedInstanceModals v-if="javaReady" ref="sharedInstanceModals" />
 		<div
+			v-if="javaReady"
 			class="app-grid-navbar bg-bg-raised flex flex-col p-[0.5rem] pt-0 gap-[0.25rem] w-[--left-bar-width]"
 		>
 			<NavButton
 				v-tooltip.right="formatMessage(messages.home)"
-				to="/"
-				:is-primary="(route) => route.path === '/'"
+				to="/java"
+				:is-primary="(route) => route.path === '/java'"
 			>
 				<PlayIcon class="ml-0.5" />
 			</NavButton>
@@ -1617,84 +1198,26 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			>
 				<SettingsIcon />
 			</NavButton>
-			<IconButton
-				v-if="credentials === undefined"
-				v-tooltip.right="profileButtonTooltip"
-				type="quiet"
-				size="xl"
-				disabled
-				class="pointer-events-none"
-				:label="formatMessage(messages.loadingProfile)"
-			>
-				<SpinnerIcon class="animate-spin" />
-			</IconButton>
-			<TeleportOverflowMenu
-				v-else-if="credentials?.user"
-				v-tooltip.right="profileButtonTooltip"
-				type="quiet"
-				size="xl"
-				:label="formatMessage(messages.modrinthAccount)"
-				:options="modrinthAccountMenuOptions"
-				placement="right-end"
-				:distance="4"
-				class="brightness-100 hover:!brightness-100 focus-visible:!brightness-100"
-			>
-				<Avatar
-					:src="credentials?.user?.avatar_url"
-					alt=""
-					size="32px"
-					circle
-					no-shadow
-					class="pointer-events-none !size-8"
-				/>
-				<template
-					v-for="account in accountSwitcherAccounts"
-					:key="account.user_id"
-					#[account.optionId]
-				>
-					<Avatar :src="account.user.avatar_url" size="1.25rem" aria-hidden="true" circle />
-					{{ account.user.username }}
-					<UserRoleIcon :role="account.user.role" />
-				</template>
-			</TeleportOverflowMenu>
-			<TeleportOverflowMenu
-				v-else-if="accountSwitcherAccounts.length > 0"
-				v-tooltip.right="profileButtonTooltip"
-				type="quiet"
-				size="xl"
-				:label="formatMessage(messages.signInToModrinthAccount)"
-				:options="accountSwitcherOptions"
-				placement="right-end"
-				:distance="4"
-			>
-				<LogInIcon class="!text-brand" />
-				<template
-					v-for="account in accountSwitcherAccounts"
-					:key="account.user_id"
-					#[account.optionId]
-				>
-					<Avatar :src="account.user.avatar_url" size="1.25rem" aria-hidden="true" circle />
-					{{ account.user.username }}
-					<UserRoleIcon :role="account.user.role" />
-				</template>
-			</TeleportOverflowMenu>
-			<NavButton v-else v-tooltip.right="profileButtonTooltip" :to="() => requestSignIn()">
-				<LogInIcon class="text-brand" />
+			<NavButton v-tooltip.right="'Switch edition'" class="mt-auto" to="/?switch=1">
+				<ArrowLeftRightIcon />
 			</NavButton>
 		</div>
 		<AppTitleBar
 			:can-navigate-back="canNavigateBack"
 			:can-navigate-forward="canNavigateForward"
-			:show-sidebar-toggle="!forceSidebar && appSettings.toggleSidebar"
+			:show-sidebar-toggle="javaReady && !forceSidebar && appSettings.toggleSidebar"
 			:sidebar-toggled="sidebarToggled"
+			:show-action-bar="javaReady"
+			:java-ready="javaReady"
 			@toggle-sidebar="sidebarToggled = !sidebarToggled"
 		/>
 	</div>
 	<div
-		v-if="stateInitialized"
+		v-if="shellReady"
 		class="app-contents"
 		:class="{
 			'sidebar-enabled': sidebarVisible,
+			'edition-full-bleed': !javaReady,
 			'disable-advanced-rendering': !appTheme.advancedRendering,
 		}"
 		:style="{ '--right-bar-width': sidebarWidthPx }"
@@ -1705,7 +1228,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				:style="{
 					top: 'calc(var(--top-bar-height))',
 					left: 'calc(var(--left-bar-width))',
-					width: 'calc(100% - var(--left-bar-width) - var(--right-bar-width))',
+					width: `calc(100% - var(--left-bar-width) - ${sidebarVisible ? sidebarWidthPx : '0px'})`,
 				}"
 			>
 				<LoadingBar position="absolute" />
@@ -1720,7 +1243,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				id="background-teleport-target"
 				class="absolute h-full -z-10 rounded-tl-[--radius-xl] overflow-hidden"
 				:style="{
-					width: 'calc(100% - var(--right-bar-width))',
+					width: `calc(100% - ${sidebarVisible ? sidebarWidthPx : '0px'})`,
 				}"
 			></div>
 			<Admonition
@@ -1732,14 +1255,17 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				<MarkdownBody class="text-primary" :html="renderString(criticalErrorMessage.body ?? '')" />
 			</Admonition>
 			<Admonition
-				v-if="authUnreachable"
+				v-if="javaReady && authUnreachable"
 				type="warning"
 				:header="formatMessage(messages.authUnreachableHeader)"
 				class="m-6 mb-0"
 			>
 				{{ formatMessage(messages.authUnreachableBody) }}
 			</Admonition>
-			<RouterView v-slot="{ Component, route: viewRoute }">
+			<RouterView
+				v-if="!isJavaRoute || javaStateInitialized"
+				v-slot="{ Component, route: viewRoute }"
+			>
 				<template v-if="Component">
 					<Suspense @pending="onSuspensePending" @resolve="onSuspenseResolve">
 						<RouteScope :key="viewRoute.matched[0]?.path" :route="viewRoute">
@@ -1748,16 +1274,22 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 					</Suspense>
 				</template>
 			</RouterView>
+			<div
+				v-else-if="isJavaRoute && !javaStateInitialized && !stateFailed"
+				class="flex h-full items-center justify-center gap-3 text-secondary text-sm font-medium"
+				role="status"
+				aria-live="polite"
+			>
+				<RefreshCwIcon class="animate-spin w-5 h-5" />
+				<span>Initializing Java Edition...</span>
+			</div>
 		</div>
 		<AppSidebar
+			v-if="javaReady"
 			ref="sidebar"
-			:credentials="credentials"
-			:has-plus="hasPlus"
 			:show-ad="showAd"
 			:visible="sidebarVisible"
-			:request-sign-in="() => requestSignIn()"
 			@create-instance="installationModal?.show()"
-			@login-modrinth="signIn"
 		/>
 	</div>
 	<I18nDebugPanel />
@@ -1767,9 +1299,10 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	/>
 	<PopupNotificationPanel :has-sidebar="sidebarVisible" />
 	<ErrorModal ref="errorModal" />
-	<MinecraftAuthErrorModal ref="minecraftAuthErrorModal" />
-	<MinecraftRequiredModal ref="minecraftRequiredModal" />
+	<MinecraftAuthErrorModal v-if="javaReady" ref="minecraftAuthErrorModal" />
+	<MinecraftRequiredModal v-if="javaReady" ref="minecraftRequiredModal" />
 	<ContentInstallModal
+		v-if="javaReady"
 		ref="modInstallModal"
 		:instances="contentInstallInstances"
 		:loaders="contentInstallAllLoaders"
@@ -1789,12 +1322,14 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		@cancel="handleContentInstallCancel"
 	/>
 	<ModpackAlreadyInstalledModal
+		v-if="javaReady"
 		ref="modpackAlreadyInstalledModal"
 		@create-anyway="handleModpackDuplicateCreateAnyway"
 		@go-to-instance="handleModpackDuplicateGoToInstance"
 	/>
-	<AddServerToInstanceModal ref="addServerToInstanceModal" />
+	<AddServerToInstanceModal v-if="javaReady" ref="addServerToInstanceModal" />
 	<ContentUpdaterModal
+		v-if="javaReady"
 		ref="incompatibilityWarningModal"
 		:mode="contentInstallIncompatibilityWarningMode"
 		:versions="contentInstallIncompatibilityWarningVersions"
@@ -1811,15 +1346,16 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		@cancel="handleContentInstallIncompatibilityWarningCancel"
 	/>
 	<ModpackAlreadyInstalledModal
+		v-if="javaReady"
 		ref="contentInstallModpackAlreadyInstalledModal"
 		@create-anyway="handleContentInstallModpackDuplicateCreateAnyway"
 		@go-to-instance="handleContentInstallModpackDuplicateGoToInstance"
 	/>
-	<ServerPlayHandler ref="serverPlayHandler" />
-	<SharedInstanceInviteHandler ref="sharedInstanceInviteHandler" />
-	<SharedInstanceLockNotice ref="sharedInstanceLockNotice" />
-	<InstallToPlayModal ref="installToPlayModal" :show-external-warnings="false" />
-	<UpdateToPlayModal ref="updateToPlayModal" :show-external-warnings="false" />
+	<ServerPlayHandler v-if="javaReady" ref="serverPlayHandler" />
+	<SharedInstanceInviteHandler v-if="javaReady" ref="sharedInstanceInviteHandler" />
+	<SharedInstanceLockNotice v-if="javaReady" ref="sharedInstanceLockNotice" />
+	<InstallToPlayModal v-if="javaReady" ref="installToPlayModal" :show-external-warnings="false" />
+	<UpdateToPlayModal v-if="javaReady" ref="updateToPlayModal" :show-external-warnings="false" />
 </template>
 
 <style scoped>
@@ -1872,6 +1408,20 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 
 	&.sidebar-enabled {
 		grid-template-columns: 1fr var(--right-bar-width);
+	}
+
+	&.edition-full-bleed {
+		--left-bar-width: 0px;
+		border-top-left-radius: 0;
+		grid-template-columns: 1fr 0px;
+	}
+
+	&.edition-full-bleed::before {
+		display: none;
+	}
+
+	&.edition-full-bleed .app-viewport {
+		scrollbar-gutter: auto;
 	}
 }
 

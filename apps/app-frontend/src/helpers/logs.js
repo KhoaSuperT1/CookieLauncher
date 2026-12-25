@@ -72,3 +72,7 @@ export async function get_live_log_buffer(instanceId) {
 export async function clear_log_buffer(instanceId) {
 	return await invoke('plugin:logs|logs_clear_live_log_buffer', { instanceId })
 }
+
+export async function set_live_log_stream_enabled(enabled) {
+	return await invoke('plugin:logs|logs_set_live_stream_enabled', { enabled })
+}

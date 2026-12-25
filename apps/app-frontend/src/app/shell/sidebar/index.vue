@@ -4,32 +4,22 @@ import { OverlayScrollbars } from 'overlayscrollbars'
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 
 import { useTheme } from '@/composables/use-theme'
-import FriendsList from '@/features/friends/friends-list/index.vue'
 import AccountsCard from '@/features/minecraft-accounts/accounts-card.vue'
 import type { MinecraftAccountsActions } from '@/features/minecraft-accounts/context'
 import OnboardingChecklist from '@/features/onboarding/checklist.vue'
-import type { ModrinthCredentials } from '@/helpers/mr_auth'
-import { injectOnboardingChecklist } from '@/providers/onboarding-checklist'
 
 const props = defineProps<{
-	credentials: ModrinthCredentials | null | undefined
-	hasPlus: boolean
 	showAd: boolean
 	visible: boolean
-	requestSignIn: () => void
 }>()
 
 const emit = defineEmits<{
 	'create-instance': []
-	'login-modrinth': []
 }>()
 
 const { formatMessage } = useVIntl()
 const appTheme = useTheme()
-const { hasLoggedIntoModrinth, showChecklist } = injectOnboardingChecklist()
-const showFriendsList = computed(() => !showChecklist.value || hasLoggedIntoModrinth.value)
 const accounts = ref<InstanceType<typeof AccountsCard> | null>(null)
-const friends = ref<InstanceType<typeof FriendsList> | null>(null)
 const scrollContainer = ref<HTMLElement | null>(null)
 const scrollViewport = ref<HTMLElement | null>(null)
 const upgradeHeight = ref(0)
@@ -65,11 +55,7 @@ const minecraftAccounts = computed<MinecraftAccountsActions | null>(() => {
 	}
 })
 
-function showAddFriendModal() {
-	friends.value?.showAddFriendModal()
-}
-
-defineExpose({ minecraftAccounts, showAddFriendModal })
+defineExpose({ minecraftAccounts })
 
 const scrollbarOptions = Object.freeze({
 	overflow: {
@@ -103,7 +89,6 @@ const messages = defineMessages({
 				<OnboardingChecklist
 					@create-instance="emit('create-instance')"
 					@login-minecraft="accounts?.login()"
-					@login-modrinth="emit('login-modrinth')"
 				/>
 				<div
 					id="sidebar-teleport-target"
@@ -122,16 +107,6 @@ const messages = defineMessages({
 						</div>
 						<Suspense>
 							<AccountsCard ref="accounts" />
-						</Suspense>
-					</section>
-					<div class="sidebar-divider" aria-hidden="true" />
-					<section v-show="showFriendsList" class="px-4 py-2">
-						<Suspense>
-							<FriendsList
-								ref="friends"
-								:credentials="credentials ?? null"
-								:sign-in="requestSignIn"
-							/>
 						</Suspense>
 					</section>
 				</div>
@@ -164,11 +139,6 @@ const messages = defineMessages({
 
 .sidebar-teleport-content:empty + .sidebar-default-content.sidebar-enabled {
 	display: flex;
-}
-
-.sidebar-divider {
-	margin: 0.5rem 1rem;
-	border-top: 1px solid var(--surface-5);
 }
 
 .sidebar-scroll-fade {

@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Naplók megtekintése"
   },
-  "app.ads-consent.accept": {
-    "message": "Összes elfogadása"
-  },
-  "app.ads-consent.body": {
-    "message": "A hirdetések teszik lehetővé a Modrinth működését, és biztosítják a tartalomkészítők juttatásait. Partnereink sütiket tárolhatnak vagy érhetnek el az alkalmazásban a hirdetések személyre szabása és a teljesítmény mérése céljából."
-  },
-  "app.ads-consent.manage": {
-    "message": "Beállítások kezelése"
-  },
-  "app.ads-consent.reject": {
-    "message": "Összes elutasítása"
-  },
-  "app.ads-consent.title": {
-    "message": "Adataid védelme és a hirdetések szerepe a Modrinth működésében"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "A könyvtári példányok megjelenítése egy összetett, soros elrendezésben."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Indítás és navigáció"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Ezeket a működési beállításokat minden olyan eszközön alkalmazza, amelyen be vagy jelentkezve. Kapcsold ki ezt a beállítást, ha ezen az eszközön külön beállításokat szeretnél használni."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Jelentkezz be egy Modrinth-fiókba a beállítások szinkronizálásához."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Beállítások szinkronizálása az eszközök között"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Szerver hozzáadása az példányhoz"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Oldalsáv"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Használd ezeket a funkcióbeállításokat minden olyan helyen, ahol be vagy jelentkezve. Kapcsold ki ezt, ha külön beállításokat szeretnél használni ezen az eszközön."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Jelentkezz be egy Modrinth-fiókba a beállítások szinkronizálásához."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Funkciók szinkronizálása az eszközök között"
   },
   "app.file-download.canceling": {
     "message": "Letöltés megszakítása..."
@@ -838,9 +805,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Ha megvonod {username} hozzáférését ehhez a megosztott példányhoz, újra meg kell hívnod, mielőtt frissítéseket kaphatna."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Bejelentkezés"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "A megosztott példányok szolgáltatás pillanatnyilag nem érhető el. Kérjük, próbáld újra később"
@@ -1403,38 +1367,17 @@
   "app.modal.update-to-play.update-required": {
     "message": "Frissítés szükséges"
   },
-  "app.nav.add-account": {
-    "message": "Fiók hozzáadása"
-  },
   "app.nav.create-new-instance": {
     "message": "Új példány létrehozása"
   },
   "app.nav.home": {
     "message": "Kezdőlap"
   },
-  "app.nav.loading-profile": {
-    "message": "Profil betöltése..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth fiók"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Fiók eltávolítása"
-  },
   "app.nav.screenshots": {
     "message": "Képernyőképek"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Bejelentkezés a Modrinthba"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Frissíts a Modrinth+-ra"
-  },
-  "app.nav.view-profile": {
-    "message": "Profil megtekintése"
   },
   "app.navigation.go-back": {
     "message": "Vissza"
@@ -2738,29 +2681,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "A hirdetések teszik lehetővé a Modrinth működését, és biztosítják a tartalomkészítők juttatásait. Partnereink sütiket tárolhatnak vagy érhetnek el az alkalmazásban a hirdetések személyre szabása és a teljesítmény mérése céljából. Alább leiratkozhatsz erről, illetve beállíthatod a preferenciáidat."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "A Modrinth App megjelenítése aktuális tevékenységként a Discordon. Ez nem érinti a modok által a példányokhoz hozzáadott Rich Presence-t. Az alkalmazás újraindítását igényli."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Telemetria engedélyezése"
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "Telepítési azonosító"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Telepítési azonosító visszaállítása"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "Telepítési azonosító visszaállítva"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetria"
   },
   "app.settings.resource-management.app-cache.confirm.description": {
     "message": "Az alkalmazás betöltése lassabb lehet, amíg a gyorsítótár újra nem települ."
@@ -3452,30 +3377,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Szinkronizált erőforráscsomagok"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "A Modrinth App v{version} letöltése befejeződött. Válaszd a Frissítés lehetőséget a frissítéshez, vagy az alkalmazás bezárásakor automatikusan frissül."
-  },
-  "app.update-popup.body.linux": {
-    "message": "A Modrinth App v{version} elérhető. A legújabb funkciókért és javításokért frissíts a csomagkezelőddel!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "A Modrinth App v{version} már elérhető! Mivel korlátozott adatforgalmú hálózaton vagy, nem töltöttük le automatikusan."
-  },
-  "app.update-popup.changelog": {
-    "message": "Változásnapló"
-  },
-  "app.update-popup.download": {
-    "message": "Letöltés ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Letöltés befejezve"
-  },
-  "app.update-popup.reload": {
-    "message": "Frissítés"
-  },
-  "app.update-popup.title": {
-    "message": "Frissítés elérhető"
-  },
   "app.update.complete-toast.text": {
     "message": "Kattints ide a változások megtekintéséhez."
   },
@@ -3491,9 +3392,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Új példány létrehozása"
   },
-  "app.welcome-screen.description": {
-    "message": "Készen állsz a játékra?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Hozzáadás indítókból"
   },
@@ -3502,9 +3400,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Nyomd meg az <shortcut>N</shortcut> billentyűt egy példány gyors létrehozásához"
-  },
-  "app.welcome-screen.title": {
-    "message": "Üdvözlünk a Modrinthon"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "pelda.modrinth.gg"
@@ -4130,9 +4025,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Bejelentkezés a Minecraftba"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Jelentkezz be a Modrinthba"
-  },
   "onboarding-checklist.title": {
     "message": "Első lépések"
   },
@@ -4150,9 +4042,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Szerverpéldányokhoz csak szerveroldali modok adhatók hozzá"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Fiók"
   },
   "settings.sidebar.label.display": {
     "message": "Kijelző"

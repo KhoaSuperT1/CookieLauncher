@@ -11,9 +11,7 @@ use crate::util::io::IOError;
 use anyhow::{Context, bail};
 use serde_json::json;
 use std::collections::HashMap;
-use std::time::Duration;
 use tokio::process::Command;
-use tracing::{info, warn};
 
 #[derive(Debug, Clone)]
 pub enum QuickPlayType {
@@ -228,55 +226,6 @@ async fn run_credentials(
         mc_set_options.push(("fullscreen".to_string(), "true".to_string()));
     }
 
-    if let Some(project_id) = server_play_project_id(&context.link)
-        && !project_id.trim().is_empty()
-    {
-        let server_id = uuid::Uuid::new_v4().to_string();
-        let join_result = fetch::INSECURE_REQWEST_CLIENT
-			.post("https://sessionserver.mojang.com/session/minecraft/join")
-			.json(&json!({
-				"accessToken": &credentials.access_token,
-				"selectedProfile": credentials.offline_profile.id.simple().to_string(),
-				"serverId": &server_id,
-			}))
-			.timeout(Duration::from_secs(5))
-			.send()
-			.await;
-
-        match join_result {
-            Ok(resp) if resp.status().is_success() => {
-                let result = fetch::post_json(
-                    concat!(
-                        env!("MODRINTH_API_BASE_URL"),
-                        "analytics/minecraft-server-play"
-                    ),
-                    json!({
-                        "project_id": project_id,
-                        "username": &credentials.offline_profile.name,
-                        "server_id": &server_id,
-                    }),
-                    &state.api_semaphore,
-                    &state.pool,
-                )
-                .await;
-
-                match result {
-                    Ok(()) => {
-                        info!(
-                            "Tracked server play for '{project_id}' in analytics"
-                        )
-                    }
-                    Err(err) => warn!("Failed to report server play: {err:?}"),
-                }
-            }
-            Ok(resp) => warn!(
-                "Failed to join Mojang session server: HTTP {}",
-                resp.status()
-            ),
-            Err(err) => warn!("Failed to join Mojang session server: {err:?}"),
-        }
-    }
-
     let analytics_source = match quick_play_type {
         QuickPlayType::None => "Instance",
         QuickPlayType::Singleplayer(_) => "QuickPlaySingleplayer",
@@ -308,21 +257,6 @@ async fn run_credentials(
     );
 
     Ok(process)
-}
-
-fn server_play_project_id(link: &InstanceLink) -> Option<&String> {
-    match link {
-        InstanceLink::ServerProject { project_id }
-        | InstanceLink::ServerProjectModpack {
-            server_project_id: project_id,
-            ..
-        } => Some(project_id),
-        InstanceLink::Unmanaged
-        | InstanceLink::ModrinthModpack { .. }
-        | InstanceLink::ModrinthHosting { .. }
-        | InstanceLink::ImportedModpack { .. }
-        | InstanceLink::SharedInstance { .. } => None,
-    }
 }
 
 pub async fn kill(instance_id: &str) -> crate::Result<()> {

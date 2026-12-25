@@ -63,7 +63,7 @@ const props = withDefaults(
 		loading?: boolean
 	}>(),
 	{
-		scrollback: Infinity,
+		scrollback: 25_000,
 		minLogHeight: undefined,
 		showInput: false,
 		disableInput: false,

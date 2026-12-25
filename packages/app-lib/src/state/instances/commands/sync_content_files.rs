@@ -9,6 +9,7 @@ use crate::state::{
     CachedEntry, InstanceInstallStage, ProjectType, file_hash_cache_key,
 };
 use chrono::Utc;
+use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -49,10 +50,12 @@ pub(crate) async fn sync_instance_content_files(
             )
             .await;
         }
-        let snapshot = filesystem::scan_content_files(
-            &state.directories.instances_dir(),
-            &instance.path,
-        )?
+        let instances_dir = state.directories.instances_dir();
+        let instance_path = instance.path.clone();
+        let snapshot = tokio::task::spawn_blocking(move || {
+            filesystem::scan_content_files(&instances_dir, &instance_path)
+        })
+        .await??
         .into_iter()
         .map(|file| (file.relative_path.clone(), file))
         .collect::<HashMap<_, _>>();
@@ -70,17 +73,25 @@ pub(crate) async fn sync_instance_content_files(
         (snapshot, known_files, known_bindings)
     };
 
-    // Warm hashes without the store lock; their stamps are checked again below.
-    let mut changed_outside = HashSet::new();
-    for file in &known_files {
-        if let Some(binding) = known_bindings.get(&file.id)
-            && changed_outside_app(instance, file, binding, state)
+    let checks: Vec<_> = known_files
+        .iter()
+        .filter_map(|file| {
+            known_bindings
+                .get(&file.id)
+                .map(|binding| (file.clone(), binding.clone()))
+        })
+        .collect();
+    let changed_outside: HashSet<String> = futures::stream::iter(checks)
+        .map(|(file, binding)| async move {
+            changed_outside_app(instance, &file, &binding, state)
                 .await
                 .unwrap_or(false)
-        {
-            changed_outside.insert(file.id.clone());
-        }
-    }
+                .then_some(file.id)
+        })
+        .buffer_unordered(16)
+        .filter_map(|id| async move { id })
+        .collect()
+        .await;
 
     let managed_paths = known_files
         .iter()
@@ -147,10 +158,12 @@ pub(crate) async fn sync_instance_content_files(
     .into_iter()
     .map(|binding| (binding.file_id.clone(), binding))
     .collect::<HashMap<_, _>>();
-    let scanned = filesystem::scan_content_files(
-        &state.directories.instances_dir(),
-        &instance.path,
-    )?;
+    let instances_dir = state.directories.instances_dir();
+    let instance_path = instance.path.clone();
+    let scanned = tokio::task::spawn_blocking(move || {
+        filesystem::scan_content_files(&instances_dir, &instance_path)
+    })
+    .await??;
     let normalized = normalize_legacy_content_files(
         instance, &existing, &bindings, &scanned, state,
     )
@@ -420,10 +433,12 @@ pub(crate) async fn reconcile_instance_renames(
     if missing.is_empty() {
         return Ok(false);
     }
-    let scanned = filesystem::scan_content_files(
-        &state.directories.instances_dir(),
-        &instance.path,
-    )?;
+    let instances_dir = state.directories.instances_dir();
+    let instance_path = instance.path.clone();
+    let scanned = tokio::task::spawn_blocking(move || {
+        filesystem::scan_content_files(&instances_dir, &instance_path)
+    })
+    .await??;
     let mut renames = Vec::new();
     for candidate in &scanned {
         if candidate.is_symlink

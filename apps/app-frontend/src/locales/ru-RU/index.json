@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Посмотреть журнал"
   },
-  "app.ads-consent.accept": {
-    "message": "Принять всё"
-  },
-  "app.ads-consent.body": {
-    "message": "Реклама обеспечивает работу Modrinth и выплаты авторам. Для персонализации и анализа рекламы наши партнёры могут использовать куки."
-  },
-  "app.ads-consent.manage": {
-    "message": "Настроить"
-  },
-  "app.ads-consent.reject": {
-    "message": "Отклонить всё"
-  },
-  "app.ads-consent.title": {
-    "message": "Конфиденциальность и реклама на Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Отображать сборки в библиотеке компактным списком."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Запуск и навигация"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Применять текущие настройки везде, где вы вошли. Отключите, чтобы настроить это устройство отдельно."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Войдите в аккаунт Modrinth для синхронизации настроек."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Синхронизация поведения между устройствами"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Добавление серверов в сборку"
@@ -484,15 +460,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Боковая панель"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Используйте эти настройки везде, где вы вошли в систему. Отключите эту опцию, чтобы сохранить отдельные настройки на этом устройстве."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Войдите в аккаунт Modrinth для синхронизации настроек."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Синхронизировать настройки между устройствами"
   },
   "app.file-download.canceling": {
     "message": "Отмена скачивания..."
@@ -850,9 +817,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Если вы отзовете доступ пользователя {username} к этому общему экземпляру, вам потребуется снова пригласить его, прежде чем он сможет получать обновления."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Войти"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Сервис сборок недоступен, попробуйте позже"
@@ -1541,38 +1505,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "Обновите <name>{name}</name> до последней версии, чтобы запустить игру."
   },
-  "app.nav.add-account": {
-    "message": "Добавить аккаунт"
-  },
   "app.nav.create-new-instance": {
     "message": "Создать новую сборку"
   },
   "app.nav.home": {
     "message": "Главная"
   },
-  "app.nav.loading-profile": {
-    "message": "Загрузка профиля..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Аккаунт Modrinth"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Удалить аккаунт"
-  },
   "app.nav.screenshots": {
     "message": "Скриншоты"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Вход в Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Перейти на Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Посмотреть профиль"
   },
   "app.navigation.go-back": {
     "message": "Назад"
@@ -2903,35 +2846,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Реклама обеспечивает работу Modrinth и выплаты авторам. Для персонализации и анализа рекламы наши партнёры могут использовать куки. Отказаться и настроить куки можно ниже."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Показывать Modrinth App в текущей активности Discord. Не влияет на Rich Presence модов. Требуется перезапуск."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth собирает аналитические данные и информацию об использовании приложения например, о том, какие функции используются, чтобы помочь нам улучшить приложение. Эти данные не привязаны к вашему имени, адресу электронной почты или учетной записи Modrinth. Отключив эту опцию, вы отказываетесь от участия, и ваши данные больше не будут собираться."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Включить телеметрию"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "ID установки — случайный идентификатор для данной копии Modrinth App. Он не связан с именем, почтой или аккаунтом."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "ID установки"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Сбросить ID установки"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "Сброс ID установки"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Телеметрия"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Показывать кнопку «Посмотреть сведения» на всех этапах установки. Для прерванных установок кнопка видна всегда."
@@ -3773,30 +3692,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Синхронизированные наборы ресурсов"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Скачивание версии Modrinth App {version} завершено. Перезапустите приложение, чтобы обновить его, или оно обновится автоматически после закрытия."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Доступна версия Modrinth App {version}. Обновите приложение через менеджер пакетов, чтобы получить последние улучшения и исправления!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Версия Modrinth App {version} доступна для скачивания! Используется сеть с лимитным тарифным планом, поэтому скачивание не началось автоматически."
-  },
-  "app.update-popup.changelog": {
-    "message": "Список изменений"
-  },
-  "app.update-popup.download": {
-    "message": "Скачать ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Скачивание завершено"
-  },
-  "app.update-popup.reload": {
-    "message": "Перезапустить"
-  },
-  "app.update-popup.title": {
-    "message": "Доступно обновление"
-  },
   "app.update.complete-toast.text": {
     "message": "Нажмите, чтобы посмотреть список изменений."
   },
@@ -3812,9 +3707,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Создать сборку"
   },
-  "app.welcome-screen.description": {
-    "message": "Готовы к началу?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Импортировать из лаунчера"
   },
@@ -3823,9 +3715,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Нажмите <shortcut>Т</shortcut> быстрого создания сборки"
-  },
-  "app.welcome-screen.title": {
-    "message": "Добро пожаловать в Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4790,9 +4679,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Войдите в Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Войдите в Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "Начало работы"
   },
@@ -4825,9 +4711,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "В серверной сборке доступны только клиентские моды"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Аккаунт"
   },
   "settings.sidebar.label.display": {
     "message": "Отображение"

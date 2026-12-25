@@ -2010,6 +2010,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "bedrock-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "dashmap",
+ "dirs 7.0.0",
+ "futures-util",
+ "open",
+ "quick-xml 0.42.0",
+ "reqwest 0.13.5",
+ "rustls 0.23.46",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "sha2 0.11.1",
+ "sqlx",
+ "sysinfo 0.38.4",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid 1.28.0",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+ "winreg",
+ "zip",
+]
+
+[[package]]
 name = "bigdecimal"
 version = "0.4.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14662,11 +14694,12 @@ dependencies = [
 
 [[package]]
 name = "theseus_gui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "anyhow",
  "base64 0.23.1",
+ "bedrock-core",
  "chrono",
  "core-foundation 0.10.1",
  "core-graphics",

@@ -91,6 +91,7 @@ fn main() {
                         "logs_get_latest_log_cursor",
                         "logs_get_live_log_buffer",
                         "logs_clear_live_log_buffer",
+                        "logs_set_live_stream_enabled",
                         "logs_log_webview",
                     ])
                     .default_permission(
@@ -127,23 +128,6 @@ fn main() {
                         "render_skin_preview",
                         "render_skin_head",
                         "get_skin_ears",
-                    ])
-                    .default_permission(
-                        DefaultPermissionRule::AllowAllCommands,
-                    ),
-            )
-            .plugin(
-                "mr-auth",
-                InlinedPlugin::new()
-                    .commands(&[
-                        "modrinth_login",
-                        "logout",
-                        "get",
-                        "get_all",
-                        "set_active",
-                        "remove_account",
-                        "cancel_modrinth_login",
-                        "report_session_validation",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,
@@ -443,19 +427,6 @@ fn main() {
                         "file_local_info",
                         "file_upload_local",
                         "file_cancel_local_upload",
-                    ])
-                    .default_permission(
-                        DefaultPermissionRule::AllowAllCommands,
-                    ),
-            )
-            .plugin(
-                "friends",
-                InlinedPlugin::new()
-                    .commands(&[
-                        "friends",
-                        "friend_statuses",
-                        "add_friend",
-                        "remove_friend",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,

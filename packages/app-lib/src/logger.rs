@@ -73,6 +73,36 @@ fn prune_session_logs(logs_dir: &std::path::Path) {
 // Handling for the live production logging
 // This will log to a file in the logs directory, and will not show any logs in the console
 #[cfg(not(debug_assertions))]
+struct BufferedLogWriter(
+    std::sync::Arc<parking_lot::Mutex<std::io::BufWriter<std::fs::File>>>,
+);
+
+#[cfg(not(debug_assertions))]
+struct BufferedLogGuard<'a>(
+    parking_lot::MutexGuard<'a, std::io::BufWriter<std::fs::File>>,
+);
+
+#[cfg(not(debug_assertions))]
+impl std::io::Write for BufferedLogGuard<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+#[cfg(not(debug_assertions))]
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for BufferedLogWriter {
+    type Writer = BufferedLogGuard<'a>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        BufferedLogGuard(self.0.lock())
+    }
+}
+
+#[cfg(not(debug_assertions))]
 pub fn start_logger(app_identifier: &str) -> Option<()> {
     use crate::prelude::DirectoryInfo;
     use chrono::Local;
@@ -112,16 +142,21 @@ pub fn start_logger(app_identifier: &str) -> Option<()> {
         }
     };
 
+    let writer =
+        BufferedLogWriter(std::sync::Arc::new(parking_lot::Mutex::new(
+            std::io::BufWriter::with_capacity(16 * 1024, file),
+        )));
+
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| {
-            tracing_subscriber::EnvFilter::new("theseus=info,webview=trace")
+            tracing_subscriber::EnvFilter::new("theseus=warn,webview=error")
         });
 
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
-                .with_writer(file)
-                .with_ansi(false) // disable ANSI escape codes
+                .with_writer(writer)
+                .with_ansi(false)
                 .with_timer(ChronoLocal::rfc_3339()),
         )
         .with(filter)

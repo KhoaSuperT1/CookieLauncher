@@ -12,6 +12,7 @@ use dashmap::DashMap;
 use modrinth_sandbox::{
     SandboxChild, SandboxEnv, SandboxExitStatus, minecraft::MinecraftCommand,
 };
+use parking_lot::Mutex;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Deserialize;
@@ -20,8 +21,9 @@ use sqlx::SqlitePool;
 use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::fs::File;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -31,10 +33,52 @@ use uuid::Uuid;
 
 /// Relative to the instance directory.
 const LAUNCHER_LOG_PATH: [&str; 2] = ["logs", "launcher_log.txt"];
-const LOG_BUFFER_CAPACITY: usize = 50_000;
+const LOG_BUFFER_CAPACITY: usize = 8_000;
+const EXITED_LOG_BUFFER_TAIL: usize = 2_000;
+const MAX_EXITED_LOG_BUFFERS: usize = 2;
+const LOG_FILE_BUFFER_CAPACITY: usize = 32 * 1024;
+const LOG_FILE_FLUSH_INTERVAL_LINES: usize = 50;
 const LAUNCH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const LAUNCH_FAILURE_OUTPUT_LINES: usize = 10;
+
+static LIVE_LOG_STREAM_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_live_log_stream_enabled(enabled: bool) {
+    LIVE_LOG_STREAM_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+struct BufferedLogFile {
+    writer: BufWriter<File>,
+    pending_lines: usize,
+}
+
+impl BufferedLogFile {
+    fn new(file: File) -> Self {
+        Self {
+            writer: BufWriter::with_capacity(LOG_FILE_BUFFER_CAPACITY, file),
+            pending_lines: 0,
+        }
+    }
+
+    fn write_entry(
+        &mut self,
+        text: &str,
+        force_flush: bool,
+    ) -> std::io::Result<()> {
+        self.writer.write_all(text.as_bytes())?;
+        self.pending_lines += 1;
+        if force_flush || self.pending_lines >= LOG_FILE_FLUSH_INTERVAL_LINES {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.pending_lines = 0;
+        self.writer.flush()
+    }
+}
 
 struct LogRingBuffer {
     lines: VecDeque<String>,
@@ -60,6 +104,14 @@ impl LogRingBuffer {
 
     fn clear(&mut self) {
         self.lines.clear();
+    }
+
+    fn truncate_to_tail(&mut self, max_lines: usize) {
+        if self.lines.len() > max_lines {
+            let drop_count = self.lines.len() - max_lines;
+            self.lines.drain(..drop_count);
+            self.lines.shrink_to_fit();
+        }
     }
 }
 
@@ -88,6 +140,31 @@ pub fn clear_log_buffer(instance_id: &str) {
 
 pub fn remove_log_buffer(instance_id: &str) {
     LOG_BUFFERS.remove(instance_id);
+}
+
+fn trim_log_buffer_and_evict_exited(instance_id: &str, state: &State) {
+    if let Some(mut buf) = LOG_BUFFERS.get_mut(instance_id) {
+        buf.truncate_to_tail(EXITED_LOG_BUFFER_TAIL);
+    }
+    if LOG_BUFFERS.len() > MAX_EXITED_LOG_BUFFERS {
+        let running_ids: std::collections::HashSet<String> = state
+            .process_manager
+            .get_all()
+            .into_iter()
+            .map(|p| p.instance_id)
+            .collect();
+        let to_remove: Vec<String> = LOG_BUFFERS
+            .iter()
+            .map(|entry| entry.key().clone())
+            .filter(|id| id != instance_id && !running_ids.contains(id))
+            .collect();
+        for id in to_remove {
+            if LOG_BUFFERS.len() <= MAX_EXITED_LOG_BUFFERS {
+                break;
+            }
+            LOG_BUFFERS.remove(&id);
+        }
+    }
 }
 
 async fn clear_persisted_process(
@@ -143,12 +220,7 @@ pub(crate) async fn instance_has_running_process(
     instance_id: &str,
     state: &crate::State,
 ) -> crate::Result<bool> {
-    if state
-        .process_manager
-        .get_all()
-        .iter()
-        .any(|process| process.instance_id == instance_id)
-    {
+    if state.process_manager.is_instance_running(instance_id) {
         return Ok(true);
     }
 
@@ -246,9 +318,10 @@ impl ProcessManager {
             &relative_log_path,
             OpenMode::Truncate,
         )
-        .and_then(|mut file| {
-            file.write_all(log_header.as_bytes())?;
-            Ok(Arc::new(file))
+        .and_then(|file| {
+            let mut buffered = BufferedLogFile::new(file);
+            buffered.write_entry(&log_header, true)?;
+            Ok(Arc::new(Mutex::new(buffered)))
         })
         .inspect_err(|error| {
             tracing::warn!(
@@ -472,6 +545,7 @@ impl ProcessManager {
                 && let Err(e) = Process::append_to_log_file(
                     log_file.as_deref(),
                     &format!("\n# Process exited with status: {status}\n"),
+                    true,
                 )
             {
                 tracing::warn!("Failed to write exit status to log file: {e}");
@@ -531,6 +605,12 @@ impl ProcessManager {
             .iter()
             .map(|x| x.value().metadata.clone())
             .collect()
+    }
+
+    pub fn is_instance_running(&self, instance_id: &str) -> bool {
+        self.processes
+            .iter()
+            .any(|entry| entry.value().metadata.instance_id == instance_id)
     }
 
     pub fn try_wait(
@@ -609,7 +689,7 @@ impl Process {
         instance_id: &str,
         _instance_path: &str,
         reader: R,
-        log_file: Option<Arc<File>>,
+        log_file: Option<Arc<Mutex<BufferedLogFile>>>,
         xml_logging: bool,
         pool: &SqlitePool,
     ) where
@@ -639,7 +719,10 @@ impl Process {
                         break;
                     }
                     // exits the loop when reaching end of file
-                    Ok(Event::Eof) => break,
+                    Ok(Event::Eof) => {
+                        Self::flush_log_file(log_file.as_deref());
+                        break;
+                    }
 
                     Ok(Event::Start(e)) => {
                         match e.name().as_ref() {
@@ -684,47 +767,101 @@ impl Process {
                             _ => {}
                         }
                     }
-                    Ok(Event::End(e)) => {
-                        match e.name().as_ref() {
-                            "log4j:Message" => {
-                                in_message = false;
-                                current_event.message =
-                                    Some(current_content.clone());
-                            }
-                            "log4j:Throwable" => {
-                                in_throwable = false;
-                                current_event.throwable =
-                                    if current_content.is_empty() {
-                                        None
-                                    } else {
-                                        Some(current_content.clone())
-                                    };
+                    Ok(Event::End(e)) => match e.name().as_ref() {
+                        "log4j:Message" => {
+                            in_message = false;
+                            current_event.message =
+                                Some(current_content.clone());
+                        }
+                        "log4j:Throwable" => {
+                            in_throwable = false;
+                            current_event.throwable =
+                                if current_content.is_empty() {
+                                    None
+                                } else {
+                                    Some(current_content.clone())
+                                };
 
-                                // Write log entry + throwable to file
-                                if let Some(formatted_log) =
-                                    Self::format_log4j_entry(&current_event)
+                            let formatted_log =
+                                Self::format_log4j_entry(&current_event);
+                            if let Some(formatted) = formatted_log.as_deref() {
+                                if let Err(e) = Process::append_to_log_file(
+                                    log_file.as_deref(),
+                                    formatted,
+                                    false,
+                                ) {
+                                    tracing::error!(
+                                        "Failed to write to log file: {}",
+                                        e
+                                    );
+                                }
+
+                                if let Some(ref throwable) =
+                                    current_event.throwable
                                 {
                                     if let Err(e) = Process::append_to_log_file(
                                         log_file.as_deref(),
-                                        &formatted_log,
+                                        throwable,
+                                        true,
                                     ) {
-                                        tracing::error!(
-                                            "Failed to write to log file: {}",
-                                            e
-                                        );
-                                    }
-
-                                    if let Some(ref throwable) =
-                                        current_event.throwable
-                                        && let Err(e) =
-                                            Process::append_to_log_file(
-                                                log_file.as_deref(),
-                                                throwable,
-                                            )
-                                    {
                                         tracing::error!(
                                             "Failed to write throwable to log file: {}",
                                             e
+                                        );
+                                    }
+                                } else {
+                                    Process::flush_log_file(
+                                        log_file.as_deref(),
+                                    );
+                                }
+                            }
+
+                            Self::emit_log4j_event(
+                                instance_id,
+                                &current_event,
+                                formatted_log.as_deref(),
+                            );
+                        }
+                        "log4j:Event" => {
+                            in_event = false;
+                            if current_event.message.is_some()
+                                && current_event.throwable.is_none()
+                            {
+                                let formatted_log =
+                                    Self::format_log4j_entry(&current_event);
+                                if let Some(formatted) =
+                                    formatted_log.as_deref()
+                                    && let Err(e) = Process::append_to_log_file(
+                                        log_file.as_deref(),
+                                        formatted,
+                                        false,
+                                    )
+                                {
+                                    tracing::error!(
+                                        "Failed to write to log file: {}",
+                                        e
+                                    );
+                                }
+
+                                if let Some(timestamp_millis) =
+                                    current_event.timestamp_millis
+                                {
+                                    let message = current_event
+                                        .message
+                                        .as_deref()
+                                        .unwrap_or("")
+                                        .trim();
+                                    if let Err(e) =
+                                        Self::maybe_handle_server_join_logging(
+                                            instance_id,
+                                            timestamp_millis,
+                                            message,
+                                            pool,
+                                        )
+                                        .await
+                                    {
+                                        tracing::error!(
+                                            "Failed to handle server join logging: {e}"
                                         );
                                     }
                                 }
@@ -732,57 +869,12 @@ impl Process {
                                 Self::emit_log4j_event(
                                     instance_id,
                                     &current_event,
+                                    formatted_log.as_deref(),
                                 );
                             }
-                            "log4j:Event" => {
-                                in_event = false;
-                                // If no throwable was present, write the log entry at the end of the event
-                                if current_event.message.is_some()
-                                    && current_event.throwable.is_none()
-                                {
-                                    if let Some(formatted_log) =
-                                        Self::format_log4j_entry(&current_event)
-                                        && let Err(e) =
-                                            Process::append_to_log_file(
-                                                log_file.as_deref(),
-                                                &formatted_log,
-                                            )
-                                    {
-                                        tracing::error!(
-                                            "Failed to write to log file: {}",
-                                            e
-                                        );
-                                    }
-
-                                    if let Some(timestamp_millis) =
-                                        current_event.timestamp_millis
-                                    {
-                                        let timestamp =
-                                            timestamp_millis.to_string();
-                                        let message = current_event
-                                            .message
-                                            .as_deref()
-                                            .unwrap_or("")
-                                            .trim();
-                                        if let Err(e) = Self::maybe_handle_server_join_logging(
-											instance_id,
-											&timestamp,
-											message,
-											pool,
-                                        ).await {
-                                            tracing::error!("Failed to handle server join logging: {e}");
-                                        }
-                                    }
-
-                                    Self::emit_log4j_event(
-                                        instance_id,
-                                        &current_event,
-                                    );
-                                }
-                            }
-                            _ => {}
                         }
-                    }
+                        _ => {}
+                    },
                     Ok(Event::Text(mut e)) => {
                         if in_message || in_throwable {
                             let text = e.xml11_content();
@@ -795,6 +887,7 @@ impl Process {
                             if let Err(e) = Process::append_to_log_file(
                                 log_file.as_deref(),
                                 &format!("{text}\n"),
+                                false,
                             ) {
                                 tracing::error!(
                                     "Failed to write to log file: {}",
@@ -822,9 +915,11 @@ impl Process {
                 }
 
                 if !line.is_empty() {
-                    if let Err(e) =
-                        Self::append_to_log_file(log_file.as_deref(), &line)
-                    {
+                    if let Err(e) = Self::append_to_log_file(
+                        log_file.as_deref(),
+                        &line,
+                        false,
+                    ) {
                         tracing::warn!("Failed to write to log file: {}", e);
                     }
                     Self::emit_legacy_log(instance_id, line.trim_ascii_end());
@@ -843,6 +938,7 @@ impl Process {
 
                 line.clear();
             }
+            Self::flush_log_file(log_file.as_deref());
         }
     }
 
@@ -887,8 +983,12 @@ impl Process {
         ))
     }
 
-    fn emit_log4j_event(instance_id: &str, event: &Log4jEvent) {
-        if let Some(formatted) = Self::format_log4j_entry(event) {
+    fn emit_log4j_event(
+        instance_id: &str,
+        event: &Log4jEvent,
+        formatted: Option<&str>,
+    ) {
+        if let Some(formatted) = formatted {
             push_log_line(instance_id, formatted.trim_end().to_string());
         }
         if let Some(ref throwable) = event.throwable {
@@ -898,7 +998,7 @@ impl Process {
         }
 
         #[cfg(feature = "tauri")]
-        {
+        if LIVE_LOG_STREAM_ENABLED.load(Ordering::Relaxed) {
             let event_state = crate::EventState::get();
             let _ = event_state.send(crate::event::AppEvent::Log(LogPayload {
                 instance_id: instance_id.to_string(),
@@ -915,7 +1015,7 @@ impl Process {
         push_log_line(instance_id, message.to_string());
 
         #[cfg(feature = "tauri")]
-        {
+        if LIVE_LOG_STREAM_ENABLED.load(Ordering::Relaxed) {
             let event_state = crate::EventState::get();
             let _ = event_state.send(crate::event::AppEvent::Log(LogPayload {
                 instance_id: instance_id.to_string(),
@@ -931,30 +1031,35 @@ impl Process {
     }
 
     fn append_to_log_file(
-        log_file: Option<&File>,
+        log_file: Option<&Mutex<BufferedLogFile>>,
         line: &str,
+        force_flush: bool,
     ) -> std::io::Result<()> {
-        let Some(mut log_file) = log_file else {
+        let Some(log_file) = log_file else {
             return Ok(());
         };
-        log_file.write_all(line.as_bytes())
+        log_file.lock().write_entry(line, force_flush)
+    }
+
+    fn flush_log_file(log_file: Option<&Mutex<BufferedLogFile>>) {
+        if let Some(log_file) = log_file {
+            let _ = log_file.lock().flush();
+        }
     }
 
     async fn maybe_handle_server_join_logging(
         instance_id: &str,
-        timestamp: &str,
+        timestamp_millis: i64,
         message: &str,
         pool: &SqlitePool,
     ) -> crate::Result<()> {
-        let timestamp = timestamp
-            .parse::<i64>()
-            .map(|x| x / 1000)
-            .context("failed to parse timestamp")
-            .and_then(|x| {
-                Utc.timestamp_opt(x, 0)
-                    .single()
-                    .context("failed to convert timestamp to DateTime")
-            })?;
+        if !message.starts_with("Connecting to ") {
+            return Ok(());
+        }
+        let timestamp = Utc
+            .timestamp_opt(timestamp_millis / 1000, 0)
+            .single()
+            .context("failed to convert timestamp to DateTime")?;
         Self::parse_and_insert_server_join(
             instance_id,
             message,
@@ -1050,7 +1155,7 @@ impl Process {
         post_exit_env_vars: Vec<(String, String)>,
         uuid: Uuid,
         persisted_process: Option<(i64, i64)>,
-        log_file: Option<Arc<File>>,
+        log_file: Option<Arc<Mutex<BufferedLogFile>>>,
         state: Arc<State>,
     ) -> crate::Result<()> {
         async fn update_playtime(
@@ -1096,8 +1201,7 @@ impl Process {
                 break;
             }
 
-            // sleep for 10ms
-            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
 
             // Auto-update playtime every minute
             update_playtime(
@@ -1110,7 +1214,15 @@ impl Process {
         }
 
         state.process_manager.remove(uuid);
+        trim_log_buffer_and_evict_exited(&instance_id, &state);
         clear_persisted_process(&state.pool, persisted_process).await;
+        crate::state::instances::watcher::resume_saves_watch(
+            &instance_path,
+            &state.file_watcher,
+            &state.directories,
+        )
+        .await;
+        let _ = emit_instance(&instance_id, InstancePayloadType::Synced).await;
         let sync_instance_id = instance_id.clone();
         tokio::spawn(async move {
             if let Err(error) =
@@ -1163,6 +1275,7 @@ impl Process {
         if let Err(e) = Process::append_to_log_file(
             log_file.as_deref(),
             &format!("\n# Process exited with status: {mc_exit_status}\n"),
+            true,
         ) {
             tracing::warn!("Failed to write exit status to log file: {}", e);
         }

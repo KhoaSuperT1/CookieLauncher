@@ -1,0 +1,201 @@
+export type BedrockChannel = 'release'
+export type BedrockPackageFormat = 'uwp_appx' | 'gdk_msixvc'
+export type BedrockVersionStatus = 'remote' | 'downloading' | 'extracting' | 'installed' | 'failed'
+export type BedrockTaskStatus = 'completed' | 'cancelled' | 'failed'
+export type BedrockPackageStage =
+	| 'backing_up'
+	| 'removing_old'
+	| 'registering'
+	| 'syncing_data'
+	| 'launching'
+	| 'running'
+export type BedrockDownloadPhase = 'resolving' | 'downloading' | 'verifying'
+
+export type BedrockErrorCode =
+	| 'DEV_MODE_DISABLED'
+	| 'GAME_ALREADY_RUNNING'
+	| 'UWP_PACKAGE_CONFLICT'
+	| 'STORE_LICENSE_OR_DEPENDENCY_MISSING'
+	| 'INVALID_PATH_OR_TRAVERSAL'
+	| 'INSUFFICIENT_DISK_SPACE'
+	| 'NETWORK_ERROR'
+	| 'DOWNLOAD_CANCELLED'
+	| 'ZIP_SLIP_DETECTED'
+	| 'DB_ERROR'
+	| 'WINRT_ERROR'
+	| 'IO_LOCKED'
+	| 'UNSUPPORTED_PLATFORM'
+	| 'GDK_FORMAT_PENDING'
+	| 'VERSION_NOT_INSTALLED'
+	| 'DATA_DIR_MISSING'
+	| 'NOT_FOUND'
+	| 'ALREADY_EXISTS'
+
+export interface BedrockErrorPayload {
+	code: BedrockErrorCode
+	message: string
+	recoverable: boolean
+	action_hint?: string | null
+}
+
+export interface BedrockSystemStatus {
+	windows_version: string
+	windows_build: number
+	developer_mode_enabled: boolean
+	uwp_package_installed: boolean
+	installed_package_version: string | null
+	installed_package_full_name: string | null
+	uwp_query_warning?: string | null
+	bedrock_running: boolean
+	data_root_path: string
+	free_disk_bytes: number
+	total_ram_bytes: number
+}
+
+export interface BedrockSettings {
+	auto_backup_before_switch: boolean
+	keep_backups_limit: number
+	max_concurrent_downloads: number
+	download_buffer_bytes: number
+	keep_downloaded_packages: boolean
+	custom_versions_dir: string | null
+	default_installation_id: string | null
+}
+
+export interface BedrockSettingsPatch {
+	auto_backup_before_switch?: boolean
+	keep_backups_limit?: number
+	max_concurrent_downloads?: number
+	download_buffer_bytes?: number
+	keep_downloaded_packages?: boolean
+	custom_versions_dir?: string | null
+	default_installation_id?: string | null
+}
+
+export interface BedrockVersion {
+	uuid: string
+	version_name: string
+	update_id: string
+	revision_number: number
+	channel: BedrockChannel
+	package_format: BedrockPackageFormat
+	status: BedrockVersionStatus
+	install_dir: string | null
+	package_size_bytes: number | null
+	installed_at: string | null
+	updated_at: string
+}
+
+export interface BedrockInstallation {
+	id: string
+	name: string
+	version_uuid: string
+	icon: string | null
+	directory_name: string
+	last_played_at: string | null
+	created_at: string
+	updated_at: string
+}
+
+export interface CreateInstallationInput {
+	name: string
+	version_uuid: string
+	icon?: string | null
+	directory_name?: string | null
+}
+
+export interface UpdateInstallationInput {
+	id: string
+	name?: string
+	version_uuid?: string
+	icon?: string | null
+}
+
+export interface BedrockTaskHandle {
+	task_id: string
+	version_uuid: string
+}
+
+export interface BedrockBackup {
+	id: string
+	installation_id: string | null
+	label: string
+	archive_path: string
+	size_bytes: number
+	created_at: string
+}
+
+export interface BedrockLaunchResult {
+	installation_id: string
+	version_uuid: string
+	package_full_name: string
+	launched: boolean
+	backup_id: string | null
+}
+
+export interface BedrockDownloadProgressEvent {
+	task_id: string
+	version_uuid: string
+	downloaded_bytes: number
+	total_bytes: number | null
+	speed_bps: number
+	phase: BedrockDownloadPhase
+}
+
+export interface BedrockExtractProgressEvent {
+	task_id: string
+	version_uuid: string
+	processed_entries: number
+	total_entries: number
+	extracted_bytes: number
+}
+
+export interface BedrockPackageProgressEvent {
+	installation_id: string
+	version_uuid: string
+	stage: BedrockPackageStage
+	percent: number
+}
+
+export interface BedrockTaskFinishedEvent {
+	task_id: string
+	status: BedrockTaskStatus
+	error: BedrockErrorPayload | null
+}
+
+export interface BedrockActiveTaskState {
+	task_id: string
+	version_uuid: string
+	mode: BedrockDownloadPhase | 'extracting'
+	downloaded_bytes: number
+	total_bytes: number | null
+	speed_bps: number
+	processed_entries: number
+	total_entries: number
+	extracted_bytes: number
+}
+
+export function isBedrockErrorPayload(err: unknown): err is BedrockErrorPayload {
+	if (typeof err !== 'object' || err === null) {
+		return false
+	}
+	const candidate = err as Record<string, unknown>
+	return (
+		typeof candidate.code === 'string' &&
+		typeof candidate.message === 'string' &&
+		typeof candidate.recoverable === 'boolean'
+	)
+}
+
+export function formatBedrockError(err: unknown): string {
+	if (isBedrockErrorPayload(err)) {
+		return err.action_hint ? `${err.message} (${err.action_hint})` : err.message
+	}
+	if (err instanceof Error && err.message) {
+		return err.message
+	}
+	if (typeof err === 'string' && err.trim().length > 0) {
+		return err
+	}
+	return 'An unexpected Bedrock error occurred.'
+}

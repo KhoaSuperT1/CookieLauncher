@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "ดู Log"
   },
-  "app.ads-consent.accept": {
-    "message": "ยอมรับทั้งหมด"
-  },
-  "app.ads-consent.body": {
-    "message": "โฆษณาทำให้ Modrinth ดำเนินต่อไปได้และเป็นแหล่งเงินทุนสำหรับการจ่ายเงินให้ครีเอเตอร์ พาร์ทเนอร์ของเราอาจจัดเก็บหรือเข้าถึงคุกกี้ในแอปเพื่อปรับแต่งโฆษณาให้เหมาะกับแต่ละบุคคลและวัดประสิทธิภาพ."
-  },
-  "app.ads-consent.manage": {
-    "message": "จัดการการตั้งค่า"
-  },
-  "app.ads-consent.reject": {
-    "message": "ปฏิเสธทั้งหมด"
-  },
-  "app.ads-consent.title": {
-    "message": "ความเป็นส่วนตัวของคุณและวิธีที่โฆษณาช่วยสนับสนุน Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "แสดงชุดเซิร์ฟเวอร์ในไลบรารีในรูปแบบแถวที่กะทัดรัด"
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "การเริ่มต้นและการนำทาง"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "ใช้การตั้งค่าพฤติกรรมเหล่านี้ในทุกที่ที่คุณลงชื่อเข้าใช้ ปิดตัวเลือกนี้เพื่อคงการตั้งค่าแยกต่างหากบนอุปกรณ์นี้."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "ลงชื่อเข้าใช้บัญชี Modrinth เพื่อซิงค์การตั้งค่า."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "พฤติกรรมการซิงค์ระหว่างอุปกรณ์"
   },
   "app.browse.add-servers-to-instance": {
     "message": "เพิ่มเซิร์ฟเวอร์ลงในอินสแตนซ์"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "แถบด้านข้าง"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "ใช้การตั้งค่าคุณสมบัตินี้ทุกที่ที่คุณเข้าสู่ระบบ ปิดสิ่งนี้เพื่อเก็บการตั้งค่าแยกต่างหากบนอุปกรณ์นี้"
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "ลงชื่อเข้าใช้บัญชี Modrinth เพื่อซิงค์การตั้งค่า"
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "ซิงค์คุณสมบัติข้ามอุปกรณ์"
   },
   "app.file-download.canceling": {
     "message": "ยกเลิกการดาวน์โหลด…"
@@ -976,27 +943,6 @@
   },
   "app.synced-content.desync.description": {
     "message": "ชุดเซิร์ฟเวอร์นี้จะเก็บสำเนาของตัวเอง คุณต้องการให้เนื้อหานี้ถูกซิงค์ในชุดเซิร์ฟเวอร์อื่น หรือลบออกจากพวกมัน"
-  },
-  "app.update-popup.body.download-complete": {
-    "message": "ดาวน์โหลด Modrinth v{version} สำเร็จแล้ว เปิดโปรแกรมใหม่อีกครั้งเพื่ออัปเดตตอนนี้ หรือจะรออัปเดตอัตโนมัติ ซึ่งจะเกิดขึ้นเมื่อคุณกดปิดโปรแกรม Modrinth"
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth v{version} พร้อมให้อัปเดตแล้ว โปรดไปที่การจัดการแพ็กเกจของคุณสำหรับการอัปเดตคุณสมบัติใหม่และการแก้ไขต่าง ๆ"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth v{version} พร้อมให้บริการแล้ว! แต่เนื่องจากคุณเปิดโหมดจำกัดปริมาณการใช้ข้อมูลเครือข่าย เราจึงไม่ได้อัปเดตเนื้อหาโดยอัตโนมัติ"
-  },
-  "app.update-popup.changelog": {
-    "message": "บันทึกการเปลี่ยนแปลง"
-  },
-  "app.update-popup.download": {
-    "message": "ดาวโหลด ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "การดาวน์โหลดเสร็จสมบูรณ์"
-  },
-  "app.update-popup.title": {
-    "message": "มีการอัปเดตใหม่"
   },
   "app.update.complete-toast.text": {
     "message": "คลิกที่นี่เพื่อดูบันทึกการเปลี่ยนแปลง"

@@ -1,0 +1,164 @@
+.bedrock-theme {
+	--bedrock-bg: #141210;
+	--bedrock-surface: #1d1a17;
+	--bedrock-surface-elevated: #26221e;
+	--bedrock-border: #342e28;
+	--bedrock-text-primary: #faf5ef;
+	--bedrock-text-secondary: #b8aba0;
+	--bedrock-accent: #22c55e;
+	--bedrock-accent-hover: #34d399;
+	--bedrock-accent-soft: rgba(34, 197, 94, 0.16);
+	--bedrock-gold: #f59e0b;
+	--bedrock-gold-soft: rgba(245, 158, 11, 0.16);
+	--bedrock-danger: #ef4444;
+	--bedrock-warning: #f59e0b;
+	--bedrock-danger-soft: rgba(239, 68, 68, 0.14);
+	--bedrock-warning-soft: rgba(245, 158, 11, 0.14);
+	background-color: var(--bedrock-bg);
+	color: var(--bedrock-text-primary);
+	font-family: var(--font-standard, 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif);
+}
+
+.bedrock-theme button:focus-visible,
+.bedrock-theme a:focus-visible,
+.bedrock-theme input:focus-visible,
+.bedrock-theme select:focus-visible {
+	outline: 2px solid var(--bedrock-accent);
+	outline-offset: 2px;
+}
+
+.bedrock-theme .bedrock-card {
+	background-color: var(--bedrock-surface);
+	border: 1px solid var(--bedrock-border);
+	border-radius: 14px;
+}
+
+.bedrock-theme .bedrock-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.45rem;
+	min-height: 36px;
+	padding: 0 0.9rem;
+	border-radius: 10px;
+	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface-elevated);
+	color: var(--bedrock-text-primary);
+	font-size: 0.875rem;
+	font-weight: 600;
+	cursor: pointer;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease,
+		opacity 0.15s ease;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.bedrock-theme .bedrock-btn:hover:not(:disabled) {
+	border-color: #4a4037;
+	background-color: #2f2a24;
+}
+
+.bedrock-theme .bedrock-btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.bedrock-theme .bedrock-btn-primary {
+	background-color: var(--bedrock-accent);
+	border-color: var(--bedrock-accent);
+	color: #0b1910;
+}
+
+.bedrock-theme .bedrock-btn-primary:hover:not(:disabled) {
+	background-color: var(--bedrock-accent-hover);
+	border-color: var(--bedrock-accent-hover);
+}
+
+.bedrock-theme .bedrock-btn-danger {
+	background-color: var(--bedrock-danger-soft);
+	border-color: rgba(239, 68, 68, 0.36);
+	color: #fca5a5;
+}
+
+.bedrock-theme .bedrock-btn-danger:hover:not(:disabled) {
+	background-color: rgba(239, 68, 68, 0.24);
+	border-color: var(--bedrock-danger);
+	color: #fee2e2;
+}
+
+.bedrock-theme .bedrock-btn-warning {
+	background-color: var(--bedrock-warning-soft);
+	border-color: rgba(245, 158, 11, 0.4);
+	color: #fcd34d;
+}
+
+.bedrock-theme .bedrock-btn-warning:hover:not(:disabled) {
+	background-color: rgba(245, 158, 11, 0.24);
+	border-color: var(--bedrock-warning);
+	color: #fef3c7;
+}
+
+.bedrock-theme .bedrock-input,
+.bedrock-theme .bedrock-select {
+	width: 100%;
+	min-height: 38px;
+	padding: 0 0.75rem;
+	border-radius: 10px;
+	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-bg);
+	color: var(--bedrock-text-primary);
+	font-size: 0.875rem;
+	transition: border-color 0.15s ease;
+}
+
+.bedrock-theme .bedrock-input::placeholder {
+	color: #7c7065;
+}
+
+.bedrock-theme .bedrock-input:hover:not(:disabled),
+.bedrock-theme .bedrock-select:hover:not(:disabled) {
+	border-color: #4a4037;
+}
+
+.bedrock-theme .bedrock-input:focus-visible,
+.bedrock-theme .bedrock-select:focus-visible {
+	border-color: var(--bedrock-accent);
+	outline: 2px solid rgba(34, 197, 94, 0.35);
+	outline-offset: 1px;
+}
+
+.bedrock-theme .bedrock-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	padding: 0.2rem 0.55rem;
+	border-radius: 999px;
+	font-size: 0.72rem;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	background-color: var(--bedrock-surface-elevated);
+	border: 1px solid var(--bedrock-border);
+	color: var(--bedrock-text-secondary);
+}
+
+.bedrock-theme .bedrock-badge-emerald {
+	background-color: var(--bedrock-accent-soft);
+	border-color: rgba(34, 197, 94, 0.35);
+	color: #86efac;
+}
+
+.bedrock-theme .bedrock-badge-gold {
+	background-color: var(--bedrock-gold-soft);
+	border-color: rgba(245, 158, 11, 0.38);
+	color: #fcd34d;
+}
+
+.bedrock-theme .bedrock-badge-danger {
+	background-color: var(--bedrock-danger-soft);
+	border-color: rgba(239, 68, 68, 0.38);
+	color: #fca5a5;
+}

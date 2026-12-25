@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Mostra il registro"
   },
-  "app.ads-consent.accept": {
-    "message": "Accetta tutto"
-  },
-  "app.ads-consent.body": {
-    "message": "Le pubblicità sostengono Modrinth e finanziano i creatori. I nostri partner potrebbero memorizzare o accedere ai cookie per personalizzare gli annunci e misurarne le prestazioni."
-  },
-  "app.ads-consent.manage": {
-    "message": "Gestisci i consensi"
-  },
-  "app.ads-consent.reject": {
-    "message": "Rifiuta tutto"
-  },
-  "app.ads-consent.title": {
-    "message": "Privacy e pubblicità su Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Mostra le istanze nella libreria in righe compatte."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Avvio e navigazione"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Usa queste impostazioni su tutti i dispositivi. Se disattivata, le impostazioni su questo resteranno separate."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Accedi a Modrinth per sincronizzare le impostazioni."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Sincronizza tra i dispositivi"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Aggiunta del server all'istanza"
@@ -484,15 +460,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Barra laterale"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Usa queste impostazioni su tutti i dispositivi. Se disattivata, le impostazioni su questo resteranno separate."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Accedi a Modrinth per sincronizzare le impostazioni."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Sincronizza tra i dispositivi"
   },
   "app.file-download.canceling": {
     "message": "Annullamento del download…"
@@ -853,9 +820,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Se revochi l'accesso di {username} a questa istanza condivisa, avrà bisogno di un nuovo invito per ricevere aggiornamenti."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Accedi"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Il servizio delle istanze condivise non è raggiungibile, riprova più tardi"
@@ -1544,38 +1508,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "<name>{name}</name> richiede degli aggiornamenti. Installa l'ultima versione per poter giocare."
   },
-  "app.nav.add-account": {
-    "message": "Aggiungi account"
-  },
   "app.nav.create-new-instance": {
     "message": "Crea nuova istanza"
   },
   "app.nav.home": {
     "message": "Home"
   },
-  "app.nav.loading-profile": {
-    "message": "Caricamento profilo..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Account Modrinth"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Rimuovi account"
-  },
   "app.nav.screenshots": {
     "message": "Schermate"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Accedi a Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Abbonati a Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Mostra profilo"
   },
   "app.navigation.go-back": {
     "message": "Torna indietro"
@@ -2906,35 +2849,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Le pubblicità sostengono Modrinth e finanziano i creatori. I nostri partner potrebbero memorizzare o accedere ai cookie per personalizzare gli annunci e misurarne le prestazioni. Puoi negare il consenso o gestire le tue preferenze qui sotto."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Mostra Modrinth App come attività su Discord. Questo non interferisce con le mod che interagiscono con Rich Presence. Richiede un riavvio dell'app."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Rich Presence su Discord"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth raccoglie dati analitici e di utilizzo per aiutarci a migliorare l'app, come quali funzioni vengono usate. Questi dati non sono collegati al tuo nome, email o account Modrinth. Disabilitando questa opzione, i tuoi dati non saranno più raccolti."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Abilita telemetria"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "L'ID installazione è un identificatore generato casualmente per questa copia di Modrinth App. Non è collegato al tuo nome, email o account."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "ID installazione"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Reimposta ID installazione"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "ID installazione reimpostato"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetria"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Mostra il pulsante Ispeziona info mentre un'installazione è in coda o in esecuzione. Verrà sempre mostrato in caso di errore o di interruzione."
@@ -3773,30 +3692,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Pacchetti di risorse sincronizzati"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} è stata scaricata. Riavvia per aggiornare ora, o avverrà in automatico alla chiusura dell'app."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} è disponibile. Usa il tuo gestore di pacchetti per aggiornare e ricevere le novità più recenti!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} è ora disponibile! Poiché sei su una rete a consumo, non l'abbiamo scaricata automaticamente."
-  },
-  "app.update-popup.changelog": {
-    "message": "Novità"
-  },
-  "app.update-popup.download": {
-    "message": "Scarica ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Download completato"
-  },
-  "app.update-popup.reload": {
-    "message": "Riavvia"
-  },
-  "app.update-popup.title": {
-    "message": "Aggiornamento disponibile"
-  },
   "app.update.complete-toast.text": {
     "message": "Consulta qui le ultime novità in inglese."
   },
@@ -3812,9 +3707,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Crea un'istanza"
   },
-  "app.welcome-screen.description": {
-    "message": "Cominciamo la tua avventura!"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Importa da un launcher"
   },
@@ -3823,9 +3715,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Premi <shortcut>N</shortcut> per creare un'istanza rapidamente"
-  },
-  "app.welcome-screen.title": {
-    "message": "Modrinth ti dà il benvenuto"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4793,9 +4682,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Accedi a Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Accedi a Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "Per iniziare"
   },
@@ -4828,9 +4714,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Solo mod lato client possono essere aggiunte all'istanza del server"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Account"
   },
   "settings.sidebar.label.display": {
     "message": "Visualizzazione"

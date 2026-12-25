@@ -125,21 +125,6 @@
   "app.action-bar.view-logs": {
     "message": "Näytä lokit"
   },
-  "app.ads-consent.accept": {
-    "message": "Hyväksy kaikki"
-  },
-  "app.ads-consent.body": {
-    "message": "Mainokset mahdollistavat Modrinthin toiminnan ja rahoittavat tekijöiden osuuksia. Meidän kumppanimme saattavat tallentaa tai hyödyntää ohjelman evästeitä henkilökohtaistaakseen mainoksia ja mitatakseen tuloksia."
-  },
-  "app.ads-consent.manage": {
-    "message": "Muuta asetuksia"
-  },
-  "app.ads-consent.reject": {
-    "message": "Hylkää kaikki"
-  },
-  "app.ads-consent.title": {
-    "message": "Yksityisyytesi, ja miten mainokset tukevat Modrinthia"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Näytä kirjaston instanssit pienemmässä rivijärjestyksessä."
   },
@@ -223,15 +208,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Käynnistys ja navigaatio"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Käytä näitä asetuksia kaikkialla, missä olet kirjautuneena. Laita tämä pois päältä pitääksesi erilliset asetukset tällä laitteella."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Kirjaudu Modrinth -tilillä synkronoidaksesi asetukset."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Synkronoi asetukset laitteiden välillä"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Lisätään palvelinta instanssiin"
@@ -454,15 +430,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Sivupaneeli"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Käytä näitä asetuksia kaikkialla, missä olet kirjautuneena. Laita tämä pois päältä pitääksesi erilliset asetukset tällä laitteella."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Kirjaudu sisään Modrinth -tilillä synkronoidaksesi asetukset."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Synkronoi asetukset laitteiden välillä"
   },
   "app.file-download.canceling": {
     "message": "Peruutetaan latausta..."
@@ -772,9 +739,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Jos poistat pääsyoikeuden {username} -käyttäjältä, hänet tulee kutsua uudelleen, ennen kuin he voivat saada päivityksiä tähän jaettuun instanssiin."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Kirjaudu sisään"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Instanssinjakopalvelu ei ole saatavilla tällä hetkellä. Kokeile uudelleen myöhemmin."
@@ -1102,30 +1066,6 @@
   },
   "app.skins.toggle-ears-features-on": {
     "message": "Ota käyttöön"
-  },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App versio {version} on ladattu. Voit käynnistää sovelluksen uudelleen päivittääksesi heti tai antaa päivityksen asentua automaattisesti, kun suljet Modrinth Appin."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App versio {version} on saatavilla. Käytä paketinhallintasi ja päivitä käyttääksesi uusimpia ominaisuuksia ja korjauksia!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App versio {version} on nyt saatavilla! Koska käytät käytön mukaan laskutettavaa verkkoa, emme ladannut sitä automaattisesti."
-  },
-  "app.update-popup.changelog": {
-    "message": "Muutosloki"
-  },
-  "app.update-popup.download": {
-    "message": "Lataa ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Lataus valmis"
-  },
-  "app.update-popup.reload": {
-    "message": "Lataa uudelleen päivittääksesi"
-  },
-  "app.update-popup.title": {
-    "message": "Päivitys saatavilla"
   },
   "app.update.complete-toast.text": {
     "message": "Klikkaa tästä nähdäksesi muutoslokin."

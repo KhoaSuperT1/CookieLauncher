@@ -1,0 +1,539 @@
+use crate::error::{BedrockError, Result, is_io_locked_or_access_denied};
+use crate::installations::is_reparse_point_or_symlink;
+use crate::models::{BedrockChannel, BedrockPackageFormat, BedrockVersionStatus};
+use crate::paths::{BedrockPaths, to_windows_long_path};
+use chrono::Utc;
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool,
+    SqlitePoolOptions, SqliteSynchronous,
+};
+use sqlx::Connection;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use uuid::Uuid;
+
+const TEMP_DIR_PREFIXES: &[&str] = &[
+    ".extracting-",
+    ".replacing-",
+    ".deleting-",
+    ".staging-",
+    ".restoring-",
+];
+const LIVE_PARENT_TEMP_PREFIXES: &[&str] = &[".staging-", ".restoring-"];
+const ROLLBACK_PREFIX: &str = ".rollback-";
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const LATEST_RELEASE_UUID: &str = "latest-release";
+pub const DEFAULT_INSTALLATION_DIR: &str = "latest-release";
+const DEFAULT_INSTALLATION_NAME: &str = "Latest Release";
+
+const DDL_SCHEMA_MIGRATIONS: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+)";
+
+const DDL_BEDROCK_SETTINGS: &str = "CREATE TABLE IF NOT EXISTS bedrock_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)";
+
+const DDL_BEDROCK_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS bedrock_versions (
+    uuid TEXT PRIMARY KEY,
+    version_name TEXT NOT NULL,
+    update_id TEXT NOT NULL,
+    revision_number INTEGER NOT NULL DEFAULT 1,
+    channel TEXT NOT NULL CHECK(channel = 'release'),
+    package_format TEXT NOT NULL CHECK(package_format IN ('uwp_appx', 'gdk_msixvc')),
+    status TEXT NOT NULL CHECK(status IN ('remote', 'downloading', 'extracting', 'installed', 'failed')),
+    install_dir TEXT,
+    package_size_bytes INTEGER,
+    installed_at TEXT,
+    updated_at TEXT NOT NULL
+)";
+
+const DDL_BEDROCK_INSTALLATIONS: &str = "CREATE TABLE IF NOT EXISTS bedrock_installations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    version_uuid TEXT NOT NULL,
+    icon TEXT,
+    directory_name TEXT NOT NULL UNIQUE,
+    last_played_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(version_uuid) REFERENCES bedrock_versions(uuid)
+)";
+
+const DDL_BEDROCK_BACKUPS: &str = "CREATE TABLE IF NOT EXISTS bedrock_backups (
+    id TEXT PRIMARY KEY,
+    installation_id TEXT,
+    label TEXT NOT NULL,
+    archive_path TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+)";
+
+#[derive(Debug, Clone)]
+pub struct BedrockDb {
+    pool: SqlitePool,
+}
+
+impl BedrockDb {
+    pub async fn open(paths: &BedrockPaths) -> Result<Self> {
+        paths.ensure_layout().await?;
+
+        let db_path = paths.db_path();
+        let db_existed = tokio::fs::try_exists(&db_path).await.map_err(|err| {
+            BedrockError::DbError(format!(
+                "Failed to inspect database path '{}': {err}",
+                db_path.display()
+            ))
+        })?;
+
+        let current_version = if db_existed {
+            read_current_schema_version(&db_path).await?
+        } else {
+            0
+        };
+
+        if db_existed && current_version > i64::from(SCHEMA_VERSION) {
+            return Err(BedrockError::DbError(format!(
+                "Database schema version {current_version} is newer than supported version {SCHEMA_VERSION}"
+            )));
+        }
+
+        if db_existed && current_version < i64::from(SCHEMA_VERSION) {
+            backup_db_before_migration(paths, SCHEMA_VERSION).await?;
+        }
+
+        let options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .busy_timeout(Duration::from_secs(5))
+            .foreign_keys(true);
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(options)
+            .await?;
+
+        apply_migrations_and_seed(&pool, paths, current_version).await?;
+        let custom_versions_dir = crate::settings::get_settings(&pool)
+            .await
+            .ok()
+            .and_then(|s| s.custom_versions_dir)
+            .map(PathBuf::from);
+        let live_com_mojang_parent = crate::mojang_data::default_uwp_com_mojang_dir()
+            .ok()
+            .and_then(|dir| dir.parent().map(Path::to_path_buf));
+        let sweep_paths = paths.clone();
+        if let Err(err) = tokio::task::spawn_blocking(move || {
+            sweep_orphaned_temp_entries_with_extras(
+                &sweep_paths,
+                custom_versions_dir.as_deref(),
+                live_com_mojang_parent.as_deref(),
+            );
+        })
+        .await
+        {
+            tracing::warn!("Orphan temp sweep task failed: {err}");
+        }
+        crate::versions::reconcile_interrupted_versions(&pool).await?;
+
+        Ok(Self { pool })
+    }
+
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+pub async fn backup_db_before_migration(
+    paths: &BedrockPaths,
+    target_version: u32,
+) -> Result<Option<PathBuf>> {
+    let db_path = paths.db_path();
+    let exists = tokio::fs::try_exists(&db_path).await.map_err(|err| {
+        BedrockError::DbError(format!(
+            "Failed to inspect database file '{}': {err}",
+            db_path.display()
+        ))
+    })?;
+
+    if !exists {
+        return Ok(None);
+    }
+
+    let backups_dir = paths.db_backups_dir();
+    tokio::fs::create_dir_all(&backups_dir).await.map_err(|err| {
+        if is_io_locked_or_access_denied(&err) {
+            BedrockError::IoLocked(format!(
+                "Backup directory '{}' is locked: {err}",
+                backups_dir.display()
+            ))
+        } else {
+            BedrockError::DbError(format!(
+                "Failed to create database backup directory '{}': {err}",
+                backups_dir.display()
+            ))
+        }
+    })?;
+
+    let timestamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+    let backup_path = backups_dir.join(format!("bedrock-before-v{target_version}-{timestamp}.db"));
+    let backup_path_str = backup_path.to_str().ok_or_else(|| {
+        BedrockError::InvalidPathOrTraversal(format!(
+            "Backup path '{}' is not valid UTF-8",
+            backup_path.display()
+        ))
+    })?;
+
+    let options = SqliteConnectOptions::new()
+        .filename(&db_path)
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(5));
+
+    let mut conn = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(|err| {
+            BedrockError::DbError(format!(
+                "Failed to open database '{}' for backup: {err}",
+                db_path.display()
+            ))
+        })?;
+
+    let vacuum_result = sqlx::query("VACUUM INTO ?")
+        .bind(backup_path_str)
+        .execute(&mut conn)
+        .await;
+
+    let close_result = conn.close().await;
+    if let Err(err) = close_result {
+        tracing::warn!("Failed to close backup SQLite connection: {err}");
+    }
+
+    vacuum_result.map_err(|err| {
+        BedrockError::DbError(format!(
+            "Failed to snapshot database to '{}': {err}",
+            backup_path.display()
+        ))
+    })?;
+
+    Ok(Some(backup_path))
+}
+
+async fn read_current_schema_version(db_path: &PathBuf) -> Result<i64> {
+    let options = SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(5));
+
+    let mut conn = SqliteConnection::connect_with(&options).await?;
+
+    let query_result: Result<i64> = async {
+        let table_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+        )
+        .fetch_one(&mut conn)
+        .await?;
+
+        if table_count == 0 {
+            return Ok(0);
+        }
+
+        let max_version: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
+                .fetch_one(&mut conn)
+                .await?;
+
+        Ok(max_version)
+    }
+    .await;
+
+    let close_result = conn.close().await;
+    if let Err(err) = close_result {
+        tracing::warn!("Failed to close schema probe SQLite connection: {err}");
+    }
+
+    query_result
+}
+
+async fn apply_migrations_and_seed(
+    pool: &SqlitePool,
+    paths: &BedrockPaths,
+    current_version: i64,
+) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = pool.begin().await?;
+
+    if current_version < i64::from(SCHEMA_VERSION) {
+        for statement in [
+            DDL_SCHEMA_MIGRATIONS,
+            DDL_BEDROCK_SETTINGS,
+            DDL_BEDROCK_VERSIONS,
+            DDL_BEDROCK_INSTALLATIONS,
+            DDL_BEDROCK_BACKUPS,
+        ] {
+            sqlx::query(statement).execute(&mut *tx).await?;
+        }
+
+        sqlx::query(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        )
+        .bind(i64::from(SCHEMA_VERSION))
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query(
+        "INSERT OR IGNORE INTO bedrock_versions (
+            uuid,
+            version_name,
+            update_id,
+            revision_number,
+            channel,
+            package_format,
+            status,
+            install_dir,
+            package_size_bytes,
+            installed_at,
+            updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)",
+    )
+    .bind(LATEST_RELEASE_UUID)
+    .bind(DEFAULT_INSTALLATION_NAME)
+    .bind(LATEST_RELEASE_UUID)
+    .bind(1_i64)
+    .bind(BedrockChannel::Release.as_str())
+    .bind(BedrockPackageFormat::UwpAppx.as_str())
+    .bind(BedrockVersionStatus::Remote.as_str())
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    let installation_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM bedrock_installations")
+            .fetch_one(&mut *tx)
+            .await?;
+
+    let seeded_default = installation_count == 0;
+    if seeded_default {
+        sqlx::query(
+            "INSERT INTO bedrock_installations (
+                id,
+                name,
+                version_uuid,
+                icon,
+                directory_name,
+                last_played_at,
+                created_at,
+                updated_at
+            ) VALUES (?, ?, ?, NULL, ?, NULL, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(DEFAULT_INSTALLATION_NAME)
+        .bind(LATEST_RELEASE_UUID)
+        .bind(DEFAULT_INSTALLATION_DIR)
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+
+    if seeded_default {
+        let default_dir = paths.installations_dir().join(DEFAULT_INSTALLATION_DIR);
+        tokio::fs::create_dir_all(&default_dir).await.map_err(|err| {
+            if is_io_locked_or_access_denied(&err) {
+                BedrockError::IoLocked(format!(
+                    "Default installation directory '{}' is locked: {err}",
+                    default_dir.display()
+                ))
+            } else {
+                BedrockError::InvalidPathOrTraversal(format!(
+                    "Failed to create default installation directory '{}': {err}",
+                    default_dir.display()
+                ))
+            }
+        })?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn sweep_orphaned_temp_entries(paths: &BedrockPaths) {
+    sweep_orphaned_temp_entries_with_extras(paths, None, None);
+}
+
+pub(crate) fn sweep_orphaned_temp_entries_with_extras(
+    paths: &BedrockPaths,
+    custom_versions_dir: Option<&Path>,
+    live_com_mojang_parent: Option<&Path>,
+) {
+    if crate::system::is_bedrock_running() {
+        return;
+    }
+
+    let default_versions_dir = paths.versions_dir();
+    sweep_temp_dir_entries(&default_versions_dir, TEMP_DIR_PREFIXES, None, false);
+
+    let installations_dir = paths.installations_dir();
+    let long_installations = to_windows_long_path(&installations_dir);
+    if let Ok(meta) = std::fs::symlink_metadata(&long_installations)
+        && !is_reparse_point_or_symlink(&meta)
+        && meta.is_dir()
+    {
+        sweep_temp_dir_entries(&installations_dir, TEMP_DIR_PREFIXES, None, false);
+        if let Ok(entries) = std::fs::read_dir(&long_installations) {
+            for entry in entries.flatten() {
+                let child_path = installations_dir.join(entry.file_name());
+                let long_child = to_windows_long_path(&child_path);
+                let Ok(child_meta) = std::fs::symlink_metadata(&long_child) else {
+                    continue;
+                };
+                if is_reparse_point_or_symlink(&child_meta) || !child_meta.is_dir() {
+                    continue;
+                }
+                let expected_dest = child_path.join("com.mojang");
+                sweep_temp_dir_entries(
+                    &child_path,
+                    TEMP_DIR_PREFIXES,
+                    Some(&expected_dest),
+                    false,
+                );
+            }
+        }
+    }
+
+    sweep_backup_zip_parts(&paths.com_mojang_backups_dir());
+
+    if let Some(custom_dir) = custom_versions_dir
+        && crate::versions::normalize_path_for_compare(custom_dir)
+            != crate::versions::normalize_path_for_compare(&default_versions_dir)
+    {
+        sweep_temp_dir_entries(custom_dir, TEMP_DIR_PREFIXES, None, false);
+    }
+
+    if let Some(live_parent) = live_com_mojang_parent {
+        let expected_live = live_parent.join("com.mojang");
+        sweep_temp_dir_entries(
+            live_parent,
+            LIVE_PARENT_TEMP_PREFIXES,
+            Some(&expected_live),
+            true,
+        );
+    }
+}
+
+fn sweep_temp_dir_entries(
+    dir: &Path,
+    prefixes: &[&str],
+    rollback_destination: Option<&Path>,
+    dirs_only: bool,
+) {
+    let long_dir = to_windows_long_path(dir);
+    let Ok(root_meta) = std::fs::symlink_metadata(&long_dir) else {
+        return;
+    };
+    if is_reparse_point_or_symlink(&root_meta) || !root_meta.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&long_dir) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy();
+        let entry_path = dir.join(&name_os);
+        let long_entry = to_windows_long_path(&entry_path);
+
+        let Ok(meta) = std::fs::symlink_metadata(&long_entry) else {
+            continue;
+        };
+        if is_reparse_point_or_symlink(&meta) {
+            continue;
+        }
+
+        if name.starts_with(ROLLBACK_PREFIX) {
+            let destination_missing = rollback_destination.is_none_or(|dest| {
+                std::fs::symlink_metadata(to_windows_long_path(dest)).is_err()
+            });
+            if destination_missing {
+                tracing::warn!(
+                    "Preserving orphaned rollback entry '{}' because its destination is missing",
+                    entry_path.display()
+                );
+            } else {
+                tracing::warn!(
+                    "Preserving rollback entry '{}' for manual inspection",
+                    entry_path.display()
+                );
+            }
+            continue;
+        }
+
+        if !prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+            continue;
+        }
+
+        let remove_result = if meta.is_dir() {
+            std::fs::remove_dir_all(&long_entry)
+        } else if !dirs_only && meta.is_file() {
+            std::fs::remove_file(&long_entry)
+        } else {
+            continue;
+        };
+
+        if let Err(err) = remove_result {
+            tracing::warn!(
+                "Failed to sweep orphaned temp entry '{}': {err}",
+                entry_path.display()
+            );
+        }
+    }
+}
+
+fn sweep_backup_zip_parts(backups_dir: &Path) {
+    let long_backups = to_windows_long_path(backups_dir);
+    let Ok(root_meta) = std::fs::symlink_metadata(&long_backups) else {
+        return;
+    };
+    if is_reparse_point_or_symlink(&root_meta) || !root_meta.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&long_backups) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy();
+        if !name.to_ascii_lowercase().ends_with(".zip.part") {
+            continue;
+        }
+        let entry_path = backups_dir.join(&name_os);
+        let long_entry = to_windows_long_path(&entry_path);
+        let Ok(meta) = std::fs::symlink_metadata(&long_entry) else {
+            continue;
+        };
+        if is_reparse_point_or_symlink(&meta) || !meta.is_file() {
+            continue;
+        }
+        if let Err(err) = std::fs::remove_file(&long_entry) {
+            tracing::warn!(
+                "Failed to sweep orphaned backup partial file '{}': {err}",
+                entry_path.display()
+            );
+        }
+    }
+}

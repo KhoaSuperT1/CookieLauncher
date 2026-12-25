@@ -160,6 +160,12 @@ pub fn get_jvm_arguments(
         parsed_arguments.push(DISABLE_BASE64_INTRINSICS.to_string());
     }
 
+    append_optimized_jvm_flags(
+        &mut parsed_arguments,
+        &custom_args,
+        java_major_version,
+    );
+
     for argument in custom_args {
         if argument.is_empty() {
             continue;
@@ -176,9 +182,78 @@ pub fn get_jvm_arguments(
     Ok(parsed_arguments)
 }
 
-// CVE-2026-114938
 const DISABLE_BASE64_INTRINSICS: &str = "-XX:-UseBASE64Intrinsics";
 const MIN_JAVA_FOR_BASE64_INTRINSICS_FLAG: u32 = 17;
+
+const GC_FLAGS: &[&str] = &[
+    "-XX:+UseG1GC",
+    "-XX:+UseZGC",
+    "-XX:+UseShenandoahGC",
+    "-XX:+UseParallelGC",
+    "-XX:+UseSerialGC",
+    "-XX:+UseConcMarkSweepGC",
+];
+
+const OPTIMIZED_G1_FLAGS: &[&str] = &[
+    "-XX:+UseG1GC",
+    "-XX:+ParallelRefProcEnabled",
+    "-XX:MaxGCPauseMillis=50",
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:G1NewSizePercent=20",
+    "-XX:G1ReservePercent=15",
+    "-XX:+UseStringDeduplication",
+    "-XX:G1PeriodicGCInterval=60000",
+    "-XX:MaxHeapFreeRatio=35",
+    "-XX:MinHeapFreeRatio=15",
+];
+
+fn jvm_flag_key(flag: &str) -> &str {
+    flag.split_once('=').map_or(flag, |(key, _)| key)
+}
+
+fn has_jvm_flag(args: &[String], flag: &str) -> bool {
+    let key = jvm_flag_key(flag);
+    if flag.contains('=') {
+        args.iter().any(|arg| jvm_flag_key(arg) == key)
+    } else {
+        args.iter().any(|arg| arg == flag)
+    }
+}
+
+pub(crate) fn append_optimized_jvm_flags(
+    parsed_arguments: &mut Vec<String>,
+    custom_args: &[String],
+    java_major_version: u32,
+) {
+    if java_major_version < 17 {
+        return;
+    }
+
+    let has_gc_flag = GC_FLAGS.iter().any(|flag| {
+        parsed_arguments.iter().any(|arg| arg == flag)
+            || custom_args.iter().any(|arg| arg == flag)
+    });
+    if has_gc_flag {
+        return;
+    }
+
+    for flag in OPTIMIZED_G1_FLAGS {
+        if !has_jvm_flag(parsed_arguments, flag)
+            && !has_jvm_flag(custom_args, flag)
+        {
+            parsed_arguments.push((*flag).to_string());
+        }
+    }
+
+    if java_major_version >= 25
+        && !parsed_arguments
+            .iter()
+            .chain(custom_args.iter())
+            .any(|arg| arg.contains("UseCompactObjectHeaders"))
+    {
+        parsed_arguments.push("-XX:+UseCompactObjectHeaders".to_string());
+    }
+}
 
 fn parse_jvm_argument(
     mut argument: String,
@@ -633,5 +708,54 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[test]
+    fn optimized_jvm_flags_respect_java_version_and_gc_overrides() {
+        let mut java8_args = vec!["-Xmx2048M".to_string()];
+        append_optimized_jvm_flags(&mut java8_args, &[], 8);
+        assert_eq!(java8_args, vec!["-Xmx2048M"]);
+
+        let mut java17_args = vec!["-Xmx4096M".to_string()];
+        append_optimized_jvm_flags(&mut java17_args, &[], 17);
+        assert!(java17_args.iter().any(|a| a == "-XX:+UseG1GC"));
+        assert!(
+            java17_args
+                .iter()
+                .any(|a| a == "-XX:+UseStringDeduplication")
+        );
+        assert!(
+            java17_args
+                .iter()
+                .any(|a| a == "-XX:G1PeriodicGCInterval=60000")
+        );
+        assert!(
+            !java17_args
+                .iter()
+                .any(|a| a == "-XX:+UseCompactObjectHeaders")
+        );
+
+        let mut java21_args = vec!["-Xmx4096M".to_string()];
+        append_optimized_jvm_flags(&mut java21_args, &[], 21);
+        assert!(java21_args.iter().any(|a| a == "-XX:+UseG1GC"));
+        assert!(
+            !java21_args
+                .iter()
+                .any(|a| a == "-XX:+UseCompactObjectHeaders")
+        );
+
+        let mut java25_args = vec!["-Xmx4096M".to_string()];
+        append_optimized_jvm_flags(&mut java25_args, &[], 25);
+        assert!(java25_args.iter().any(|a| a == "-XX:+UseG1GC"));
+        assert!(
+            java25_args
+                .iter()
+                .any(|a| a == "-XX:+UseCompactObjectHeaders")
+        );
+
+        let mut custom_zgc_args = vec!["-Xmx4096M".to_string()];
+        let custom_args = vec!["-XX:+UseZGC".to_string()];
+        append_optimized_jvm_flags(&mut custom_zgc_args, &custom_args, 25);
+        assert_eq!(custom_zgc_args, vec!["-Xmx4096M"]);
     }
 }

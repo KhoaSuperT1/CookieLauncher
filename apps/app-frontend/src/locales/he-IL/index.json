@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "צפה בלוגים"
   },
-  "app.ads-consent.accept": {
-    "message": "קבל הכל"
-  },
-  "app.ads-consent.body": {
-    "message": "פרסומות מאפשרות את הפעילות של Modrinth ואת הון התשלום ליוצרים. ייתכן כי השותפים שלנו ישמרו או יגשו לעוגיות באפליקציה על מנת להגיש פרסומות אישיות ולמדוד ביצועים."
-  },
-  "app.ads-consent.manage": {
-    "message": "ניהול העדפות"
-  },
-  "app.ads-consent.reject": {
-    "message": "דחה הכל"
-  },
-  "app.ads-consent.title": {
-    "message": "הפרטיות שלך ואיך פרסומות תומכות בModrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "הצג התקנות בפריסת שורות קומפקטית."
   },
@@ -223,15 +208,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "הפעלה וניווט"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "השתמשו בהגדרות הפעולה בכל מקום שאתם מחוברים. כבו את האפשרות בכדי להשאיר הגדרות נפרדות במכשיר זה."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "התחבר לחשבון Modrinth כדי לסנכרן הגדרות."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "סנכרן אופן פעולה בין מכשירים"
   },
   "app.browse.add-servers-to-instance": {
     "message": "מוסיף שרת לאקסמפלר"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "סרגל צד"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "שמור הגדרות הפיצ'רים האלה בכל מקום שאתה מחובר. כבה הגדרה זאת כדי להשאיר הגדרות שונות במכשיר זה."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "התחבר לחשבון Modrinth כדי לסנכרן הגדרות."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "סנכרן פיצ'רים בין מכשירים"
   },
   "app.file-download.canceling": {
     "message": "מבטל הורדה…"
@@ -814,9 +781,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "אם תבטלו את הגישה של {username} להתקנה המשותפת הזו, תצטרכו להזמין אותם שוב לפני שהם יוכלו לקבל עדכונים."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "התחברות"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "שירות ההתקנות המשותפות אינו זמין כרגע. נסו שוב מאוחר יותר"
@@ -1400,38 +1364,17 @@
   "app.modal.update-to-play.update-required": {
     "message": "נדרש עדכון"
   },
-  "app.nav.add-account": {
-    "message": "הוסף חשבון"
-  },
   "app.nav.create-new-instance": {
     "message": "צור התקן חדש"
   },
   "app.nav.home": {
     "message": "בית"
   },
-  "app.nav.loading-profile": {
-    "message": "טוען פרופיל..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "משתמש Modrinth"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "שרתי Modrinth"
-  },
-  "app.nav.remove-account": {
-    "message": "מחק חשבון"
-  },
   "app.nav.screenshots": {
     "message": "צילומי מסך"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "התחבר לModrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "שדרג לModrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "ראה פרופיל"
   },
   "app.navigation.go-back": {
     "message": "חזור"
@@ -1985,15 +1928,6 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "פרסומות מאפשרות את Modrinth ומממנות תשלומים ליוצרים. השותפים שלנו עשויים לאחסן או לגשת לקובצי Cookie באפליקציה כדי להתאים אישית מודעות ולמדוד ביצועים. באפשרותך לבטל את הסכמתך או לנהל את ההעדפות שלך למטה."
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth אוספת נתוני ניתוח ושימוש, כגון אילו תכונות נעשה בהן שימוש, כדי לעזור לנו לשפר את האפליקציה. נתונים אלה אינם מקושרים לשם, לדוא\"ל או לחשבון Modrinth שלך. על ידי השבתת אפשרות זו, אתה מבטל את הסכמתך והנתונים שלך לא ייאספו עוד."
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "טלמטריה"
-  },
   "app.settings.resource-management.app-cache.title": {
     "message": "מטמון אפליקציות"
   },
@@ -2170,27 +2104,6 @@
   },
   "app.synced-content.desync.remove": {
     "message": "מחק"
-  },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} סיימה את תהליך ההורדה. יש לרענן כדי לעדכן עכשיו, או באופן אוטומטי בעת סגירת האפליקציה."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} זמין. יש להשתמש במנהל חבילות שלך כדי לעדכן בשביל התכונות החדשות ותיקונים!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} זמינה עכשיו! בגלל החיבור לפי שימוש, לא הורדנו אותה אוטומטית."
-  },
-  "app.update-popup.changelog": {
-    "message": "יומן שינויים"
-  },
-  "app.update-popup.download": {
-    "message": "הורדה ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "הורדה הושלמה"
-  },
-  "app.update-popup.title": {
-    "message": "עדכון זמין"
   },
   "app.update.complete-toast.text": {
     "message": "לחיצה כדי לראות את יומן השינויים."
@@ -2557,9 +2470,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "ניתן להוסיף רק מודים בצד הלקוח לשרת"
-  },
-  "settings.sidebar.label.account": {
-    "message": "חשבון"
   },
   "settings.sidebar.label.display": {
     "message": "תצוגה"

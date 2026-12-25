@@ -4,7 +4,6 @@ import {
 	CoffeeIcon,
 	EyeOffIcon,
 	GaugeIcon,
-	HeartHandshakeIcon,
 	LanguagesIcon,
 	LightBulbIcon,
 	PaintbrushIcon,
@@ -12,7 +11,6 @@ import {
 	Settings2Icon,
 	ShieldIcon,
 	ToggleRightIcon,
-	UserIcon,
 	WindowIcon,
 	WrenchIcon,
 } from '@modrinth/assets'
@@ -28,30 +26,55 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { getVersion } from '@tauri-apps/api/app'
 import { platform as getOsPlatform, version as getOsVersion } from '@tauri-apps/plugin-os'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 
-import { useAppSettings } from '@/composables/use-app-settings.ts'
 import CookieLogo from '@/app/shell/CookieLogo.vue'
+import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { troubleshootingMessages } from '@/features/debug-info/messages'
-import PrivacySettings from '@/features/settings/account/privacy-settings.vue'
-import ProfileSettings from '@/features/settings/account/profile-settings.vue'
-import SocialSettings from '@/features/settings/account/social-settings.vue'
-import AppearanceSettings from '@/features/settings/display/appearance-settings.vue'
-import BehaviorSettings from '@/features/settings/display/behavior-settings.vue'
-import FeatureFlagSettings from '@/features/settings/display/feature-flag-settings.vue'
-import FeaturesSettings from '@/features/settings/display/features-settings.vue'
-import LanguageSettings from '@/features/settings/display/language-settings.vue'
-import JavaAndMemorySettings from '@/features/settings/instance-defaults/java-and-memory-settings/index.vue'
-import LaunchHooksSettings from '@/features/settings/instance-defaults/launch-hooks-settings.vue'
-import SandboxSettings from '@/features/settings/instance-defaults/sandbox-settings.vue'
-import WindowSettings from '@/features/settings/instance-defaults/window-settings.vue'
 import type { InstanceDefaultsTab } from '@/features/settings/settings-actions'
-import SyncingSettings from '@/features/settings/syncing/syncing-settings.vue'
-import ResourceManagementSettings from '@/features/settings/system/resource-management-settings/index.vue'
-import TroubleshootingSettings from '@/features/settings/system/troubleshooting-settings.vue'
 import { appSettingsKeys, appSettingsQueryOptions, set } from '@/helpers/settings.ts'
 
 import { provideAppSettingsModal } from './context'
+
+const PrivacySettings = defineAsyncComponent(
+	() => import('@/features/settings/account/privacy-settings.vue'),
+)
+const AppearanceSettings = defineAsyncComponent(
+	() => import('@/features/settings/display/appearance-settings.vue'),
+)
+const BehaviorSettings = defineAsyncComponent(
+	() => import('@/features/settings/display/behavior-settings.vue'),
+)
+const FeatureFlagSettings = defineAsyncComponent(
+	() => import('@/features/settings/display/feature-flag-settings.vue'),
+)
+const FeaturesSettings = defineAsyncComponent(
+	() => import('@/features/settings/display/features-settings.vue'),
+)
+const LanguageSettings = defineAsyncComponent(
+	() => import('@/features/settings/display/language-settings.vue'),
+)
+const JavaAndMemorySettings = defineAsyncComponent(
+	() => import('@/features/settings/instance-defaults/java-and-memory-settings/index.vue'),
+)
+const LaunchHooksSettings = defineAsyncComponent(
+	() => import('@/features/settings/instance-defaults/launch-hooks-settings.vue'),
+)
+const SandboxSettings = defineAsyncComponent(
+	() => import('@/features/settings/instance-defaults/sandbox-settings.vue'),
+)
+const WindowSettings = defineAsyncComponent(
+	() => import('@/features/settings/instance-defaults/window-settings.vue'),
+)
+const SyncingSettings = defineAsyncComponent(
+	() => import('@/features/settings/syncing/syncing-settings.vue'),
+)
+const ResourceManagementSettings = defineAsyncComponent(
+	() => import('@/features/settings/system/resource-management-settings/index.vue'),
+)
+const TroubleshootingSettings = defineAsyncComponent(
+	() => import('@/features/settings/system/troubleshooting-settings.vue'),
+)
 
 // TODO: Apply COMPONENT_STRUCTURE.md here and extract out common setting option components
 const appSettings = useAppSettings()
@@ -71,10 +94,6 @@ const tabCategories = defineMessages({
 	display: {
 		id: 'settings.sidebar.label.display',
 		defaultMessage: 'Display',
-	},
-	account: {
-		id: 'settings.sidebar.label.account',
-		defaultMessage: 'Account',
 	},
 	instanceDefaults: {
 		id: 'app.settings.sidebar.label.instance-defaults',
@@ -131,27 +150,6 @@ const tabs = [
 		developerOnly: true,
 	},
 	{
-		name: commonSettingsMessages.profile,
-		category: tabCategories.account,
-		icon: UserIcon,
-		content: ProfileSettings,
-	},
-	{
-		name: commonSettingsMessages.social,
-		category: tabCategories.account,
-		icon: HeartHandshakeIcon,
-		content: SocialSettings,
-	},
-	{
-		name: defineMessage({
-			id: 'app.settings.tabs.privacy',
-			defaultMessage: 'Privacy',
-		}),
-		category: tabCategories.account,
-		icon: EyeOffIcon,
-		content: PrivacySettings,
-	},
-	{
 		name: defineMessage({
 			id: 'app.settings.tabs.sandbox',
 			defaultMessage: 'Sandboxing',
@@ -199,6 +197,15 @@ const tabs = [
 	},
 	{
 		name: defineMessage({
+			id: 'app.settings.tabs.privacy',
+			defaultMessage: 'Privacy',
+		}),
+		category: tabCategories.system,
+		icon: EyeOffIcon,
+		content: PrivacySettings,
+	},
+	{
+		name: defineMessage({
 			id: 'app.settings.tabs.resources',
 			defaultMessage: 'Resources',
 		}),
@@ -232,11 +239,6 @@ function show() {
 	modal.value?.show()
 }
 
-function showProfile(): void {
-	const profileTabIndex = availableTabs.value.findIndex((tab) => tab.content === ProfileSettings)
-	modal.value?.show(undefined, profileTabIndex >= 0 ? profileTabIndex : undefined)
-}
-
 function showFeatureFlags(): void {
 	const featureFlagsTabIndex = availableTabs.value.findIndex(
 		(tab) => tab.content === FeatureFlagSettings,
@@ -262,7 +264,7 @@ function showInstanceDefaults(tab: InstanceDefaultsTab): void {
 	modal.value?.show(undefined, tabIndex >= 0 ? tabIndex : undefined)
 }
 
-defineExpose({ show, showProfile, showFeatureFlags, showSyncedOptions, showInstanceDefaults })
+defineExpose({ show, showFeatureFlags, showSyncedOptions, showInstanceDefaults })
 
 const { data: appInfo } = useQuery({
 	queryKey: ['app-info'],

@@ -1,6 +1,5 @@
 <template>
 	<div v-if="!instance.quarantined" class="flex flex-col gap-4">
-		<ModrinthAccountRequiredModal ref="accountRequiredModal" :request-auth="requestAuth" />
 		<InvitePlayersModal
 			ref="invitePlayersModal"
 			:header="formatMessage(messages.shareModalHeader, { name: instance.name })"
@@ -86,11 +85,6 @@
 					<span>{{ formatMessage(messages.lockedEmptyDescriptionSuffix) }}</span>
 				</span>
 			</template>
-			<template #actions>
-				<Button type="colored" color="brand" size="lg" @click="signInToShare">
-					<LogInIcon aria-hidden="true" />{{ formatMessage(lockedActionButton) }}
-				</Button>
-			</template>
 		</EmptyState>
 
 		<EmptyState
@@ -145,7 +139,6 @@
 import {
 	CircleSlashIcon,
 	LibraryIcon,
-	LogInIcon,
 	SpinnerIcon,
 	UnplugIcon,
 	UserLockIcon,
@@ -155,7 +148,6 @@ import {
 import {
 	Avatar,
 	Button,
-	commonMessages,
 	ConfirmUnlinkModal,
 	defineMessages,
 	EmptyState,
@@ -169,7 +161,6 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import ModrinthAccountRequiredModal from '@/components/ui/modal/ModrinthAccountRequiredModal.vue'
 import SharedInstancePublishModal from '@/components/ui/shared-instances/SharedInstancePublishModal.vue'
 import { injectInstancePage } from '@/features/instances/instance-context'
 import { injectSharedInstance } from '@/features/instances/shared-instance-context'
@@ -182,7 +173,6 @@ import {
 	isSharedInstanceUnavailableError,
 } from '@/helpers/install'
 import { edit } from '@/helpers/instance'
-import type { ModrinthAuthFlow } from '@/helpers/mr_auth.ts'
 import { useSharedInstanceErrors } from '@/helpers/shared-instance-errors'
 
 import { provideSharedInstanceManagement } from './shared-instance-management-context'
@@ -212,7 +202,6 @@ const ownedSharedInstanceLimit = useOwnedSharedInstanceLimit()
 const sharedInstanceLimitReached = computed(
 	() => sharedInstanceLimitError.value || ownedSharedInstanceLimit.limitReached.value,
 )
-const accountRequiredModal = ref<InstanceType<typeof ModrinthAccountRequiredModal>>()
 const invitePlayersModal = ref<InstanceType<typeof InvitePlayersModal>>()
 const unlinkModal = ref<InstanceType<typeof ConfirmUnlinkModal>>()
 const removeMemberModal = ref<InstanceType<typeof SharedInstanceRemoveMemberModal>>()
@@ -275,9 +264,6 @@ const linkedAccount = computed(() => {
 const lockedEmptyHeading = computed(() =>
 	isSignedIn.value ? messages.lockedWrongAccountHeading : messages.lockedSignedOutHeading,
 )
-const lockedActionButton = computed(() =>
-	isSignedIn.value ? commonMessages.switchAccountButton : messages.signInButton,
-)
 const sharedInstanceUnavailable = computed(() => !!sharedInstanceState.unavailableReason.value)
 const unableToConnect = computed(
 	() =>
@@ -315,7 +301,6 @@ const importedModpackBackupTip = computed(() =>
 )
 
 const messages = defineMessages({
-	signInButton: { id: 'app.instance.share.sign-in.button', defaultMessage: 'Sign in' },
 	unableToConnectHeading: {
 		id: 'app.instance.share.unable-to-connect.heading',
 		defaultMessage: 'Unable to connect',
@@ -398,7 +383,7 @@ function cancelInvite(user: InvitePlayersUser) {
 }
 async function showInvitePlayers(event?: MouseEvent) {
 	if (actionsLocked.value) return
-	if (!isSignedIn.value) return signInToShare(event)
+	if (!isSignedIn.value) return
 	if (!hasRemainingUserSlots.value) return
 	if (requiresUnlink.value) return unlinkModal.value?.show()
 	if (await inviteLink.ensure()) invitePlayersModal.value?.show(event)
@@ -427,15 +412,6 @@ function removeMember(row: ShareRow) {
 }
 function userProfileLink(username: string) {
 	return !username || username.includes('@') ? undefined : `/user/${encodeURIComponent(username)}`
-}
-async function requestAuth(flow: ModrinthAuthFlow) {
-	await auth.requestSignIn(`/instance/${encodeURIComponent(instance.value.id)}/share`, flow, {
-		showModal: false,
-	})
-	return !!auth.session_token.value
-}
-function signInToShare(event?: MouseEvent) {
-	void accountRequiredModal.value?.show(event)
 }
 function manageSharedInstances() {
 	void router.push({ path: '/', query: { filter: OWNED_SHARED_INSTANCES_FILTER } })
@@ -477,12 +453,5 @@ watch(
 	() => {
 		importedModpackUnlinked.value = false
 	},
-)
-watch(
-	[() => auth.isReady.value, isSignedIn, actionsLocked],
-	([ready, signedIn, locked]) => {
-		if (ready && !signedIn && !locked) signInToShare()
-	},
-	{ immediate: true, flush: 'post' },
 )
 </script>

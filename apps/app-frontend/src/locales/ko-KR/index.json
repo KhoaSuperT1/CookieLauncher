@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "로그 보기"
   },
-  "app.ads-consent.accept": {
-    "message": "모두 수락"
-  },
-  "app.ads-consent.body": {
-    "message": "광고는 Modrinth가 운영될 수 있도록 하며, 크리에이터에게 지급되는 보상을 지원합니다. 저희의 파트너는 개인에 맞는 광고를 제공하고 성과를 측정하기 위해 쿠키를 저장하거나 접근할 수 있습니다."
-  },
-  "app.ads-consent.manage": {
-    "message": "환경설정 관리"
-  },
-  "app.ads-consent.reject": {
-    "message": "모두 거절"
-  },
-  "app.ads-consent.title": {
-    "message": "개인정보 및 광고가 Modrinth를 지원하는 방식"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "라이브러리 인스턴스를 간결한 행 형태의 레이아웃으로 표시합니다."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "시작 및 탐색"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "로그인한 모든 기기에서 이 설정을 사용합니다. 이 기기에서 별도의 설정을 사용하려면 이 옵션을 끄세요."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Modrinth 계정에 로그인하여 설정을 동기화하세요."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "기기 간 동기화"
   },
   "app.browse.add-servers-to-instance": {
     "message": "인스턴스에 서버 추가"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "측면 패널"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "로그인한 모든 곳에서 이 기능 설정을 사용합니다. 이를 끄면 이 기기에서 별도의 설정을 유지합니다."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Modrinth 계정에 로그인하여 설정을 동기화합니다."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "기기 간 동기화"
   },
   "app.file-download.canceling": {
     "message": "다운로드 취소 중…"
@@ -838,9 +805,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "이 공유 인스턴스에서 {username}의 접근을 철회하면, 다시 초대해야 사용자가 업데이트를 받을 수 있어요."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "로그인"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "현재 공유 인스턴스 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요"
@@ -1442,38 +1406,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "<name>{name}</name>을 플레이 하려면 업데이트가 필요합니다. 게임을 실행하려면 최신 버전으로 업데이트 하세요."
   },
-  "app.nav.add-account": {
-    "message": "계정 추가"
-  },
   "app.nav.create-new-instance": {
     "message": "새 인스턴스 만들기"
   },
   "app.nav.home": {
     "message": "홈"
   },
-  "app.nav.loading-profile": {
-    "message": "프로필 불러오는 중..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth 계정"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "계정 제거"
-  },
   "app.nav.screenshots": {
     "message": "스크린샷들"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Modrinth에 로그인"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Modrinth+ 로 업그레이드"
-  },
-  "app.nav.view-profile": {
-    "message": "프로필 보기"
   },
   "app.navigation.go-back": {
     "message": "뒤로 가기"
@@ -2795,35 +2738,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "광고는 Modrinth가 운영될 수 있도록 하며, 크리에이터에게 지급되는 보상을 지원합니다. 우리의 파트너는 앱에서 광고를 개인 맞춤으로 제공하고 성과를 측정하기 위해 쿠키를 저장하거나 접근할 수 있습니다. 아래에서 거부하거나 환경 설정을 관리할 수 있습니다."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Discord의 현재 활동 상태에 Modrinth App을 표시합니다. 모드가 인스턴스에 추가한 Rich Presence에는 영향을 미치지 않습니다. 앱 재시작이 필요합니다."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord 활동 상태"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth는 앱 개선을 위해 어떤 기능이 사용되는지와 같은 분석 및 사용 데이터를 수집합니다. 이 데이터는 이름, 이메일 또는 Modrinth 계정과 연결되지 않습니다. 이 옵션을 비활성화하면 수집이 거부되며 데이터가 더 이상 수집되지 않습니다."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "원격 분석 활성화"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "설치 ID는 이 Modrinth 앱 사본에 대해 무작위로 생성된 식별자입니다. 이름, 이메일 또는 계정과 연결되지 않습니다."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "설치 ID"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "설치 ID 초기화"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "설치 ID 초기화"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "원격 분석"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "설치가 대기 중이거나 실행 중일 때 세부 정보 검사 작업을 표시합니다. 실패했거나 중단된 설치에서는 항상 사용할 수 있습니다."
@@ -3653,30 +3572,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "동기화된 리소스 팩"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} 다운로드를 마쳤습니다. 다시 불러와 바로 업데이트하거나 Modrinth App을 종료하면 자동으로 진행됩니다."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} 버전을 사용할 수 있습니다. 최신 기능과 오류 수정을 적용하려면 패키지 관리자를 통해 업데이트하세요!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} 버전을 지금 사용할 수 있습니다! 데이터 통신 연결을 사용 중이므로, 자동으로 다운로드하지 않았습니다."
-  },
-  "app.update-popup.changelog": {
-    "message": "변경 내역"
-  },
-  "app.update-popup.download": {
-    "message": "다운로드 ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "다운로드 완료"
-  },
-  "app.update-popup.reload": {
-    "message": "새로고침하여 업데이트"
-  },
-  "app.update-popup.title": {
-    "message": "업데이트 가능"
-  },
   "app.update.complete-toast.text": {
     "message": "변경 내역을 보려면 클릭하세요."
   },
@@ -3692,9 +3587,6 @@
   "app.welcome-screen.create-instance": {
     "message": "인스턴스 생성"
   },
-  "app.welcome-screen.description": {
-    "message": "즐길 준비 되셨나요?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "런처에서 가져오기"
   },
@@ -3703,9 +3595,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "<shortcut>N</shortcut> 키를 눌러 인스턴스를 빠르게 생성합니다"
-  },
-  "app.welcome-screen.title": {
-    "message": "Modrinth에 오신 것을 환영합니다"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4475,9 +4364,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Minecraft에 로그인"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Modrinth에 로그인"
-  },
   "onboarding-checklist.title": {
     "message": "시작하기"
   },
@@ -4501,9 +4387,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "서버 인스턴스에는 클라이언트 전용 모드만 추가할 수 있습니다"
-  },
-  "settings.sidebar.label.account": {
-    "message": "계정"
   },
   "settings.sidebar.label.display": {
     "message": "디스플레이"

@@ -46,12 +46,24 @@ import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { get as getSettings } from '@/helpers/settings.ts'
 import { getOS } from '@/helpers/utils.js'
 
+const props = defineProps({
+	javaReady: {
+		type: Boolean,
+		default: false,
+	},
+})
+
 const appSettings = useAppSettings()
 
 const nativeDecorations = ref(true)
 const isMaximized = ref(false)
 const os = ref('')
 const controlsEl = ref(null)
+
+let unlistenResize = null
+let isMounted = false
+let isUnmounted = false
+let syncedJavaSettings = false
 
 const alwaysShowAppControls = computed(() => appSettings.getFeatureFlag('always_show_app_controls'))
 
@@ -81,28 +93,65 @@ watch(controlsEl, (el) => {
 	setWindowControlsWidth(el.getBoundingClientRect().width)
 })
 
+async function syncDecorationSettings() {
+	if (!isMounted || isUnmounted || syncedJavaSettings) return
+	try {
+		const settings = await getSettings()
+		if (isUnmounted) return
+		syncedJavaSettings = true
+		nativeDecorations.value = settings.native_decorations
+		const currentOs = os.value || (await getOS())
+		if (isUnmounted) return
+		if (currentOs !== 'MacOS') {
+			try {
+				await getCurrentWindow().setDecorations(nativeDecorations.value)
+			} catch {}
+		}
+	} catch {}
+}
+
+watch(
+	() => props.javaReady,
+	(ready) => {
+		if (ready) {
+			void syncDecorationSettings()
+		}
+	},
+)
+
 onMounted(async () => {
+	isMounted = true
 	os.value = await getOS()
+	if (isUnmounted) return
 
-	const settings = await getSettings()
-	nativeDecorations.value = settings.native_decorations
-
-	if (os.value !== 'MacOS') {
-		await getCurrentWindow().setDecorations(nativeDecorations.value)
+	try {
+		nativeDecorations.value = await getCurrentWindow().isDecorated()
+	} catch {
+		nativeDecorations.value = os.value === 'MacOS'
 	}
+	if (isUnmounted) return
 
 	isMaximized.value = await getCurrentWindow().isMaximized()
+	if (isUnmounted) return
 
 	const unlisten = await getCurrentWindow().onResized(async () => {
 		isMaximized.value = await getCurrentWindow().isMaximized()
 	})
-
-	onUnmounted(() => {
+	if (isUnmounted) {
 		unlisten()
-	})
+		return
+	}
+	unlistenResize = unlisten
+
+	if (props.javaReady) {
+		void syncDecorationSettings()
+	}
 })
 
 onUnmounted(() => {
+	isUnmounted = true
+	unlistenResize?.()
+	unlistenResize = null
 	resizeObserver?.disconnect()
 	document.documentElement.style.removeProperty('--window-controls-width')
 })

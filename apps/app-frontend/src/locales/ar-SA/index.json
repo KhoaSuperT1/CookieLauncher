@@ -125,21 +125,6 @@
   "app.action-bar.view-logs": {
     "message": "عرض السجلات"
   },
-  "app.ads-consent.accept": {
-    "message": "قبول الكل"
-  },
-  "app.ads-consent.body": {
-    "message": "تُتيح الإعلانات استمرارية Modrinth وتُمول مدفوعات المنشئين. قد يقوم شركاؤنا بتخزين أو الوصول إلى ملفات تعريف الارتباط (cookies) في التطبيق لتخصيص الإعلانات وقياس الأداء."
-  },
-  "app.ads-consent.manage": {
-    "message": "إدارة التفضيلات"
-  },
-  "app.ads-consent.reject": {
-    "message": "رفض الكل"
-  },
-  "app.ads-consent.title": {
-    "message": "خصوصيتك وكيف تساهم الإعلانات في دعم Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "عرض مثيلات المكتبة بتنسيق صفّي مضغوط."
   },
@@ -208,15 +193,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "بدء التشغيل والتنقل"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "استخدم إعدادات السلوك هذه أينما سجلت الدخول. قم بإغلاق هذا لتبقي الإعدادات منفصلة علي هذا الجهاز."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "قم بتسجيل الدخول إلى حساب Mrinth لمزامنة الإعدادات"
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "مزامنة السلوك عبر الأجهزة"
   },
   "app.browse.add-servers-to-instance": {
     "message": "إضافة خادم إلى المثيل"
@@ -436,15 +412,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "الشريط الجانبي"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "هذا الخِيار يزامن اعداداتك عبر جميع الأجهزة المسجل الدخول إليها. أطفئه لجعل اعداداتك محفوظة علي هذا الجهاز فقط."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "تسجيل الدخول إلى حساب Modrinth لمزامنة الإعدادات."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "مزامنة الإعدادات عبر الأجهزة"
   },
   "app.file-download.canceling": {
     "message": "إلغاء التحميل..."
@@ -745,9 +712,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "إذا قمت بإلغاء وصول {username}إلى هذه النسخة المشتركة، سوف تحتاج إلى دعوتهم مرة أخرى قبل أن يتمكنوا من تلقي التحديثات."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "تسجيل الدخول"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "تعذر الوصول إلى خدمة النسخ المُشاركة في الوقت الحالي، يُرجى المحاولة مرة أخرى لاحقاً."
@@ -1211,38 +1175,17 @@
   "app.modal.update-to-play.update-required": {
     "message": "يلزم التحديث"
   },
-  "app.nav.add-account": {
-    "message": "إضافة حساب"
-  },
   "app.nav.create-new-instance": {
     "message": "إنشاء نسخة جديدة"
   },
   "app.nav.home": {
     "message": "الصفحة الرئيسية"
   },
-  "app.nav.loading-profile": {
-    "message": "جاري تحميل الملف الشخصي..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "حساب Modrinth"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "استضافة Modrinth"
-  },
-  "app.nav.remove-account": {
-    "message": "إزالة الحساب"
-  },
   "app.nav.screenshots": {
     "message": "لقطات الشاشة"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "تسجيل الدخول إلى مودرنث"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "الترقية إلى Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "عرض الملف الشخصي"
   },
   "app.navigation.go-back": {
     "message": "العودة"
@@ -2540,17 +2483,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "الإعلانات تجعل Modrinth ممكناً وتمول مدفوعات المنشئين. قد يقوم شركاؤنا بتخزين أو الوصول إلى ملفات تعريف الارتباط (cookies) في التطبيق لتخصيص الإعلانات وقياس الأداء. يمكنك إلغاء الاشتراك أو إدارة تفضيلاتك أدناه."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "إظهار تطبيق Modrinth كنشاطك الحالي على Discord. لا يؤثر هذا على الـ Rich Presence المُضاف للنسخ بواسطة المودات. يتطلب إعادة تشغيل التطبيق."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "بيانات قياس الاستخدام"
   },
   "app.settings.resource-management.app-cache.confirm.description": {
     "message": "قد يتم تحميل التطبيق بشكل أبطأ حتى يتم إعادة بناء التخزين المؤقت."
@@ -3188,30 +3125,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "حزم الموارد المتزامنة"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "انتهى تنزيل تطبيق Modrinth v{version}. أعد التحميل للتحديث الآن، أو تلقائيًا عند إغلاق تطبيق Modrinth."
-  },
-  "app.update-popup.body.linux": {
-    "message": "يتوفر الآن Modrinth App v{version}. استخدم مدير الحزم لتحديث التطبيق والحصول على أحدث الميزات والإصلاحات!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "تطبيق Modrinth v{version} متاح الآن! وبما أنك متصل بشبكة مقيّدة، لم نقم بتنزيله تلقائيًا."
-  },
-  "app.update-popup.changelog": {
-    "message": "سجل التغيير"
-  },
-  "app.update-popup.download": {
-    "message": "تنزيل ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "اكتمل التنزيل"
-  },
-  "app.update-popup.reload": {
-    "message": "أعد التحميل للتحديث"
-  },
-  "app.update-popup.title": {
-    "message": "تحديث متاح"
-  },
   "app.update.complete-toast.text": {
     "message": "انقر هنا لعرض سجلّ التغييرات."
   },
@@ -3227,9 +3140,6 @@
   "app.welcome-screen.create-instance": {
     "message": "أنشء أول نسخة"
   },
-  "app.welcome-screen.description": {
-    "message": "جاهز لبدء اللعب!"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "الاستيراد من لانشر"
   },
@@ -3238,9 +3148,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "اضغط <shortcut>N</shortcut> لإنشاء نسخة سريع"
-  },
-  "app.welcome-screen.title": {
-    "message": "مرحبًا بك في مودرنث"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "(example.modrinth.gg)"
@@ -3851,9 +3758,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "تسجيل الدخول إلى ماين كرافت"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "تسجيل الدخول إلى Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "ابدأ ألان"
   },
@@ -3871,9 +3775,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "يمكن إضافة التعديلات **المحليه** فقط إلى نموذج الخادم"
-  },
-  "settings.sidebar.label.account": {
-    "message": "الحساب"
   },
   "settings.sidebar.label.display": {
     "message": "المظهر"

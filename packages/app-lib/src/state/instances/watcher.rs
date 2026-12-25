@@ -220,31 +220,40 @@ pub async fn init_watcher() -> crate::Result<FileWatcher> {
                             else {
                                 continue;
                             };
+                            let is_running = state
+                                .process_manager
+                                .is_instance_running(&instance_id);
                             let first_file_name = event_path
                                 .components()
                                 .skip_while(|x| x.as_os_str() != instance_path)
                                 .nth(1)
                                 .map(|x| x.as_os_str());
-                            if first_file_name.as_ref().is_some_and(|name| {
-                                *name == "resourcepacks" || *name == "datapacks"
-                            }) {
+                            if !is_running
+                                && first_file_name.as_ref().is_some_and(
+                                    |name| {
+                                        *name == "resourcepacks"
+                                            || *name == "datapacks"
+                                    },
+                                )
+                            {
                                 pack_instances.insert(instance_id.clone());
                             }
                             let is_screenshot_event = first_file_name
                                 .as_ref()
                                 .is_some_and(|name| *name == "screenshots");
-                            if let Some(file_name) = first_file_name
-                                .as_ref()
-                                .and_then(|name| name.to_str())
-                                .filter(|name| {
-                                    matches!(
-                                        *name,
-                                        "command_history.txt"
-                                            | "hotbar.nbt"
-                                            | "options.txt"
-                                            | "servers.dat"
-                                    )
-                                })
+                            if !is_running
+                                && let Some(file_name) = first_file_name
+                                    .as_ref()
+                                    .and_then(|name| name.to_str())
+                                    .filter(|name| {
+                                        matches!(
+                                            *name,
+                                            "command_history.txt"
+                                                | "hotbar.nbt"
+                                                | "options.txt"
+                                                | "servers.dat"
+                                        )
+                                    })
                             {
                                 synced_option_files
                                     .entry(instance_id.clone())
@@ -268,7 +277,8 @@ pub async fn init_watcher() -> crate::Result<FileWatcher> {
                             } else if (is_screenshot_event
                                 && !visited_screenshot_instances
                                     .contains(&instance_id))
-                                || (!is_screenshot_event
+                                || (!is_running
+                                    && !is_screenshot_event
                                     && !visited_instances
                                         .contains(&instance_id))
                             {
@@ -511,6 +521,47 @@ fn watched_subpaths() -> impl Iterator<Item = &'static str> {
         "screenshots",
         CONFIG_DIRECTORY,
     ])
+}
+
+pub(crate) async fn pause_saves_watch(
+    instance_path: &str,
+    watcher: &FileWatcher,
+    dirs: &DirectoryInfo,
+) {
+    let saves_path = dirs.instances_dir().join(instance_path).join("saves");
+    let mut debouncer = watcher.watcher.write().await;
+    if let Err(error) = debouncer.unwatch(&saves_path)
+        && !matches!(
+            error.kind,
+            notify::ErrorKind::WatchNotFound | notify::ErrorKind::PathNotFound
+        )
+    {
+        tracing::warn!(
+            "Failed to pause saves watcher for {}: {error}",
+            saves_path.display()
+        );
+    }
+}
+
+pub(crate) async fn resume_saves_watch(
+    instance_path: &str,
+    watcher: &FileWatcher,
+    dirs: &DirectoryInfo,
+) {
+    let saves_path = dirs.instances_dir().join(instance_path).join("saves");
+    if !tokio::fs::metadata(&saves_path)
+        .await
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return;
+    }
+    let mut debouncer = watcher.watcher.write().await;
+    if let Err(error) = debouncer.watch(&saves_path, RecursiveMode::Recursive) {
+        tracing::warn!(
+            "Failed to resume saves watcher for {}: {error}",
+            saves_path.display()
+        );
+    }
 }
 
 pub(crate) async fn unwatch_instance_folder(

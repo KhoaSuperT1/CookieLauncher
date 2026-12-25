@@ -1,6 +1,7 @@
 import { Channel } from '@tauri-apps/api/core'
 import { onScopeDispose } from 'vue'
 
+import { set_live_log_stream_enabled } from '@/helpers/logs'
 import {
 	type AppEventHandler,
 	type AppEvents,
@@ -22,10 +23,18 @@ export function setupAppEventsProvider() {
 		}
 
 		const untypedHandler = handler as unknown as UntypedAppEventHandler
+		const previousSize = eventHandlers.size
 		eventHandlers.add(untypedHandler)
+		if (type === 'log' && previousSize === 0 && eventHandlers.size === 1) {
+			void set_live_log_stream_enabled(true).catch(() => {})
+		}
 		return () => {
+			const sizeBeforeDelete = eventHandlers.size
 			eventHandlers.delete(untypedHandler)
 			if (eventHandlers.size === 0) handlers.delete(type)
+			if (type === 'log' && sizeBeforeDelete === 1 && eventHandlers.size === 0) {
+				void set_live_log_stream_enabled(false).catch(() => {})
+			}
 		}
 	}
 
@@ -40,6 +49,7 @@ export function setupAppEventsProvider() {
 
 	const events: AppEvents = { on, once }
 	const channel = new Channel<ArrayBuffer>((payload) => {
+		if (handlers.size === 0) return
 		const event = decodeAppEvent(payload)
 		const eventHandlers = handlers.get(event.type)
 		if (!eventHandlers) return
@@ -56,7 +66,11 @@ export function setupAppEventsProvider() {
 	provideAppEvents(events)
 
 	function dispose() {
+		const hadLogListeners = (handlers.get('log')?.size ?? 0) > 0
 		handlers.clear()
+		if (hadLogListeners) {
+			void set_live_log_stream_enabled(false).catch(() => {})
+		}
 	}
 
 	onScopeDispose(dispose)

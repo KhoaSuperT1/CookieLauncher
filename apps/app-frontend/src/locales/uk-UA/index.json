@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Переглянути журнали"
   },
-  "app.ads-consent.accept": {
-    "message": "Прийняти всі"
-  },
-  "app.ads-consent.body": {
-    "message": "Реклама підтримує існування Modrinth і фінансує виплати творцям. Наші партнери можуть зберігати й отримувати доступ до cookie в застосунку, щоб персоналізувати рекламу та збирати метрики."
-  },
-  "app.ads-consent.manage": {
-    "message": "Налаштувати"
-  },
-  "app.ads-consent.reject": {
-    "message": "Відхилити всі"
-  },
-  "app.ads-consent.title": {
-    "message": "Ваша приватність і як реклама підтримує Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Показувати примірники у вигляді компактних рядків."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Запуск і навігація"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Використовуватиме цю поведінку всюди, де ви ввійшли. Вимкніть це, щоб зберегти окремі налаштування на цьому пристрої."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Увійдіть в обліковий запис Modrint, щоб синхронізувати налаштування."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Синхронізувати поведінку між пристроями"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Додавання сервера до примірника"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Бічна панель"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Використовуватиме ці налаштування у всіх авторизованих пристроях. Вимкніть, щоб зберегти окремі налаштування на цьому пристрої."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Увійдіть в обліковий запис Modrint, щоб синхронізувати налаштування."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Синхронізувати налаштування між пристроями"
   },
   "app.file-download.canceling": {
     "message": "Скасування завантаження…"
@@ -838,9 +805,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Якщо ви відкличете доступ {username} до цього спільного примірника, він зможе отримувати оновлення, лише якщо ви знову його запросите."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Увійти"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Сервіс спільних примірників у цю мить недоступний. Спробуйте пізніше"
@@ -1442,38 +1406,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "<name>{name}</name> потребує оновлення, щоб грати. Будь ласка, оновіть до останньої версії, щоб запустити гру."
   },
-  "app.nav.add-account": {
-    "message": "Додати обліковий запис"
-  },
   "app.nav.create-new-instance": {
     "message": "Створити новий примірник"
   },
   "app.nav.home": {
     "message": "Головна"
   },
-  "app.nav.loading-profile": {
-    "message": "Завантаження профілю..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Обліковий запис Modrinth"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Вилучити обліковий запис"
-  },
   "app.nav.screenshots": {
     "message": "Знімки екрана"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Увійти до Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Покращитися до Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Переглянути профіль"
   },
   "app.navigation.go-back": {
     "message": "Повернутися"
@@ -2795,35 +2738,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Реклама підтримує існування Modrinth і фінансує виплати творцям. Наші партнери можуть зберігати й отримувати доступ до cookie в застосунку, щоб персоналізувати рекламу та збирати метрики. Ви можете відмовитися від них або керувати налаштуваннями нижче."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Показувати Modrinth App як вашу поточну активність у Discord. Це не впливає на активність, додану модами. Потребує перезапуску застосунку."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth збирає аналітику та дані про використання (наприклад, які функції використовуються), щоб допомагати нам покращувати застосунок. Ці дані не привʼязуються до вашого імені, електронної пошти чи облікового запису Modrinth. Якщо ви вимкнете цю опцію, ваші дані більше не збиратимуться."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Увімкнути телеметрію"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "Ідентифікатор інсталяції генерується випадковим чином для цієї копії Modrinth App. Він не привʼязується до електронної пошти, імені чи облікового запису."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "Ідентифікатор інсталяції"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Скинути ідентифікатор інсталяції"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "Ідентифікатор інсталяції скинуто"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Телеметрія"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Показувати дію перегляду деталей, поки триває встановлення. Вона завжди показується для невдалих або перерваних установлень."
@@ -3653,30 +3572,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Синхронізовані пакети ресурсів"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Завантажено Modrinth App версії {version}. Перезапустіть, щоб оновити, або ж застосунок зробить це самостійно, щойно ви його згорнете."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} вже доступно. Скористайтеся менеджером пакетів, щоб отримати найновіші функції та виправлення!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} вже доступно! Оскільки ви використовуєте лімітне підключення, ми не завантажили його автоматично."
-  },
-  "app.update-popup.changelog": {
-    "message": "Список змін"
-  },
-  "app.update-popup.download": {
-    "message": "Завантажити ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Завантаження завершено"
-  },
-  "app.update-popup.reload": {
-    "message": "Перезавантаження для оновлення"
-  },
-  "app.update-popup.title": {
-    "message": "Доступне оновлення"
-  },
   "app.update.complete-toast.text": {
     "message": "Натисніть тут, щоб переглянути список змін."
   },
@@ -3692,9 +3587,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Створити примірник"
   },
-  "app.welcome-screen.description": {
-    "message": "Готові до гри?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Імпортувати з запускача"
   },
@@ -3703,9 +3595,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Натисніть <shortcut>N</shortcut> для створення примірника"
-  },
-  "app.welcome-screen.title": {
-    "message": "Вітаємо в Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4475,9 +4364,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Увійти в Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Увійти в Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "Для початку"
   },
@@ -4501,9 +4387,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "До примірника сервера можна додавати лише клієнтські моди"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Обліковий запис"
   },
   "settings.sidebar.label.display": {
     "message": "Показ"

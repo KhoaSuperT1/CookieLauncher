@@ -1,5 +1,4 @@
 import {
-	AuthFeature,
 	NodeAuthFeature,
 	nodeAuthState,
 	PanelVersionFeature,
@@ -9,7 +8,6 @@ import {
 import { getVersion } from '@tauri-apps/api/app'
 
 import { config } from '@/config'
-import { get as getCreds } from '@/helpers/mr_auth'
 import { createLocalFileUploader } from '@/platform/adapters/local-file-upload'
 
 export function createAppClient(): TauriModrinthClient {
@@ -29,9 +27,6 @@ export function createAppClient(): TauriModrinthClient {
 						await nodeAuthState.refreshAuth()
 					}
 				},
-			}),
-			new AuthFeature({
-				token: async () => (await getCreds())?.session,
 			}),
 			new PanelVersionFeature(),
 			new VerboseLoggingFeature(),

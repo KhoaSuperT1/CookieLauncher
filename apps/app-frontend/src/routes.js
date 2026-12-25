@@ -2,16 +2,56 @@ import { createRouter, createWebHistory } from 'vue-router'
 /**
  * Loads each page when its route is visited.
  */
-export default new createRouter({
+const router = createRouter({
 	history: createWebHistory(),
 	routes: [
 		{
 			path: '/',
+			name: 'EditionSelector',
+			component: () => import('@/views/EditionSelector.vue'),
+			meta: {
+				edition: 'selector',
+			},
+		},
+		{
+			path: '/java',
 			name: 'Home',
 			component: () => import('@/features/library/pages/library-page/index.vue'),
 			meta: {
 				manualScroll: true,
+				edition: 'java',
 			},
+		},
+		{
+			path: '/bedrock',
+			name: 'Bedrock',
+			component: () => import('@/views/bedrock/BedrockLayout.vue'),
+			redirect: '/bedrock/play',
+			meta: {
+				edition: 'bedrock',
+			},
+			children: [
+				{
+					path: 'play',
+					name: 'BedrockPlay',
+					component: () => import('@/views/bedrock/BedrockPlayView.vue'),
+				},
+				{
+					path: 'installations',
+					name: 'BedrockInstallations',
+					component: () => import('@/views/bedrock/BedrockInstallationsView.vue'),
+				},
+				{
+					path: 'versions',
+					name: 'BedrockVersions',
+					component: () => import('@/views/bedrock/BedrockVersionsView.vue'),
+				},
+				{
+					path: 'settings',
+					name: 'BedrockSettings',
+					component: () => import('@/views/bedrock/BedrockSettingsView.vue'),
+				},
+			],
 		},
 		{
 			path: '/browse/:projectType',
@@ -19,25 +59,38 @@ export default new createRouter({
 			component: () => import('@/features/browse/pages/BrowsePage.vue'),
 			meta: {
 				saveScroll: true,
+				edition: 'java',
 			},
 		},
 		{
 			path: '/skins',
 			name: 'Skin selector',
 			component: () => import('@/pages/Skins.vue'),
+			meta: {
+				edition: 'java',
+			},
 		},
 		{
 			path: '/screenshots',
 			name: 'Screenshots',
 			component: () => import('@/pages/Screenshots.vue'),
+			meta: {
+				edition: 'java',
+			},
 		},
 		{
 			path: '/user/:user/:projectType?',
 			name: 'User',
 			component: () => import('@/pages/User.vue'),
+			meta: {
+				edition: 'java',
+			},
 		},
 		{
 			path: '/:projectType(mod|plugin|datapack|resourcepack|shader|modpack)/:id/:rest(.*)*',
+			meta: {
+				edition: 'java',
+			},
 			redirect: (to) => {
 				const rest = to.params.rest ? `/${[].concat(to.params.rest).join('/')}` : ''
 				return { path: `/project/${to.params.id}${rest}`, query: to.query, hash: to.hash }
@@ -48,6 +101,9 @@ export default new createRouter({
 			name: 'Project',
 			component: () => import('@/pages/project/Index.vue'),
 			props: true,
+			meta: {
+				edition: 'java',
+			},
 			children: [
 				{
 					path: '',
@@ -76,6 +132,9 @@ export default new createRouter({
 			path: '/instance/:id',
 			name: 'Instance',
 			component: () => import('@/pages/instance/layout.vue'),
+			meta: {
+				edition: 'java',
+			},
 			children: [
 				{
 					path: 'worlds',
@@ -93,6 +152,7 @@ export default new createRouter({
 					component: () => import('@/features/instances/pages/ContentPage.vue'),
 					meta: {
 						saveScroll: true,
+						edition: 'java',
 					},
 				},
 				{
@@ -101,6 +161,7 @@ export default new createRouter({
 					component: () => import('@/features/instances/pages/ContentPage.vue'),
 					meta: {
 						saveScroll: true,
+						edition: 'java',
 					},
 				},
 				{
@@ -119,6 +180,7 @@ export default new createRouter({
 					component: () => import('@/pages/instance/logs/index.vue'),
 					meta: {
 						renderMode: 'fill',
+						edition: 'java',
 					},
 				},
 			],
@@ -127,3 +189,15 @@ export default new createRouter({
 	linkActiveClass: 'router-link-active',
 	linkExactActiveClass: 'router-link-exact-active',
 })
+
+router.beforeEach((to, from) => {
+	if (
+		to.path === '/' &&
+		to.query.switch !== '1' &&
+		(to.query.filter || from.meta?.edition === 'java')
+	) {
+		return { path: '/java', query: to.query }
+	}
+})
+
+export default router

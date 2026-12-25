@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Pokaż logi"
   },
-  "app.ads-consent.accept": {
-    "message": "Zaakceptuj wszystko"
-  },
-  "app.ads-consent.body": {
-    "message": "Reklamy pozwalają na istnienie Modrinth oraz fundują wypłaty twórców. Nasi partnerzy mogą zachować lub uzyskać dostęp ciasteczek w aplikacji, żeby spersonalizować reklamy i zmierzyć wydajność."
-  },
-  "app.ads-consent.manage": {
-    "message": "Zarządzaj preferencjami"
-  },
-  "app.ads-consent.reject": {
-    "message": "Odrzuć wszystkie"
-  },
-  "app.ads-consent.title": {
-    "message": "Twoja prywatność i jak reklamy wspierają Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Wyświetlaj instancje biblioteki w kompaktowym układzie wierszy."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Uruchamianie i nawigacja"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Używaj tych ustawień wszędzie, gdzie jesteś zalogowany. Wyłącz, by mieć inne ustawienia na tym urządzeniu."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Zaloguj się na konto Modrinth, aby synchronizować ustawienia."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Synchronizuj ustawienia między urządzeniami"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Dodawanie serwera do instancji"
@@ -481,15 +457,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Pasek boczny"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Używaj tych ustawień funkcji na wszystkich urządzeniach, na których się logujesz. Wyłącz tę opcję, aby zachować osobne ustawienia na tym urządzeniu."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Zaloguj się na konto Modrinth, aby synchronizować ustawienia."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Synchronizuj funkcje między urządzeniami"
   },
   "app.file-download.canceling": {
     "message": "Anulowanie pobierania…"
@@ -838,9 +805,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Jeśli pozbawisz użytkownika {username} dostępu do tej współdzielonej instancji, musisz zaprosić go ponownie, aby mógł otrzymywać aktualizacje."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Zaloguj się"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Usługa współdzielonych instancji jest obecnie niedostępna, spróbuj ponownie później"
@@ -1517,38 +1481,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "Wymagana jest aktualizacja, aby zagrać w <name>{name}</name>. Pobierz najnowszą wersję, aby uruchomić grę."
   },
-  "app.nav.add-account": {
-    "message": "Dodaj konto"
-  },
   "app.nav.create-new-instance": {
     "message": "Utwórz instancję"
   },
   "app.nav.home": {
     "message": "Strona główna"
   },
-  "app.nav.loading-profile": {
-    "message": "Ładowanie profilu..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Konto Modrinth"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Usuń konto"
-  },
   "app.nav.screenshots": {
     "message": "Zrzuty ekranu"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Zaloguj się do Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Ulepsz do Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Pokaż profil"
   },
   "app.navigation.go-back": {
     "message": "Wróć"
@@ -2879,35 +2822,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Reklamy pozwalają na dalsze działanie Modrinth i finansują dochody dla twórców. Nasi partnerzy mogą gromadzić albo uzyskiwać dostęp do plików cookies w celu personalizacji reklam i mierzenia skuteczności."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Pokazuj Modrinth App jako aktywność na Discord. Nie wpływa to na Rich Presence dodane do instancji przez mody. Wymaga ponownego uruchomienia aplikacji."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth zbiera dane analityczne oraz informacje o sposobie korzystania z aplikacji np. o tym, z jakich funkcji korzystasz, aby pomóc nam ją ulepszać. Dane te nie są powiązane z Twoim imieniem, adresem e-mail ani kontem Modrinth. Wyłączając tę opcję, rezygnujesz z analityki, a Twoje dane przestaną być gromadzone."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Włącz telemetrię"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "ID instalacji jest losowo wygenerowanym identyfikatorem dla tej kopii aplikacji Modrinth. Nie jest połączony z twoją nazwą, adresem e-mail lub kontem."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "ID instalacji"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Zresetuj ID instalacji"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "Reset ID instalacji"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetria"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Pokaż szczegóły inspekcji, gdy instalacja jest w kolejce lub uruchomiona. Jest zawsze dostępna dla nieudanych lub przerwanych instalacji."
@@ -3749,30 +3668,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Synchronizowane paczki zasobów"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Wersja Modrinth App v{version} została pobrana. Załaduj ponownie, żeby zaktualizować teraz, albo automatycznie, gdy zamkniesz Modrinth App."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Wersja Modrinth App v{version} jest dostępna. Pobierz aktualizację poprzez menedżer pakietów, by uzyskać najnowsze funkcje i poprawki!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Wersja Modrinth App v{version} jest dostępna! Skoro korzystasz z sieci taryfowej, nie pobraliśmy jej automatycznie."
-  },
-  "app.update-popup.changelog": {
-    "message": "Dziennik zmian"
-  },
-  "app.update-popup.download": {
-    "message": "Pobierz ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Pobieranie ukończone"
-  },
-  "app.update-popup.reload": {
-    "message": "Załaduj ponownie, by zaktualizować"
-  },
-  "app.update-popup.title": {
-    "message": "Dostępna aktualizacja"
-  },
   "app.update.complete-toast.text": {
     "message": "Kliknij, by pokazać dziennik zmian."
   },
@@ -3788,9 +3683,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Utwórz instancję"
   },
-  "app.welcome-screen.description": {
-    "message": "Czas na grę!"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Importuj z launchera"
   },
@@ -3799,9 +3691,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Wciśnij <shortcut>N</shortcut>, by szybko utworzyć instancję"
-  },
-  "app.welcome-screen.title": {
-    "message": "Witaj na Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4736,9 +4625,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Zaloguj się do Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Zaloguj się na Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "Pierwsze kroki"
   },
@@ -4771,9 +4657,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Tylko mody po stronie klienta mogą być dodane do instancji serwera"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Konto"
   },
   "settings.sidebar.label.display": {
     "message": "Wyświetlanie"

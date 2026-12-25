@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Xem nhật ký"
   },
-  "app.ads-consent.accept": {
-    "message": "Chấp nhận tất cả"
-  },
-  "app.ads-consent.body": {
-    "message": "Quảng cáo giúp Modrinth duy trì hoạt động và chi trả cho nhà sáng tạo. Các đối tác của chúng tôi có thể lưu trữ hoặc truy cập cookie trong ứng dụng để cá nhân hóa quảng cáo và đo lường hiệu quả."
-  },
-  "app.ads-consent.manage": {
-    "message": "Quản lý tùy chọn"
-  },
-  "app.ads-consent.reject": {
-    "message": "Từ chối tất cả"
-  },
-  "app.ads-consent.title": {
-    "message": "Quyền riêng tư của bạn và cách quảng cáo hỗ trợ Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Hiển thị các bản cài đặt trong thư viện theo bố cục hàng thu gọn."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Khởi động và điều hướng"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Dùng các cài đặt hành vi này ở mọi nơi bạn đăng nhập. Tắt tùy chọn này để giữ cài đặt riêng trên thiết bị này."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Đăng nhập tài khoản Modrinth để đồng bộ cài đặt."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Đồng bộ hành vi giữa các thiết bị"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Đang thêm máy chủ vào bản cài đặt"
@@ -472,15 +448,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Thanh bên"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Dùng các cài đặt tính năng này ở mọi nơi bạn đăng nhập. Tắt tùy chọn này để giữ cài đặt riêng trên thiết bị này."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Đăng nhập tài khoản Modrinth để đồng bộ cài đặt."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Đồng bộ tính năng giữa các thiết bị"
   },
   "app.file-download.canceling": {
     "message": "Đang huỷ tải xuống"
@@ -838,9 +805,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Nếu bạn thu hồi quyền truy cập của {username} vào bản cài đặt được chia sẻ này, bạn sẽ phải mời lại họ trước khi họ có thể nhận cập nhật."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Đăng nhập"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Dịch vụ bản cài đặt được chia sẻ hiện không thể truy cập. Vui lòng thử lại sau"
@@ -1355,38 +1319,17 @@
   "app.modal.update-to-play.update-required": {
     "message": "Yêu cầu cập nhật"
   },
-  "app.nav.add-account": {
-    "message": "Thêm tài khoản"
-  },
   "app.nav.create-new-instance": {
     "message": "Tạo bản cài đặt mới"
   },
   "app.nav.home": {
     "message": "Trang chủ"
   },
-  "app.nav.loading-profile": {
-    "message": "Đang tải hồ sơ..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Tài khoản Modrinth"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Xóa tài khoản"
-  },
   "app.nav.screenshots": {
     "message": "Ảnh chụp màn hình"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Đăng nhập vào Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Nâng cấp lên Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Xem hồ sơ"
   },
   "app.navigation.go-back": {
     "message": "Quay lại"
@@ -2684,17 +2627,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Quảng cáo giúp Modrinth duy trì hoạt động và chi trả cho nhà sáng tạo. Các đối tác của chúng tôi có thể lưu trữ hoặc truy cập cookie trong ứng dụng để cá nhân hóa quảng cáo và đo lường hiệu quả. Bạn có thể từ chối hoặc quản lý tùy chọn bên dưới."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Hiển thị Ứng dụng Modrinth là hoạt động hiện tại của bạn trên Discord. Tùy chọn này không ảnh hưởng đến Rich Presence do mod thêm vào bản cài đặt. Cần khởi động lại ứng dụng."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Dữ liệu đo từ xa"
   },
   "app.settings.resource-management.app-cache.confirm.description": {
     "message": "Ứng dụng có thể tải chậm hơn cho tới khi bộ nhớ đệm được tạo lại."
@@ -3275,30 +3212,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Gói tài nguyên đã đồng bộ"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Ứng dụng Modrinth v{version} đã tải xong. Tải lại để cập nhật ngay hoặc ứng dụng sẽ tự cập nhật khi bạn đóng Modrinth."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Ứng dụng Modrinth v{version} đã có sẵn. Hãy dùng trình quản lý gói để cập nhật và nhận các tính năng cùng bản sửa lỗi mới nhất!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Ứng dụng Modrinth v{version} hiện đã có sẵn! Vì bạn đang dùng mạng tính phí theo lưu lượng nên chúng tôi không tự động tải xuống."
-  },
-  "app.update-popup.changelog": {
-    "message": "Nhật ký thay đổi"
-  },
-  "app.update-popup.download": {
-    "message": "Tải xuống ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Tải xuống hoàn tất"
-  },
-  "app.update-popup.reload": {
-    "message": "Tải lại để cập nhật"
-  },
-  "app.update-popup.title": {
-    "message": "Có bản cập nhật"
-  },
   "app.update.complete-toast.text": {
     "message": "Nhấp vào đây để xem nhật ký thay đổi."
   },
@@ -3314,9 +3227,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Tạo bản cài đặt"
   },
-  "app.welcome-screen.description": {
-    "message": "Sẵn sàng bắt đầu chơi chưa?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Nhập từ launcher"
   },
@@ -3325,9 +3235,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Nhấn <shortcut>N</shortcut> để tạo nhanh một bản cài đặt"
-  },
-  "app.welcome-screen.title": {
-    "message": "Chào mừng đến với Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -3932,9 +3839,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Đăng nhập Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Đăng nhập Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "Bắt đầu"
   },
@@ -3952,9 +3856,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Chỉ có thể thêm mod phía client vào bản cài đặt máy chủ"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Tài khoản"
   },
   "settings.sidebar.label.display": {
     "message": "Hiển thị"

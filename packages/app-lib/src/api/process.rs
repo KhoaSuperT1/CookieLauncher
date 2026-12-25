@@ -2,6 +2,7 @@
 
 use crate::ErrorKind;
 use crate::state::ProcessMetadata;
+pub use crate::state::set_live_log_stream_enabled;
 pub use crate::{
     State,
     state::{Hooks, MemorySettings, Settings, WindowSize},

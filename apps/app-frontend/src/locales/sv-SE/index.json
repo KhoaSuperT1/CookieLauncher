@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Visa loggar"
   },
-  "app.ads-consent.accept": {
-    "message": "Godkänn alla"
-  },
-  "app.ads-consent.body": {
-    "message": "Annonser gör Modrinth möjligt och finansierar utbetalningar till skapare. Våra partner kan lagra eller komma åt kakor i appen för att rikta annonser och mäta statistik."
-  },
-  "app.ads-consent.manage": {
-    "message": "Hantera inställningar"
-  },
-  "app.ads-consent.reject": {
-    "message": "Avvisa alla"
-  },
-  "app.ads-consent.title": {
-    "message": "Din integritet och hur annonser stödjer Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Visa biblioteksinstanser i en kompakt radlayout."
   },
@@ -223,15 +208,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Uppstart och navigering"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Använd de här beteendeinställningarna överallt där du är inloggad. Stäng av det här för att ha andra inställningar på den här enheten."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Logga in på ett Modrinth-konto för att synkronisera inställningar."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Synkronisera beteende mellan enheter"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Lägger till server till instans"
@@ -466,15 +442,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Sidofält"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Använd dessa funktions inställningar överallt du är inloggad. Stäng av detta för att hålla inställningar separerade för denna enhet."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Signera in till ett Modrinth konto för att synka inställningar."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Synka funktioner mellan enheter"
   },
   "app.file-download.canceling": {
     "message": "Avbryter nedladdning…"
@@ -799,9 +766,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Återkallar du {username}s åtkomst till den här delade instansen kommer du behöva bjuda in hen igen innan hen kan få uppdateringar."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Logga in"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "Delade instanser-tjänsten är inte tillgänglig för tillfället, vänligen försök igen senare"
@@ -1364,38 +1328,17 @@
   "app.modal.update-to-play.update-required": {
     "message": "Uppdatering krävs"
   },
-  "app.nav.add-account": {
-    "message": "Lägg till konto"
-  },
   "app.nav.create-new-instance": {
     "message": "Skapa ny instans"
   },
   "app.nav.home": {
     "message": "Hem"
   },
-  "app.nav.loading-profile": {
-    "message": "Läser in profil..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth-konto"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Ta bort konto"
-  },
   "app.nav.screenshots": {
     "message": "Skärmdumpar"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Logga in på Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Uppgradera till Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "Visa profil"
   },
   "app.navigation.go-back": {
     "message": "Gå tillbaka"
@@ -2609,14 +2552,8 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Annonser gör Modrinth möjligt och finansierar utbetalningar till skapare. Våra partner kan lagra eller komma åt kakor i appen för att rikta annonser och mäta statistik. Du kan välja bort eller hantera dina inställningar nedan."
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Visa Modrinth App som din nuvarande aktivitet på Discord. Detta påverkar inte Rich Presence som lagts till i instanser av moddar. Kräver en app omstart."
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetri"
   },
   "app.settings.resource-management.app-cache.confirm.description": {
     "message": "Appen kan laddas in långsammare tills cachen är återuppbyggd."
@@ -3161,30 +3098,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Synkroniserade resurspaket"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} har laddats ner. Ladda om för att uppdatera nu, eller automatiskt när du stänger Modrinth App."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} är tillgänglig. Använd din pakethanterare för att uppdatera och få tillgång till de senaste funktionerna och buggfixarna!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} är nu tillgänglig! Eftersom du använder ett nätverk med datatrafikbegränsningar har vi inte laddat ner det automatiskt."
-  },
-  "app.update-popup.changelog": {
-    "message": "Ändringslogg"
-  },
-  "app.update-popup.download": {
-    "message": "Ladda ner ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Nedladdning slutförd"
-  },
-  "app.update-popup.reload": {
-    "message": "Ladda om för att uppdatera"
-  },
-  "app.update-popup.title": {
-    "message": "Uppdatering tillgänglig"
-  },
   "app.update.complete-toast.text": {
     "message": "Tryck här för att visa ändringsloggen."
   },
@@ -3200,9 +3113,6 @@
   "app.welcome-screen.create-instance": {
     "message": "Skapa en instans"
   },
-  "app.welcome-screen.description": {
-    "message": "Redo att börja spela?"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "Importera från startprogram"
   },
@@ -3211,9 +3121,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Tryck på <shortcut>N</shortcut> för att snabbt skapa en instans"
-  },
-  "app.welcome-screen.title": {
-    "message": "Välkommen till Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "exempel.modrinth.gg"
@@ -3815,9 +3722,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Logga på Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Logga in på Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "Kom igång"
   },
@@ -3841,9 +3745,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Endast klient-sido moddar kan läggas till i serverinstansen"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Konto"
   },
   "settings.sidebar.label.display": {
     "message": "Visning"

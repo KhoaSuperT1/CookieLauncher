@@ -23,7 +23,7 @@
 
 <script setup>
 import { defineMessages, injectLoadingState, useVIntl } from '@modrinth/ui'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import CookieLogo from '@/app/shell/CookieLogo.vue'
 import ProgressBar from '@/components/ui/ProgressBar.vue'
@@ -54,11 +54,31 @@ const message = computed(() =>
 	directoryMoveFraction.value === null ? null : formatMessage(messages.movingAppDirectory),
 )
 
-const MIN_DISPLAY_MS = 500
+const MIN_DISPLAY_MS = 0
 const mountedAt = Date.now()
+let fakeLoadingTimer = null
+let dismissTimer = null
 
 const loading = injectLoadingState()
 onMounted(() => debugStartup('Splash mounted'))
+onUnmounted(() => {
+	stopFakeLoading()
+	clearDismissTimer()
+})
+
+function stopFakeLoading() {
+	if (fakeLoadingTimer !== null) {
+		clearInterval(fakeLoadingTimer)
+		fakeLoadingTimer = null
+	}
+}
+
+function clearDismissTimer() {
+	if (dismissTimer !== null) {
+		clearTimeout(dismissTimer)
+		dismissTimer = null
+	}
+}
 
 function onAfterLeave() {
 	debugStartup('Splash fade completed', { displayedMs: Date.now() - mountedAt })
@@ -70,20 +90,30 @@ watch(
 	([barEnabled, pending]) => {
 		debugStartup('Splash loading state changed', { barEnabled, pending })
 		if (barEnabled) {
+			stopFakeLoading()
+			clearDismissTimer()
 			return
 		}
 
 		if (pending) {
+			clearDismissTimer()
 			loadingProgress.value = 0
 			fakeLoadingIncrease()
 			return
 		}
 
+		stopFakeLoading()
+		if (doneLoading.value) {
+			return
+		}
+
+		clearDismissTimer()
 		const elapsed = Date.now() - mountedAt
 		const delay = Math.max(0, MIN_DISPLAY_MS - elapsed)
 		debugStartup('Splash dismissal scheduled', { delayMs: delay, displayedMs: elapsed })
 
-		setTimeout(() => {
+		dismissTimer = setTimeout(() => {
+			dismissTimer = null
 			if (loading.pending.value) {
 				debugStartup('Splash dismissal deferred: new loading work')
 				return
@@ -96,12 +126,14 @@ watch(
 )
 
 function fakeLoadingIncrease() {
-	if (loadingProgress.value < 95) {
-		setTimeout(() => {
-			loadingProgress.value += 2
-			fakeLoadingIncrease()
-		}, 5)
-	}
+	stopFakeLoading()
+	fakeLoadingTimer = setInterval(() => {
+		if (doneLoading.value || !loading.pending.value || loadingProgress.value >= 95) {
+			stopFakeLoading()
+			return
+		}
+		loadingProgress.value = Math.min(95, loadingProgress.value + 10)
+	}, 100)
 }
 
 useAppEvent('loading', (e) => {
@@ -125,7 +157,7 @@ useAppEvent('loading', (e) => {
 }
 
 .splash-fade-leave-active {
-	transition: opacity 0.3s ease-in-out;
+	transition: opacity 120ms ease-in-out;
 }
 
 .splash-fade-leave-to {

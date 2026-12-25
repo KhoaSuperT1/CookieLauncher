@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "View logs"
   },
-  "app.ads-consent.accept": {
-    "message": "Accept all"
-  },
-  "app.ads-consent.body": {
-    "message": "Ads make Modrinth possible and fund creator payouts. Our partners may store or access cookies in the app to personalize ads and measure performance."
-  },
-  "app.ads-consent.manage": {
-    "message": "Manage preferences"
-  },
-  "app.ads-consent.reject": {
-    "message": "Reject all"
-  },
-  "app.ads-consent.title": {
-    "message": "Your privacy and how ads support Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Display library instances in a compact row layout."
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Startup and navigation"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Use these behavior settings everywhere you're signed in. Turn this off to keep separate settings on this device."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Sign into a Modrinth account to sync settings."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Sync behavior across devices"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Adding server to instance"
@@ -484,15 +460,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Sidebar"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Use these feature settings everywhere you're signed in. Turn this off to keep separate settings on this device."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Sign into a Modrinth account to sync settings."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Sync features across devices"
   },
   "app.file-download.canceling": {
     "message": "Canceling download…"
@@ -853,9 +820,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "If you revoke {username}'s access to this shared instance, you'll need to invite them again before they can receive updates."
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "Sign in"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "The shared instances service is not accessible at the moment, please try again later"
@@ -1544,38 +1508,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "An update is required to play <name>{name}</name>. Please update to the latest version to launch the game."
   },
-  "app.nav.add-account": {
-    "message": "Add account"
-  },
   "app.nav.create-new-instance": {
     "message": "Create new instance"
   },
   "app.nav.home": {
     "message": "Home"
   },
-  "app.nav.loading-profile": {
-    "message": "Loading profile..."
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinth account"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "Remove account"
-  },
   "app.nav.screenshots": {
     "message": "Screenshots"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Sign into Modrinth"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Upgrade to Modrinth+"
-  },
-  "app.nav.view-profile": {
-    "message": "View profile"
   },
   "app.navigation.go-back": {
     "message": "Go back"
@@ -1797,7 +1740,7 @@
     "message": "Share servers with friends"
   },
   "app.settings.app-version": {
-    "message": "Modrinth App {version}"
+    "message": "CookieLauncher {version}"
   },
   "app.settings.default-instance-options.environment-variables.description": {
     "message": "Environment variables set when launching an instance."
@@ -2903,38 +2846,23 @@
   "app.settings.java-installations.location.title": {
     "message": "Java {version, number} location"
   },
+  "app.settings.local-build-note": {
+    "message": "Local custom build (auto-update disabled)"
+  },
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Ads make Modrinth possible and fund creator payouts. Our partners may store or access cookies in the app to personalize ads and measure performance. You can opt out or manage your preferences below."
+  "app.settings.privacy.disabled.description": {
+    "message": "CookieLauncher disables built-in advertising, crash reporting, and usage analytics at build time."
+  },
+  "app.settings.privacy.disabled.title": {
+    "message": "Ads & telemetry disabled"
   },
   "app.settings.privacy.discord-rich-presence.description": {
-    "message": "Show Modrinth App as your current activity on Discord. This does not affect Rich Presence added to instances by mods. Requires an app restart."
+    "message": "Show CookieLauncher as your current activity on Discord. This does not affect Rich Presence added to instances by mods. Requires an app restart."
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinth collects analytics and usage data, such as which features are used, to help us improve the app. This data isn't linked to your name, email, or Modrinth account. By disabling this option, you opt out and your data will no longer be collected."
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "Enable telemetry"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "The installation ID is a randomly generated identifier for this copy of the Modrinth app. It isn't linked to your name, email, or account."
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "Installation ID"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "Reset installation ID"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "Installation ID reset"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "Telemetry"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Show the Inspect details action while an install is queued or running. It is always available for failed or interrupted installs."
@@ -3776,30 +3704,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "Synced resource packs"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} has finished downloading. Reload to update now, or automatically when you close Modrinth App."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} is available. Use your package manager to update for the latest features and fixes!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} is available now! Since you're on a metered network, we didn't automatically download it."
-  },
-  "app.update-popup.changelog": {
-    "message": "Changelog"
-  },
-  "app.update-popup.download": {
-    "message": "Download ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Download complete"
-  },
-  "app.update-popup.reload": {
-    "message": "Reload to update"
-  },
-  "app.update-popup.title": {
-    "message": "Update available"
-  },
   "app.update.complete-toast.text": {
     "message": "Click here to view the changelog."
   },
@@ -3812,11 +3716,11 @@
   "app.user.project.install-to-instance": {
     "message": "Install to instance"
   },
+  "app.welcome-screen.cookie-title": {
+    "message": "Welcome to Cookieee"
+  },
   "app.welcome-screen.create-instance": {
     "message": "Create an instance"
-  },
-  "app.welcome-screen.description": {
-    "message": "Ready to start playing?"
   },
   "app.welcome-screen.import-from-launcher": {
     "message": "Import from launcher"
@@ -3826,9 +3730,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "Press <shortcut>N</shortcut> to quick create an instance"
-  },
-  "app.welcome-screen.title": {
-    "message": "Welcome to Modrinth"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4721,11 +4622,32 @@
   "minecraft-account.add-account": {
     "message": "Add account"
   },
+  "minecraft-account.add-offline-profile": {
+    "message": "Add offline profile"
+  },
+  "minecraft-account.cancel": {
+    "message": "Cancel"
+  },
+  "minecraft-account.create-offline-profile": {
+    "message": "Create profile"
+  },
   "minecraft-account.label": {
     "message": "Minecraft account"
   },
   "minecraft-account.not-signed-in": {
     "message": "Not signed in"
+  },
+  "minecraft-account.offline-label": {
+    "message": "Local offline profile"
+  },
+  "minecraft-account.offline-username-invalid": {
+    "message": "Use 3–16 ASCII letters, numbers, or underscores."
+  },
+  "minecraft-account.offline-username-label": {
+    "message": "Offline username (3–16 chars)"
+  },
+  "minecraft-account.offline-username-placeholder": {
+    "message": "e.g. DevPlayer"
   },
   "minecraft-account.remove-account": {
     "message": "Remove account"
@@ -4753,6 +4675,18 @@
   },
   "minecraft-required.header": {
     "message": "Minecraft required"
+  },
+  "minecraft-required.offline-create": {
+    "message": "Use Offline"
+  },
+  "minecraft-required.offline-header": {
+    "message": "Or use a local / offline testing profile (online-mode=false)"
+  },
+  "minecraft-required.offline-invalid": {
+    "message": "Use 3–16 ASCII letters, numbers, or underscores."
+  },
+  "minecraft-required.offline-placeholder": {
+    "message": "Username (3–16 chars)"
   },
   "minecraft-required.sign-in": {
     "message": "Sign in to Microsoft"
@@ -4796,9 +4730,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Sign in to Minecraft"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Sign in to Modrinth"
-  },
   "onboarding-checklist.title": {
     "message": "Getting started"
   },
@@ -4831,9 +4762,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "Only client-side mods can be added to the server instance"
-  },
-  "settings.sidebar.label.account": {
-    "message": "Account"
   },
   "settings.sidebar.label.display": {
     "message": "Display"

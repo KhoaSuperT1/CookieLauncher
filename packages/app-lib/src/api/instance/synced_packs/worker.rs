@@ -13,7 +13,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use tokio::sync::{MutexGuard, oneshot};
+use tokio::sync::{MutexGuard, Notify, oneshot};
 use tokio::time::Instant;
 
 #[derive(Default)]
@@ -29,6 +29,7 @@ struct Queue {
 #[derive(Default)]
 pub(crate) struct PackSyncWorker {
     queue: Mutex<Queue>,
+    wake: Notify,
     pub(super) revision: AtomicU64,
 }
 
@@ -75,6 +76,7 @@ pub(crate) async fn flush(instance_id: &str) -> Result<(), Arc<crate::Error>> {
             .or_default()
             .push(sender);
     }
+    state.synced_options.packs.wake.notify_one();
     start(state);
     receiver
         .await
@@ -91,7 +93,14 @@ fn start(state: Arc<State>) {
     }
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let has_waiters =
+                !state.synced_options.packs.queue.lock().waiters.is_empty();
+            if !has_waiters {
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+                    _ = state.synced_options.packs.wake.notified() => {}
+                }
+            }
             let all = std::mem::take(
                 &mut state.synced_options.packs.queue.lock().all,
             );

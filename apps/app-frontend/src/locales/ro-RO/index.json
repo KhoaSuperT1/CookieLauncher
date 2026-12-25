@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "Vezi jurnalele"
   },
-  "app.ads-consent.accept": {
-    "message": "Acceptă tot"
-  },
-  "app.ads-consent.body": {
-    "message": "Anunțurile fac posibil Modrinth și finanțează plățile creatorilor. Partenerii noștri pot stoca sau accesa cookie-uri în aplicație pentru a personaliza reclamele și a măsura performanța."
-  },
-  "app.ads-consent.manage": {
-    "message": "Gestionează preferințele"
-  },
-  "app.ads-consent.reject": {
-    "message": "Refuză tot"
-  },
-  "app.ads-consent.title": {
-    "message": "Confidențialitatea ta și modul în care anunțurile susțin Modrinth"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Afișează instanțele bibliotecii într-un layout compact."
   },
@@ -223,15 +208,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "Pornire și navigare"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "Utilizați aceste setări de comportament pretutindeni unde sunteți conectat. Dezactivați această opțiune pentru a păstra setări separate pe acest dispozitiv."
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Conectează-te la un cont Modrinth pentru a sincroniza setările."
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "Sincronizați comportamentul între dispozitive"
   },
   "app.browse.add-servers-to-instance": {
     "message": "Adaugă server la instanță"
@@ -451,15 +427,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "Bară laterală"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "Utilizează aceste setări ale funcțiilor oriunde ești conectat. Dezactivează această opțiune pentru a păstra setări separate pe acest dispozitiv."
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "Conectează-te la un cont Modrinth pentru a sincroniza setările."
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "Funcții de sincronizare între dispozitive"
   },
   "app.home.jump-back-in.actions.label": {
     "message": "Acțiuni în instanță"
@@ -713,9 +680,6 @@
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "Dacă revocați accesul lui {username} la acest exemplu partajat, va trebui să îl invitați din nou înainte de a primi actualizări."
   },
-  "app.instance.share.sign-in.button": {
-    "message": "Conectează-te"
-  },
   "app.instance.share.unable-to-connect.description": {
     "message": "Serviciul de instanțe partajate nu este accesibil momentan, vă rugăm să încercați din nou mai târziu"
   },
@@ -796,27 +760,6 @@
   },
   "app.settings.tabs.privacy": {
     "message": "Confidențialitate"
-  },
-  "app.update-popup.body.download-complete": {
-    "message": "Aplicația Modrinth v{version} a terminat descărcarea. Reîncărcați pentru a actualiza acum sau automat când închideți aplicația Modrinth."
-  },
-  "app.update-popup.body.linux": {
-    "message": "Aplicația Modrinth v{version} este disponibil. Utilizați managerul de pachete pentru a actualiza pentru cele mai recente funcții și remedieri!"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Aplicația Modrinth v{version} este disponibil acum! Deoarece sunteți într-o rețea cu contorizare, nu am descărcat-o automat."
-  },
-  "app.update-popup.changelog": {
-    "message": "Jurnalul modificărilor"
-  },
-  "app.update-popup.download": {
-    "message": "Descărcați ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "Descărcare finalizată"
-  },
-  "app.update-popup.title": {
-    "message": "Actualizare disponibilă"
   },
   "app.update.complete-toast.text": {
     "message": "Apasă aici pentru a vedea istoricul de modificări."

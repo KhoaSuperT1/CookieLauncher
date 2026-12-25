@@ -1,6 +1,15 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.1`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.2`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.2
+
+- **Dual-Mode Edition Selector (`/`):** Choose between **Java Edition** (`/java/*`) and **Bedrock Edition** (`/bedrock/*`) from a unified launcher shell with warm dark Cookie theming and lazy Java backend initialization (`window-controls.vue` and `App.vue` avoid blocking on `theseus::State::get()` until `/java` is entered).
+- **Pure Rust `packages/bedrock-core` engine:** Isolated `bedrock.db` SQLite WAL database under `%APPDATA%\CookieLauncher\bedrock\`, WinRT `PackageManager` registration/unregistration (`PreserveApplicationData`) & launch polling, Developer Mode detection, and `BedrockPackageBackend` trait abstraction with GDK `1.21.120+` `.msixvc` detection guard (`GDK_FORMAT_PENDING`).
+- **Resumable WU SOAP streaming downloader & extractor:** Targets `client.asmx/secured` (`GetExtendedUpdateInfo2`), filters out `.blockmap` and encrypted `.eappx`/`.eappxbundle`/`.emsix`/`.emsixbundle` URLs, verifies `<FileDigest>` SHA-1/SHA-256 incrementally, supports HTTP `Range` resume with strict `Content-Range` checks, rejects HTML/JSON/XML payloads, uses zero-DOM streaming `versions.json.min` parsing, honors `keep_downloaded_packages`, and applies Windows long-path (`\\?\`) support.
+- **`com.mojang` isolation, backups & recovery:** Process-lock guards, reparse/junction detection with BedrockLauncher migration guidance, streaming `.zip` backup/restore (including restoring backups of deleted installations directly to live `com.mojang`), atomic directory swap with `sync_data`, throttled progress reporting, boot orphan temp sweeping across default/custom/live-parent directories (preserving `.rollback-*` and `downloads/*.part`), and fail-closed WinRT registration checks on version removal.
+- **Bedrock Edition Vue 3 UI:** Play, Installations, Versions, and Settings views under `.bedrock-theme` with `bedrock_` typed IPC isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`, native directory picker (`bedrockPickDirectory`), honest unconfirmed-launch warnings, accurate backup restore notes, and `uwp_query_warning` display.
+- **Version bumped** to `1.2.0` in `apps/app/Cargo.toml` and `apps/app-frontend/package.json`.
 
 ## What's New in v1.1
 

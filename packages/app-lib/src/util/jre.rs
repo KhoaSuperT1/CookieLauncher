@@ -1,9 +1,12 @@
 use super::io;
 use crate::state::JavaVersion;
+use dashmap::DashMap;
 use futures::prelude::*;
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::LazyLock;
+use std::time::UNIX_EPOCH;
 use std::{collections::HashSet, path::Path};
 use tokio::task::JoinError;
 
@@ -231,6 +234,35 @@ pub const JAVA_BIN: &str = if cfg!(target_os = "windows") {
 
 const MAX_JAVA_CHECK_STDERR_CHARS: usize = 500;
 
+static JAVA_CHECK_CACHE: LazyLock<DashMap<PathBuf, (u64, u128, JavaVersion)>> =
+    LazyLock::new(DashMap::new);
+
+fn parse_release_file(contents: &str) -> Option<(u32, String)> {
+    let mut java_version = None;
+    let mut os_arch = None;
+
+    for line in contents.lines() {
+        let Some((key, raw_value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = raw_value.trim().trim_matches('"');
+        match key {
+            "JAVA_VERSION" => java_version = Some(value),
+            "OS_ARCH" => os_arch = Some(value),
+            _ => {}
+        }
+    }
+
+    let version = extract_java_version(java_version?).ok()?;
+    let arch = match os_arch?.to_ascii_lowercase().as_str() {
+        "amd64" | "x86_64" => "amd64".to_string(),
+        "aarch64" | "arm64" => "aarch64".to_string(),
+        other => other.to_string(),
+    };
+    Some((version, arch))
+}
+
 // For each example filepath in 'paths', perform check_java_at_filepath, checking each one concurrently
 // and returning a JavaVersion for every valid path that points to a java bin
 #[tracing::instrument]
@@ -267,19 +299,56 @@ pub async fn check_java_at_filepath(path: &Path) -> crate::Result<JavaVersion> {
         path
     };
 
-    if !java.exists() {
-        return Err(JREError::NoExecutable(java).into());
-    };
+    let metadata = tokio::fs::metadata(&java)
+        .await
+        .map_err(|_| JREError::NoExecutable(java.clone()))?;
+    let len = metadata.len();
+    let modified_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+
+    if modified_nanos != 0
+        && let Some(cached) = JAVA_CHECK_CACHE.get(&java)
+        && cached.0 == len
+        && cached.1 == modified_nanos
+    {
+        return Ok(cached.2.clone());
+    }
+
+    if let Some(java_home) = java.parent().and_then(Path::parent)
+        && let Ok(release_contents) =
+            tokio::fs::read_to_string(java_home.join("release")).await
+        && let Some((parsed_version, architecture)) =
+            parse_release_file(&release_contents)
+    {
+        let resolved = JavaVersion {
+            parsed_version,
+            path: java.to_string_lossy().to_string(),
+            version: parsed_version.to_string(),
+            architecture,
+        };
+        if modified_nanos != 0 {
+            JAVA_CHECK_CACHE
+                .insert(java, (len, modified_nanos, resolved.clone()));
+        }
+        return Ok(resolved);
+    }
 
     let (_temp, file_path) =
         get_resource_file!(env "JAVA_JARS_DIR" / "theseus.jar")?;
 
-    let output = Command::new(&java)
-        .arg("-cp")
-        .arg(file_path)
-        .arg("com.modrinth.theseus.JavaInfo")
-        .env_remove("_JAVA_OPTIONS")
-        .output()?;
+    let java_for_cmd = java.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(&java_for_cmd)
+            .arg("-cp")
+            .arg(file_path)
+            .arg("com.modrinth.theseus.JavaInfo")
+            .env_remove("_JAVA_OPTIONS")
+            .output()
+    })
+    .await??;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
 
@@ -298,18 +367,21 @@ pub async fn check_java_at_filepath(path: &Path) -> crate::Result<JavaVersion> {
         }
     }
 
-    // Extract version info from it
     if let Some(arch) = java_arch
         && let Some(version) = java_version
     {
         if let Ok(version) = extract_java_version(version) {
-            let path = java.to_string_lossy().to_string();
-            return Ok(JavaVersion {
+            let resolved = JavaVersion {
                 parsed_version: version,
-                path,
+                path: java.to_string_lossy().to_string(),
                 version: version.to_string(),
                 architecture: arch.to_string(),
-            });
+            };
+            if modified_nanos != 0 {
+                JAVA_CHECK_CACHE
+                    .insert(java, (len, modified_nanos, resolved.clone()));
+            }
+            return Ok(resolved);
         }
 
         return Err(JREError::InvalidJREVersion(version.to_owned()).into());
@@ -373,4 +445,36 @@ pub enum JREError {
 
     #[error("No stored tag for Minecraft version {0}")]
     NoMinecraftVersionFound(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_release_file;
+
+    #[test]
+    fn parses_release_file_versions_and_normalizes_arch() {
+        assert_eq!(
+            parse_release_file(
+                "JAVA_VERSION=\"1.8.0_402\"\nOS_ARCH=\"amd64\"\n"
+            ),
+            Some((8, "amd64".to_string()))
+        );
+        assert_eq!(
+            parse_release_file(
+                "JAVA_VERSION=\"17.0.12\"\nOS_ARCH=\"x86_64\"\n"
+            ),
+            Some((17, "amd64".to_string()))
+        );
+        assert_eq!(
+            parse_release_file("JAVA_VERSION=\"21.0.5\"\nOS_ARCH=\"arm64\"\n"),
+            Some((21, "aarch64".to_string()))
+        );
+        assert_eq!(
+            parse_release_file(
+                "JAVA_VERSION=\"25.0.1\"\nOS_ARCH=\"aarch64\"\n"
+            ),
+            Some((25, "aarch64".to_string()))
+        );
+        assert_eq!(parse_release_file("JAVA_VERSION=\"21.0.5\"\n"), None);
+    }
 }

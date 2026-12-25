@@ -88,8 +88,21 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalReturn {
 	let resizeObserver: ResizeObserver | null = null
 	let themeObserver: MutationObserver | null = null
 	let wheelHandler: ((e: WheelEvent) => void) | null = null
+	let scrollRafId: number | null = null
+	let scrollTimeoutId: ReturnType<typeof setTimeout> | null = null
 	let hasWritten = false
 	const pendingWrites: Array<{ data: string; newline: boolean }> = []
+
+	const clearPendingScroll = () => {
+		if (scrollRafId !== null) {
+			cancelAnimationFrame(scrollRafId)
+			scrollRafId = null
+		}
+		if (scrollTimeoutId !== null) {
+			clearTimeout(scrollTimeoutId)
+			scrollTimeoutId = null
+		}
+	}
 
 	const write = (data: string) => {
 		if (terminal.value) {
@@ -136,14 +149,16 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalReturn {
 	const scrollToBottom = () => {
 		terminal.value?.scrollToBottom()
 		isAtBottom.value = true
+		clearPendingScroll()
 
-		// dont even ask, shit is broken as hell
-		// scrollToBottom is unreliable so we have to spam it to make sure it actually goes to the bottom
-		let calls = 0
-		const interval = setInterval(() => {
+		scrollRafId = requestAnimationFrame(() => {
+			scrollRafId = null
 			terminal.value?.scrollToBottom()
-			if (++calls >= 10) clearInterval(interval)
-		}, 25)
+		})
+		scrollTimeoutId = setTimeout(() => {
+			scrollTimeoutId = null
+			terminal.value?.scrollToBottom()
+		}, 50)
 	}
 
 	const checkIfAtBottom = () => {
@@ -167,7 +182,7 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalReturn {
 
 		const term = new Terminal({
 			disableStdin: true,
-			scrollback: options.scrollback ?? Infinity,
+			scrollback: options.scrollback ?? 25_000,
 			convertEol: true,
 			smoothScrollDuration: 125,
 			fontFamily: 'monospace',
@@ -243,7 +258,28 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalReturn {
 		})
 		resizeObserver.observe(container)
 
+		const getThemeClassKey = (classList: DOMTokenList): string => {
+			const classes: string[] = []
+			for (const name of classList) {
+				if (name !== 'game-running-hibernated') {
+					classes.push(name)
+				}
+			}
+			classes.sort()
+			return classes.join(' ')
+		}
+
+		let lastDataTheme = document.documentElement.getAttribute('data-theme')
+		let lastThemeClass = getThemeClassKey(document.documentElement.classList)
+
 		themeObserver = new MutationObserver(() => {
+			const nextDataTheme = document.documentElement.getAttribute('data-theme')
+			const nextThemeClass = getThemeClassKey(document.documentElement.classList)
+			if (nextDataTheme === lastDataTheme && nextThemeClass === lastThemeClass) {
+				return
+			}
+			lastDataTheme = nextDataTheme
+			lastThemeClass = nextThemeClass
 			term.options.theme = buildTerminalTheme()
 		})
 		themeObserver.observe(document.documentElement, {
@@ -255,6 +291,7 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalReturn {
 	})
 
 	onBeforeUnmount(() => {
+		clearPendingScroll()
 		if (wheelHandler && options.container.value) {
 			options.container.value.removeEventListener('wheel', wheelHandler)
 			wheelHandler = null

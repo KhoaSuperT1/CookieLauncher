@@ -128,21 +128,6 @@
   "app.action-bar.view-logs": {
     "message": "ログを表示"
   },
-  "app.ads-consent.accept": {
-    "message": "すべて受け入れる"
-  },
-  "app.ads-consent.body": {
-    "message": "Modrinthは広告収益によって運営され、クリエイターへの報酬もその収益から支払われています。当社のパートナーは、広告のパーソナライズや効果測定のために、アプリ内でCookieを保存・利用する場合があります。"
-  },
-  "app.ads-consent.manage": {
-    "message": "設定の管理"
-  },
-  "app.ads-consent.reject": {
-    "message": "すべて拒否する"
-  },
-  "app.ads-consent.title": {
-    "message": "プライバシーと広告がModrinthを支える仕組み"
-  },
   "app.appearance-settings.compact-mode.description": {
     "message": "ライブラリをコンパクトに表示します。"
   },
@@ -226,15 +211,6 @@
   },
   "app.behavior-settings.startup-and-navigation.title": {
     "message": "起動とナビゲーション"
-  },
-  "app.behavior-settings.sync-across-devices.description": {
-    "message": "ログイン中のすべての端末で同じ設定を使用します。オフにすると、端末ごとに個別の設定を使用できます。"
-  },
-  "app.behavior-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "設定を同期するには、Modrinthアカウントにログインしてください。"
-  },
-  "app.behavior-settings.sync-across-devices.title": {
-    "message": "端末間での設定の同期"
   },
   "app.browse.add-servers-to-instance": {
     "message": "インスタンスにサーバーを追加中"
@@ -484,15 +460,6 @@
   },
   "app.features-settings.sidebar.title": {
     "message": "サイドバー"
-  },
-  "app.features-settings.sync-across-devices.description": {
-    "message": "サインインされているすべてのデバイスでこれらの機能はすべて共有されます。デバイスごとに設定した場合はこの機能をオフにしてください。"
-  },
-  "app.features-settings.sync-across-devices.signed-out-tooltip": {
-    "message": "設定を同期するには、Modrinthアカウントにログインしてください。"
-  },
-  "app.features-settings.sync-across-devices.title": {
-    "message": "デバイス間での同期機能を同期する"
   },
   "app.file-download.canceling": {
     "message": "ダウンロードをキャンセル中…"
@@ -853,9 +820,6 @@
   },
   "app.instance.share.remove-user-modal.warning-body": {
     "message": "もし{username}のアクセス権を取り消した場合、彼らが再びアップデートを受け取れるようにするには、もう一度招待し直す必要があります。"
-  },
-  "app.instance.share.sign-in.button": {
-    "message": "サインイン"
   },
   "app.instance.share.unable-to-connect.description": {
     "message": "共有インスタンスは現在ご利用いただけません。しばらくしてからもう一度お試しください"
@@ -1541,38 +1505,17 @@
   "app.modal.update-to-play.update-required-description": {
     "message": "<name>{name}</name>をプレイするには、アップデートが必要です。ゲームを起動するには、最新バージョンにアップデートしてください。"
   },
-  "app.nav.add-account": {
-    "message": "アカウントを追加"
-  },
   "app.nav.create-new-instance": {
     "message": "新しいインスタンスを作成"
   },
   "app.nav.home": {
     "message": "ホーム"
   },
-  "app.nav.loading-profile": {
-    "message": "プロフィールを読み込み中…"
-  },
-  "app.nav.modrinth-account": {
-    "message": "Modrinthアカウント"
-  },
-  "app.nav.modrinth-hosting": {
-    "message": "Modrinth Hosting"
-  },
-  "app.nav.remove-account": {
-    "message": "アカウントを削除"
-  },
   "app.nav.screenshots": {
     "message": "スクリーンショット"
   },
-  "app.nav.sign-in-to-modrinth-account": {
-    "message": "Modrinthへサインイン"
-  },
   "app.nav.upgrade-to-modrinth-plus": {
     "message": "Modrinth+にアップグレード"
-  },
-  "app.nav.view-profile": {
-    "message": "プロフィールを表示"
   },
   "app.navigation.go-back": {
     "message": "戻る"
@@ -2900,35 +2843,11 @@
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
-  "app.settings.privacy.ads-consent.intro": {
-    "message": "Modrinthは広告収益によって運営され、クリエイターへの報酬もその収益から支払われています。当社のパートナーは、広告のパーソナライズや効果測定のために、アプリ内でCookieを保存・利用する場合があります。この機能は下のボタンから個別に拒否や許可または変更することができます。"
-  },
   "app.settings.privacy.discord-rich-presence.description": {
     "message": "Discordの現在のプレイ中に Modrinth App を表示します。これはModによってインスタンスに追加されるRich Presenceには影響しません。適用にはアプリの再起動が必要です。"
   },
   "app.settings.privacy.discord-rich-presence.title": {
     "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.telemetry.description": {
-    "message": "Modrinthは、アプリの改善に役立つように、どの機能が使用されるかなどの分析データと使用状況データを収集します。 このデータは、お客様の名前、メールアドレス、Modrinthアカウントにリンクされていません。 このオプションを無効にすると、オプトアウトし、データは収集されなくなります。"
-  },
-  "app.settings.privacy.telemetry.enable.title": {
-    "message": "データ収集を許可"
-  },
-  "app.settings.privacy.telemetry.installation-id.description": {
-    "message": "インストール ID は、Modrinth アプリのこのコピーに対してランダムに生成された識別子です。名前、メールアドレス、またはアカウントにリンクされていません。"
-  },
-  "app.settings.privacy.telemetry.installation-id.title": {
-    "message": "インストール ID"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id": {
-    "message": "インストールIDをリセット"
-  },
-  "app.settings.privacy.telemetry.reset-installation-id.success.title": {
-    "message": "インストールIDのリセット"
-  },
-  "app.settings.privacy.telemetry.title": {
-    "message": "テレメトリ"
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "インストールがキューに入っている間または実行中に、「詳細を確認」アクションを表示します。失敗または中断されたインストールでは、常に利用できます。"
@@ -3761,30 +3680,6 @@
   "app.synced-packs.resource-packs.title": {
     "message": "同期されたリソースパック"
   },
-  "app.update-popup.body.download-complete": {
-    "message": "Modrinth App v{version} のダウンロードが完了しました。今すぐ更新するには再読み込みするか、Modrinth Appを閉じる際に自動更新されます。"
-  },
-  "app.update-popup.body.linux": {
-    "message": "Modrinth App v{version} が利用可能です。最新の機能と修正プログラムを入手するには、パッケージマネージャーを使用して更新してください！"
-  },
-  "app.update-popup.body.metered": {
-    "message": "Modrinth App v{version} が利用可能になりました！お使いのネットワークが従量制のため、自動ダウンロードは行っておりません。"
-  },
-  "app.update-popup.changelog": {
-    "message": "更新履歴"
-  },
-  "app.update-popup.download": {
-    "message": "ダウンロード ({size})"
-  },
-  "app.update-popup.download-complete": {
-    "message": "ダウンロード完了"
-  },
-  "app.update-popup.reload": {
-    "message": "再読み込みして更新"
-  },
-  "app.update-popup.title": {
-    "message": "アップデートが利用可能です"
-  },
   "app.update.complete-toast.text": {
     "message": "クリックすると更新履歴を表示できます。"
   },
@@ -3800,9 +3695,6 @@
   "app.welcome-screen.create-instance": {
     "message": "インスタンスを作成"
   },
-  "app.welcome-screen.description": {
-    "message": "プレイする準備はできましたか？"
-  },
   "app.welcome-screen.import-from-launcher": {
     "message": "ランチャーからインポート"
   },
@@ -3811,9 +3703,6 @@
   },
   "app.welcome-screen.quick-create-hint": {
     "message": "<shortcut>N</shortcut>を押してインスタンスをクイック作成"
-  },
-  "app.welcome-screen.title": {
-    "message": "Modrinthへようこそ"
   },
   "app.world.server-modal.placeholder-address": {
     "message": "example.modrinth.gg"
@@ -4649,9 +4538,6 @@
   "onboarding-checklist.login-minecraft": {
     "message": "Minecraftにサインイン"
   },
-  "onboarding-checklist.login-modrinth": {
-    "message": "Modrinthへサインイン"
-  },
   "onboarding-checklist.title": {
     "message": "はじめる"
   },
@@ -4678,9 +4564,6 @@
   },
   "search.filter.locked.server-environment.title": {
     "message": "サーバーインスタンスにはクライアント側Modのみ追加可能"
-  },
-  "settings.sidebar.label.account": {
-    "message": "アカウント"
   },
   "settings.sidebar.label.display": {
     "message": "ディスプレイ"

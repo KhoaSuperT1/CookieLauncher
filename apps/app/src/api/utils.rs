@@ -2,14 +2,11 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, Runtime};
 use tauri_plugin_opener::OpenerExt;
 use theseus::{
-    emit_warning, handler,
+    handler,
     prelude::{CommandPayload, DirectoryInfo, app_db_backup_dir},
 };
 
 use crate::api::Result;
-use crate::api::oauth_utils::auth_code_reply::{
-    normalize_deep_link_command, parse_auth_deeplink, submit_deeplink,
-};
 use dashmap::DashMap;
 use std::path::{Path, PathBuf};
 use theseus::prelude::canonicalize;
@@ -263,9 +260,6 @@ pub async fn get_opening_command() -> Result<Option<CommandPayload>> {
 // We hijack the deep link library (which also contains functionality for instance-checking)
 pub async fn handle_command(command: String) -> Result<()> {
     let command = normalize_deep_link_command(&command);
-    if accept_auth_deeplink(&command).await {
-        return Ok(());
-    }
 
     tracing::info!("handle command: {command}");
     Ok(theseus::handler::parse_and_emit_command(&command).await?)
@@ -273,27 +267,24 @@ pub async fn handle_command(command: String) -> Result<()> {
 
 async fn opening_command(command: &str) -> Result<Option<CommandPayload>> {
     let command = normalize_deep_link_command(command);
-    if accept_auth_deeplink(&command).await {
-        return Ok(None);
-    }
 
     tracing::info!("opening command {command}");
     Ok(Some(handler::parse_command(&command).await?))
 }
 
-async fn accept_auth_deeplink(command: &str) -> bool {
-    let Some((code, nonce)) = parse_auth_deeplink(command) else {
-        return false;
-    };
-
-    tracing::info!("Handling Modrinth auth deep link");
-    if !submit_deeplink(code, &nonce) {
-        const MESSAGE: &str = "Couldn't finish signing in. Please try again.";
-        if let Err(error) = emit_warning(MESSAGE).await {
-            tracing::error!("{MESSAGE} ({error})");
-        }
+fn normalize_deep_link_command(command: &str) -> String {
+    let trimmed = command.trim();
+    if let Ok(urls) = serde_json::from_str::<Vec<String>>(trimmed)
+        && let Some(url) = urls.into_iter().next()
+    {
+        return url;
     }
-    true
+
+    if let Ok(url) = serde_json::from_str::<String>(trimmed) {
+        return url;
+    }
+
+    trimmed.to_string()
 }
 
 // Remove when (and if) https://github.com/tauri-apps/tauri/issues/12022 is implemented

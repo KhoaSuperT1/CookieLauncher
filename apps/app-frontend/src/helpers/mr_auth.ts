@@ -1,10 +1,3 @@
-/**
- * All theseus API calls return serialized values (both return values and errors);
- * So, for example, addDefaultInstance creates a blank instance object, where the Rust struct is serialized,
- *  and deserialized into a usable JS object.
- */
-import { invoke } from '@tauri-apps/api/core'
-
 export type ModrinthCredentials = {
 	session: string
 	expires: string
@@ -16,42 +9,40 @@ export type ModrinthAuthFlow = 'sign-in' | 'sign-up'
 
 export type ModrinthSessionValidationResult = 'valid' | 'invalid' | 'unknown'
 
-export async function login(
-	flow: ModrinthAuthFlow = 'sign-in',
-	addAccount = false,
-): Promise<ModrinthCredentials> {
-	return await invoke('plugin:mr-auth|modrinth_login', { flow, addAccount })
+export function login(
+	_flow: ModrinthAuthFlow = 'sign-in',
+	_addAccount = false,
+): Promise<ModrinthCredentials | null> {
+	return Promise.resolve(null)
 }
 
-export async function logout(): Promise<void> {
-	return await invoke('plugin:mr-auth|logout')
+export function logout(): Promise<void> {
+	return Promise.resolve()
 }
 
-export async function get(): Promise<ModrinthCredentials | null> {
-	return await invoke('plugin:mr-auth|get')
+export function get(): Promise<ModrinthCredentials | null> {
+	return Promise.resolve(null)
 }
 
-export async function getAll(): Promise<ModrinthCredentials[]> {
-	return await invoke('plugin:mr-auth|get_all')
+export function getAll(): Promise<ModrinthCredentials[]> {
+	return Promise.resolve([])
 }
 
-export async function setActive(userId: string): Promise<void> {
-	return await invoke('plugin:mr-auth|set_active', { userId })
+export function setActive(_userId: string): Promise<void> {
+	return Promise.resolve()
 }
 
-export async function removeUser(
-	userId: string,
-	initialSessionValidationFailed = false,
+export function removeUser(
+	_userId: string,
+	_initialSessionValidationFailed = false,
 ): Promise<void> {
-	return await invoke('plugin:mr-auth|remove_account', { userId, initialSessionValidationFailed })
+	return Promise.resolve()
 }
 
-export async function cancelLogin(): Promise<void> {
-	return await invoke('plugin:mr-auth|cancel_modrinth_login')
+export function cancelLogin(): Promise<void> {
+	return Promise.resolve()
 }
 
-export async function reportSessionValidation(
-	result: ModrinthSessionValidationResult,
-): Promise<void> {
-	return await invoke('plugin:mr-auth|report_session_validation', { result })
+export function reportSessionValidation(_result: ModrinthSessionValidationResult): Promise<void> {
+	return Promise.resolve()
 }

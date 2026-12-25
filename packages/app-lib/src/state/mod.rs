@@ -188,6 +188,7 @@ impl State {
             interval.set_missed_tick_behavior(
                 tokio::time::MissedTickBehavior::Skip,
             );
+            interval.tick().await;
             loop {
                 interval.tick().await;
                 if let Err(error) =
@@ -212,6 +213,9 @@ impl State {
         });
 
         tokio::task::spawn(async move {
+            let _ = sqlx::query("DELETE FROM modrinth_users")
+                .execute(&state.pool)
+                .await;
             crate::api::instance::start_game_locale_indexer(Arc::clone(state));
             instances::watcher::watch_instances_init(
                 &state.file_watcher,
@@ -256,26 +260,11 @@ impl State {
                 ),
                 refresh_all_instances(state),
                 Settings::migrate(&state.pool),
-                ModrinthCredentials::refresh_all(
-                    &state.pool,
-                    &state.fetch_semaphore,
-                ),
             );
 
             if let Err(e) = res {
                 tracing::error!("Error running discord RPC: {e}");
             }
-
-            let _ = state
-                .presence
-                .friends_socket
-                .connect(
-                    &state.pool,
-                    &state.api_semaphore,
-                    &state.process_manager,
-                )
-                .await;
-            let _ = FriendsSocket::socket_loop(Arc::clone(state)).await;
         });
 
         Ok(())

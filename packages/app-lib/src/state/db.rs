@@ -55,17 +55,21 @@ async fn open_app_db_pool(db_path: &Path) -> crate::Result<Pool<Sqlite>> {
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
         .pragma("temp_store", "MEMORY")
-        .pragma("cache_size", "-16000")
+        .pragma("cache_size", "-4000")
         .optimize_on_close(true, None)
         .create_if_missing(true);
 
     Ok(SqlitePoolOptions::new()
-        .max_connections(10)
+        .max_connections(6)
         .min_connections(1)
         .acquire_timeout(Duration::from_secs(30))
-        .idle_timeout(Duration::from_secs(120))
+        .idle_timeout(Duration::from_secs(60))
         .connect_with(conn_options)
         .await?)
+}
+
+pub(crate) async fn shrink_memory(pool: &sqlx::SqlitePool) {
+    let _ = sqlx::query("PRAGMA shrink_memory").execute(pool).await;
 }
 
 async fn record_current_app_version(pool: &Pool<Sqlite>) -> crate::Result<()> {
@@ -163,7 +167,7 @@ mod tests {
         assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
         assert_eq!(synchronous, 1);
         assert_eq!(temp_store, 2);
-        assert_eq!(cache_size, -16000);
+        assert_eq!(cache_size, -4000);
 
         Ok(())
     }

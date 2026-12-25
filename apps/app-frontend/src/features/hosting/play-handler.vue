@@ -1,5 +1,4 @@
 <template>
-	<ModrinthAccountRequiredModal ref="accountModal" :request-auth="requestAuth" />
 	<SharedInstanceInstallModal ref="installModal" />
 	<ContentDiffModal
 		ref="updateModal"
@@ -16,23 +15,19 @@
 
 <script setup lang="ts">
 import { DownloadIcon } from '@modrinth/assets'
-import { ContentDiffModal, defineMessages, injectAuth, useVIntl } from '@modrinth/ui'
+import { ContentDiffModal, defineMessages, useVIntl } from '@modrinth/ui'
 import { computed, ref } from 'vue'
 
-import ModrinthAccountRequiredModal from '@/components/ui/modal/ModrinthAccountRequiredModal.vue'
 import SharedInstanceInstallModal from '@/components/ui/shared-instances/shared-instance-install-modal/index.vue'
-import { get as getCredentials, type ModrinthAuthFlow } from '@/helpers/mr_auth'
 
 import { type ServerPlayModals, useServerPlay } from './use-server-play'
 
-const auth = injectAuth()
 const { formatMessage } = useVIntl()
-const accountModal = ref<InstanceType<typeof ModrinthAccountRequiredModal>>()
 const installModal = ref<InstanceType<typeof SharedInstanceInstallModal>>()
 const updateModal = ref<InstanceType<typeof ContentDiffModal>>()
 
 const modals = computed<ServerPlayModals>(() => ({
-	showAccountRequired: () => accountModal.value?.show(),
+	showAccountRequired: () => Promise.resolve(false),
 	showInstallPreview: (preview, confirm) => installModal.value?.show(preview, confirm),
 	showUpdatePreview: () => updateModal.value?.show(),
 	hideAll: () => {
@@ -42,11 +37,6 @@ const modals = computed<ServerPlayModals>(() => ({
 }))
 
 const { play, confirmUpdate, updateDiffs } = useServerPlay(modals)
-
-async function requestAuth(flow: ModrinthAuthFlow) {
-	await auth.requestSignIn('', flow, { showModal: false })
-	return !!(await getCredentials())
-}
 
 const messages = defineMessages({
 	update: { id: 'hosting.play.update-to-play', defaultMessage: 'Update to play' },
