@@ -151,7 +151,13 @@ pub async fn delete_installation(
     })?;
     let active_synced_matches: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM bedrock_settings
-         WHERE key = 'active_synced_installation_id' AND value = ?",
+         WHERE key IN (
+             'active_synced_uwp_installation_id',
+             'active_synced_gdk_installation_id',
+             'active_synced_preview_uwp_installation_id',
+             'active_synced_preview_gdk_installation_id',
+             'active_synced_installation_id'
+         ) AND value = ?",
     )
     .bind(&encoded_id)
     .fetch_one(&mut *tx)
@@ -209,7 +215,14 @@ pub async fn delete_installation(
         sqlx::query(
             "UPDATE bedrock_settings
              SET value = 'null', updated_at = ?
-             WHERE key IN ('default_installation_id', 'active_synced_installation_id') AND value = ?",
+             WHERE key IN (
+                 'default_installation_id',
+                 'active_synced_uwp_installation_id',
+                 'active_synced_gdk_installation_id',
+                 'active_synced_preview_uwp_installation_id',
+                 'active_synced_preview_gdk_installation_id',
+                 'active_synced_installation_id'
+             ) AND value = ?",
         )
         .bind(&now)
         .bind(&encoded_id)

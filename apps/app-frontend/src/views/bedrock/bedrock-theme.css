@@ -1,29 +1,50 @@
 .bedrock-theme {
-	--bedrock-bg: #141210;
-	--bedrock-surface: #1d1a17;
-	--bedrock-surface-elevated: #26221e;
-	--bedrock-border: #342e28;
+	--bedrock-bg: #120f0d;
+	--bedrock-sidebar: #1b1714;
+	--bedrock-header: #1b1714;
+	--bedrock-dock: #1b1714;
+	--bedrock-surface: #1b1714;
+	--bedrock-surface-soft: #211c18;
+	--bedrock-surface-elevated: #27211c;
+	--bedrock-border: #332b24;
+	--bedrock-border-strong: #453a30;
 	--bedrock-text-primary: #faf5ef;
-	--bedrock-text-secondary: #b8aba0;
-	--bedrock-accent: #22c55e;
-	--bedrock-accent-hover: #34d399;
-	--bedrock-accent-soft: rgba(34, 197, 94, 0.16);
-	--bedrock-gold: #f59e0b;
-	--bedrock-gold-soft: rgba(245, 158, 11, 0.16);
-	--bedrock-danger: #ef4444;
-	--bedrock-warning: #f59e0b;
-	--bedrock-danger-soft: rgba(239, 68, 68, 0.14);
-	--bedrock-warning-soft: rgba(245, 158, 11, 0.14);
+	--bedrock-text-default: #e6ddd2;
+	--bedrock-text-secondary: #b0a395;
+	--bedrock-brand: #f59e0b;
+	--bedrock-brand-hover: #fbbf24;
+	--bedrock-brand-active: #d97706;
+	--bedrock-brand-soft: rgba(245, 158, 11, 0.16);
+	--bedrock-brand-border: rgba(245, 158, 11, 0.34);
+	--bedrock-brand-contrast: #120f0d;
+	--bedrock-slate-soft: rgba(148, 163, 184, 0.14);
+	--bedrock-slate-border: rgba(148, 163, 184, 0.28);
+	--bedrock-slate-text: #cbd5e1;
+	--bedrock-danger: #b91c1c;
+	--bedrock-danger-hover: #dc2626;
+	--bedrock-danger-soft: rgba(185, 28, 28, 0.2);
+	--bedrock-danger-border: rgba(220, 38, 38, 0.42);
+	--bedrock-danger-text: #fca5a5;
+	--bedrock-shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.55);
+	--bedrock-shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
 	background-color: var(--bedrock-bg);
 	color: var(--bedrock-text-primary);
 	font-family: var(--font-standard, 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif);
+	color-scheme: dark;
+}
+
+.bedrock-theme *,
+.bedrock-theme *::before,
+.bedrock-theme *::after {
+	box-sizing: border-box;
 }
 
 .bedrock-theme button:focus-visible,
 .bedrock-theme a:focus-visible,
 .bedrock-theme input:focus-visible,
-.bedrock-theme select:focus-visible {
-	outline: 2px solid var(--bedrock-accent);
+.bedrock-theme select:focus-visible,
+.bedrock-theme [tabindex]:focus-visible {
+	outline: 2px solid var(--bedrock-brand-hover);
 	outline-offset: 2px;
 }
 
@@ -43,122 +64,321 @@
 	border-radius: 10px;
 	border: 1px solid var(--bedrock-border);
 	background-color: var(--bedrock-surface-elevated);
-	color: var(--bedrock-text-primary);
-	font-size: 0.875rem;
+	color: var(--bedrock-text-default);
+	font-size: 0.84rem;
 	font-weight: 600;
+	line-height: 1;
 	cursor: pointer;
 	transition:
-		background-color 0.15s ease,
-		border-color 0.15s ease,
-		color 0.15s ease,
-		opacity 0.15s ease;
+		background-color 160ms ease,
+		border-color 160ms ease,
+		color 160ms ease,
+		opacity 160ms ease;
 	text-decoration: none;
 	white-space: nowrap;
 }
 
 .bedrock-theme .bedrock-btn:hover:not(:disabled) {
-	border-color: #4a4037;
-	background-color: #2f2a24;
+	background-color: var(--bedrock-border);
+	border-color: var(--bedrock-border-strong);
+	color: var(--bedrock-text-primary);
+}
+
+.bedrock-theme .bedrock-btn:active:not(:disabled) {
+	background-color: var(--bedrock-border-strong);
 }
 
 .bedrock-theme .bedrock-btn:disabled {
-	opacity: 0.55;
+	opacity: 0.5;
 	cursor: not-allowed;
 }
 
 .bedrock-theme .bedrock-btn-primary {
-	background-color: var(--bedrock-accent);
-	border-color: var(--bedrock-accent);
-	color: #0b1910;
+	background-color: var(--bedrock-brand);
+	border-color: var(--bedrock-brand);
+	color: var(--bedrock-brand-contrast);
+	font-weight: 700;
 }
 
 .bedrock-theme .bedrock-btn-primary:hover:not(:disabled) {
-	background-color: var(--bedrock-accent-hover);
-	border-color: var(--bedrock-accent-hover);
+	background-color: var(--bedrock-brand-hover);
+	border-color: var(--bedrock-brand-hover);
+	color: var(--bedrock-brand-contrast);
+}
+
+.bedrock-theme .bedrock-btn-primary:active:not(:disabled) {
+	background-color: var(--bedrock-brand-active);
+	border-color: var(--bedrock-brand-active);
+	color: var(--bedrock-brand-contrast);
 }
 
 .bedrock-theme .bedrock-btn-danger {
-	background-color: var(--bedrock-danger-soft);
-	border-color: rgba(239, 68, 68, 0.36);
-	color: #fca5a5;
+	background-color: var(--bedrock-danger);
+	border-color: var(--bedrock-danger);
+	color: #ffffff;
 }
 
 .bedrock-theme .bedrock-btn-danger:hover:not(:disabled) {
-	background-color: rgba(239, 68, 68, 0.24);
-	border-color: var(--bedrock-danger);
-	color: #fee2e2;
+	background-color: var(--bedrock-danger-hover);
+	border-color: var(--bedrock-danger-hover);
+	color: #ffffff;
 }
 
 .bedrock-theme .bedrock-btn-warning {
-	background-color: var(--bedrock-warning-soft);
-	border-color: rgba(245, 158, 11, 0.4);
-	color: #fcd34d;
+	background-color: var(--bedrock-surface-elevated);
+	border-color: var(--bedrock-brand-border);
+	color: var(--bedrock-brand-hover);
 }
 
 .bedrock-theme .bedrock-btn-warning:hover:not(:disabled) {
-	background-color: rgba(245, 158, 11, 0.24);
-	border-color: var(--bedrock-warning);
-	color: #fef3c7;
+	background-color: var(--bedrock-brand-soft);
+	border-color: var(--bedrock-brand);
+	color: var(--bedrock-brand-hover);
+}
+
+.bedrock-theme .bedrock-btn-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+}
+
+.bedrock-theme .mc-play-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	min-width: 220px;
+	height: 48px;
+	padding: 0 1.5rem;
+	border: 1px solid var(--bedrock-brand);
+	border-radius: 12px;
+	background-color: var(--bedrock-brand);
+	color: var(--bedrock-brand-contrast);
+	font-size: 0.94rem;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	cursor: pointer;
+	user-select: none;
+	white-space: nowrap;
+	transition:
+		background-color 160ms ease,
+		border-color 160ms ease,
+		opacity 160ms ease;
+}
+
+.bedrock-theme .mc-play-btn:hover:not(:disabled) {
+	background-color: var(--bedrock-brand-hover);
+	border-color: var(--bedrock-brand-hover);
+}
+
+.bedrock-theme .mc-play-btn:active:not(:disabled) {
+	background-color: var(--bedrock-brand-active);
+	border-color: var(--bedrock-brand-active);
+}
+
+.bedrock-theme .mc-play-btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
 }
 
 .bedrock-theme .bedrock-input,
 .bedrock-theme .bedrock-select {
 	width: 100%;
 	min-height: 38px;
-	padding: 0 0.75rem;
+	padding: 0 0.8rem;
 	border-radius: 10px;
 	border: 1px solid var(--bedrock-border);
-	background-color: var(--bedrock-bg);
+	background-color: var(--bedrock-surface-elevated);
 	color: var(--bedrock-text-primary);
-	font-size: 0.875rem;
-	transition: border-color 0.15s ease;
+	font-size: 0.85rem;
+	transition:
+		border-color 160ms ease,
+		box-shadow 160ms ease,
+		background-color 160ms ease;
 }
 
 .bedrock-theme .bedrock-input::placeholder {
-	color: #7c7065;
+	color: var(--bedrock-text-secondary);
 }
 
 .bedrock-theme .bedrock-input:hover:not(:disabled),
 .bedrock-theme .bedrock-select:hover:not(:disabled) {
-	border-color: #4a4037;
+	border-color: var(--bedrock-border-strong);
 }
 
 .bedrock-theme .bedrock-input:focus-visible,
 .bedrock-theme .bedrock-select:focus-visible {
-	border-color: var(--bedrock-accent);
-	outline: 2px solid rgba(34, 197, 94, 0.35);
-	outline-offset: 1px;
+	border-color: var(--bedrock-brand);
+	box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35);
+	outline: none;
 }
 
 .bedrock-theme .bedrock-badge {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.35rem;
-	padding: 0.2rem 0.55rem;
-	border-radius: 999px;
-	font-size: 0.72rem;
-	font-weight: 700;
-	letter-spacing: 0.03em;
-	text-transform: uppercase;
+	gap: 0.32rem;
+	padding: 0.18rem 0.56rem;
+	border-radius: 9999px;
+	font-size: 0.7rem;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	line-height: 1.3;
 	background-color: var(--bedrock-surface-elevated);
 	border: 1px solid var(--bedrock-border);
-	color: var(--bedrock-text-secondary);
+	color: var(--bedrock-text-default);
+	white-space: nowrap;
 }
 
-.bedrock-theme .bedrock-badge-emerald {
-	background-color: var(--bedrock-accent-soft);
-	border-color: rgba(34, 197, 94, 0.35);
-	color: #86efac;
+.bedrock-theme .bedrock-badge-amber {
+	background-color: var(--bedrock-brand-soft);
+	border-color: var(--bedrock-brand-border);
+	color: var(--bedrock-brand-hover);
 }
 
-.bedrock-theme .bedrock-badge-gold {
-	background-color: var(--bedrock-gold-soft);
-	border-color: rgba(245, 158, 11, 0.38);
-	color: #fcd34d;
+.bedrock-theme .bedrock-badge-channel {
+	background-color: var(--bedrock-slate-soft);
+	border-color: var(--bedrock-slate-border);
+	color: var(--bedrock-slate-text);
 }
 
 .bedrock-theme .bedrock-badge-danger {
 	background-color: var(--bedrock-danger-soft);
-	border-color: rgba(239, 68, 68, 0.38);
-	color: #fca5a5;
+	border-color: var(--bedrock-danger-border);
+	color: var(--bedrock-danger-text);
+}
+
+.bedrock-theme .bedrock-filter-chip {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 30px;
+	padding: 0 12px;
+	border-radius: 9999px;
+	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface-elevated);
+	color: var(--bedrock-text-secondary);
+	font-size: 0.78rem;
+	font-weight: 600;
+	line-height: 1;
+	cursor: pointer;
+	white-space: nowrap;
+	transition:
+		background-color 150ms ease,
+		border-color 150ms ease,
+		color 150ms ease;
+}
+
+.bedrock-theme .bedrock-filter-chip:hover {
+	border-color: var(--bedrock-border-strong);
+	background-color: var(--bedrock-border);
+	color: var(--bedrock-text-primary);
+}
+
+.bedrock-theme .bedrock-filter-chip.is-active {
+	background-color: var(--bedrock-brand);
+	border-color: var(--bedrock-brand);
+	color: var(--bedrock-brand-contrast);
+	font-weight: 700;
+}
+
+.bedrock-theme .bedrock-switch {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	width: 42px;
+	height: 24px;
+	padding: 0;
+	border-radius: 9999px;
+	border: 1px solid var(--bedrock-border-strong);
+	background-color: var(--bedrock-border);
+	cursor: pointer;
+	flex-shrink: 0;
+	transition:
+		background-color 160ms ease,
+		border-color 160ms ease;
+}
+
+.bedrock-theme .bedrock-switch.is-checked {
+	background-color: var(--bedrock-brand);
+	border-color: var(--bedrock-brand);
+}
+
+.bedrock-theme .bedrock-switch-thumb {
+	width: 16px;
+	height: 16px;
+	border-radius: 9999px;
+	background-color: var(--bedrock-text-primary);
+	transform: translateX(3px);
+	transition:
+		transform 160ms ease,
+		background-color 160ms ease;
+}
+
+.bedrock-theme .bedrock-switch.is-checked .bedrock-switch-thumb {
+	background-color: var(--bedrock-brand-contrast);
+	transform: translateX(21px);
+}
+
+.bedrock-theme .bedrock-dot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 9999px;
+	flex-shrink: 0;
+}
+
+.bedrock-theme .bedrock-dot-amber {
+	background-color: var(--bedrock-brand);
+}
+
+.bedrock-theme .bedrock-dot-muted {
+	background-color: var(--bedrock-text-secondary);
+}
+
+.bedrock-theme .bedrock-spin {
+	animation: bedrock-spin 0.9s linear infinite;
+}
+
+@keyframes bedrock-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes bedrock-indeterminate {
+	0% {
+		transform: translateX(-100%);
+	}
+	100% {
+		transform: translateX(350%);
+	}
+}
+
+@keyframes bedrock-title-drop {
+	0% {
+		opacity: 0;
+		transform: translateY(-16px);
+	}
+	100% {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.bedrock-theme *,
+	.bedrock-theme *::before,
+	.bedrock-theme *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
 }

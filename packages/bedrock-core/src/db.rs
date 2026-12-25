@@ -22,10 +22,14 @@ const TEMP_DIR_PREFIXES: &[&str] = &[
 const LIVE_PARENT_TEMP_PREFIXES: &[&str] = &[".staging-", ".restoring-"];
 const ROLLBACK_PREFIX: &str = ".rollback-";
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 3;
 pub const LATEST_RELEASE_UUID: &str = "latest-release";
+pub const LATEST_PREVIEW_UUID: &str = "latest-preview";
+pub const LATEST_BETA_UUID: &str = "latest-beta";
 pub const DEFAULT_INSTALLATION_DIR: &str = "latest-release";
 const DEFAULT_INSTALLATION_NAME: &str = "Latest Release";
+const DEFAULT_PREVIEW_NAME: &str = "Latest Preview";
+const DEFAULT_BETA_NAME: &str = "Latest Beta";
 
 const DDL_SCHEMA_MIGRATIONS: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
@@ -43,13 +47,16 @@ const DDL_BEDROCK_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS bedrock_versions 
     version_name TEXT NOT NULL,
     update_id TEXT NOT NULL,
     revision_number INTEGER NOT NULL DEFAULT 1,
-    channel TEXT NOT NULL CHECK(channel = 'release'),
+    channel TEXT NOT NULL CHECK(channel IN ('release', 'beta', 'preview')),
     package_format TEXT NOT NULL CHECK(package_format IN ('uwp_appx', 'gdk_msixvc')),
     status TEXT NOT NULL CHECK(status IN ('remote', 'downloading', 'extracting', 'installed', 'failed')),
     install_dir TEXT,
     package_size_bytes INTEGER,
     installed_at TEXT,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    package_full_name TEXT,
+    gdk_urls_json TEXT,
+    architecture TEXT NOT NULL DEFAULT 'x64'
 )";
 
 const DDL_BEDROCK_INSTALLATIONS: &str = "CREATE TABLE IF NOT EXISTS bedrock_installations (
@@ -104,6 +111,10 @@ impl BedrockDb {
 
         if db_existed && current_version < i64::from(SCHEMA_VERSION) {
             backup_db_before_migration(paths, SCHEMA_VERSION).await?;
+        }
+
+        if db_existed && current_version > 0 && current_version < 3 {
+            migrate_bedrock_versions_to_v3(&db_path, current_version).await?;
         }
 
         let options = SqliteConnectOptions::new()
@@ -264,6 +275,180 @@ async fn read_current_schema_version(db_path: &PathBuf) -> Result<i64> {
     query_result
 }
 
+async fn migrate_bedrock_versions_to_v3(db_path: &Path, current_version: i64) -> Result<()> {
+    let options = SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(5));
+
+    let mut conn = SqliteConnection::connect_with(&options).await.map_err(|err| {
+        BedrockError::DbError(format!(
+            "Failed to open database '{}' for v3 migration: {err}",
+            db_path.display()
+        ))
+    })?;
+
+    let migration_result: Result<()> = async {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut conn)
+            .await?;
+
+        let tx_result: Result<()> = async {
+            sqlx::query("BEGIN").execute(&mut conn).await?;
+
+            let table_exists: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'bedrock_versions'",
+            )
+            .fetch_one(&mut conn)
+            .await?;
+
+            if table_exists > 0 {
+                let columns = sqlx::query("PRAGMA table_info(bedrock_versions)")
+                    .fetch_all(&mut conn)
+                    .await?;
+                let existing: std::collections::HashSet<String> = columns
+                    .iter()
+                    .filter_map(|row| sqlx::Row::try_get::<String, _>(row, "name").ok())
+                    .map(|name| name.to_ascii_lowercase())
+                    .collect();
+
+                for (column_name, ddl) in [
+                    (
+                        "package_full_name",
+                        "ALTER TABLE bedrock_versions ADD COLUMN package_full_name TEXT",
+                    ),
+                    (
+                        "gdk_urls_json",
+                        "ALTER TABLE bedrock_versions ADD COLUMN gdk_urls_json TEXT",
+                    ),
+                    (
+                        "architecture",
+                        "ALTER TABLE bedrock_versions ADD COLUMN architecture TEXT NOT NULL DEFAULT 'x64'",
+                    ),
+                ] {
+                    if !existing.contains(column_name) {
+                        sqlx::query(ddl).execute(&mut conn).await?;
+                    }
+                }
+
+                sqlx::query(
+                    "CREATE TABLE bedrock_versions_v3 (
+                        uuid TEXT PRIMARY KEY,
+                        version_name TEXT NOT NULL,
+                        update_id TEXT NOT NULL,
+                        revision_number INTEGER NOT NULL DEFAULT 1,
+                        channel TEXT NOT NULL CHECK(channel IN ('release', 'beta', 'preview')),
+                        package_format TEXT NOT NULL CHECK(package_format IN ('uwp_appx', 'gdk_msixvc')),
+                        status TEXT NOT NULL CHECK(status IN ('remote', 'downloading', 'extracting', 'installed', 'failed')),
+                        install_dir TEXT,
+                        package_size_bytes INTEGER,
+                        installed_at TEXT,
+                        updated_at TEXT NOT NULL,
+                        package_full_name TEXT,
+                        gdk_urls_json TEXT,
+                        architecture TEXT NOT NULL DEFAULT 'x64'
+                    )",
+                )
+                .execute(&mut conn)
+                .await?;
+
+                sqlx::query(
+                    "INSERT INTO bedrock_versions_v3 (
+                        uuid,
+                        version_name,
+                        update_id,
+                        revision_number,
+                        channel,
+                        package_format,
+                        status,
+                        install_dir,
+                        package_size_bytes,
+                        installed_at,
+                        updated_at,
+                        package_full_name,
+                        gdk_urls_json,
+                        architecture
+                    )
+                    SELECT
+                        uuid,
+                        version_name,
+                        update_id,
+                        revision_number,
+                        channel,
+                        package_format,
+                        status,
+                        install_dir,
+                        package_size_bytes,
+                        installed_at,
+                        updated_at,
+                        package_full_name,
+                        gdk_urls_json,
+                        architecture
+                    FROM bedrock_versions",
+                )
+                .execute(&mut conn)
+                .await?;
+                sqlx::query("DROP TABLE bedrock_versions")
+                    .execute(&mut conn)
+                    .await?;
+                sqlx::query("ALTER TABLE bedrock_versions_v3 RENAME TO bedrock_versions")
+                    .execute(&mut conn)
+                    .await?;
+            }
+
+            if current_version < 2 {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                )
+                .bind(2_i64)
+                .bind(&now)
+                .execute(&mut conn)
+                .await?;
+            }
+            sqlx::query(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            )
+            .bind(3_i64)
+            .bind(&now)
+            .execute(&mut conn)
+            .await?;
+
+            sqlx::query("COMMIT").execute(&mut conn).await?;
+            Ok(())
+        }
+        .await;
+
+        if tx_result.is_err() {
+            let _ = sqlx::query("ROLLBACK").execute(&mut conn).await;
+        }
+        let _ = sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&mut conn)
+            .await;
+        tx_result?;
+
+        let fk_violations = sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&mut conn)
+            .await?;
+        if !fk_violations.is_empty() {
+            return Err(BedrockError::DbError(format!(
+                "Database foreign key check failed after v3 migration ({} violation(s))",
+                fk_violations.len()
+            )));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    let close_result = conn.close().await;
+    if let Err(err) = close_result {
+        tracing::warn!("Failed to close v3 migration SQLite connection: {err}");
+    }
+
+    migration_result
+}
+
 async fn apply_migrations_and_seed(
     pool: &SqlitePool,
     paths: &BedrockPaths,
@@ -283,40 +468,79 @@ async fn apply_migrations_and_seed(
             sqlx::query(statement).execute(&mut *tx).await?;
         }
 
+        if current_version < 1 {
+            sqlx::query(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            )
+            .bind(1_i64)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if current_version < 2 {
+            sqlx::query(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            )
+            .bind(2_i64)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if current_version < 3 {
+            sqlx::query(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            )
+            .bind(3_i64)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    for (sentinel_uuid, display_name, channel) in [
+        (
+            LATEST_RELEASE_UUID,
+            DEFAULT_INSTALLATION_NAME,
+            BedrockChannel::Release,
+        ),
+        (
+            LATEST_PREVIEW_UUID,
+            DEFAULT_PREVIEW_NAME,
+            BedrockChannel::Preview,
+        ),
+        (LATEST_BETA_UUID, DEFAULT_BETA_NAME, BedrockChannel::Beta),
+    ] {
         sqlx::query(
-            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            "INSERT OR IGNORE INTO bedrock_versions (
+                uuid,
+                version_name,
+                update_id,
+                revision_number,
+                channel,
+                package_format,
+                status,
+                install_dir,
+                package_size_bytes,
+                installed_at,
+                updated_at,
+                package_full_name,
+                gdk_urls_json,
+                architecture
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL, NULL, 'x64')",
         )
-        .bind(i64::from(SCHEMA_VERSION))
+        .bind(sentinel_uuid)
+        .bind(display_name)
+        .bind(sentinel_uuid)
+        .bind(1_i64)
+        .bind(channel.as_str())
+        .bind(BedrockPackageFormat::UwpAppx.as_str())
+        .bind(BedrockVersionStatus::Remote.as_str())
         .bind(&now)
         .execute(&mut *tx)
         .await?;
     }
-
-    sqlx::query(
-        "INSERT OR IGNORE INTO bedrock_versions (
-            uuid,
-            version_name,
-            update_id,
-            revision_number,
-            channel,
-            package_format,
-            status,
-            install_dir,
-            package_size_bytes,
-            installed_at,
-            updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)",
-    )
-    .bind(LATEST_RELEASE_UUID)
-    .bind(DEFAULT_INSTALLATION_NAME)
-    .bind(LATEST_RELEASE_UUID)
-    .bind(1_i64)
-    .bind(BedrockChannel::Release.as_str())
-    .bind(BedrockPackageFormat::UwpAppx.as_str())
-    .bind(BedrockVersionStatus::Remote.as_str())
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
 
     let installation_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM bedrock_installations")

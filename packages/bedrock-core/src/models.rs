@@ -21,26 +21,69 @@ where
     Option::<String>::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum BedrockChannel {
     Release,
+    Preview,
+    Beta,
 }
 
 impl BedrockChannel {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Release => "release",
+            Self::Preview => "preview",
+            Self::Beta => "beta",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Release => "Release",
+            Self::Preview => "Preview",
+            Self::Beta => "Beta",
+        }
+    }
+
+    pub fn package_identity_name(self) -> &'static str {
+        match self {
+            Self::Preview => "Microsoft.MinecraftWindowsBeta",
+            Self::Release | Self::Beta => "Microsoft.MinecraftUWP",
+        }
+    }
+
+    pub fn package_family_name(self) -> &'static str {
+        match self {
+            Self::Preview => crate::system::MINECRAFT_PREVIEW_PFN,
+            Self::Release | Self::Beta => crate::system::MINECRAFT_RELEASE_PFN,
+        }
+    }
+
+    pub fn gdk_data_folder_name(self) -> &'static str {
+        match self {
+            Self::Preview => "Minecraft Bedrock Preview",
+            Self::Release | Self::Beta => "Minecraft Bedrock",
         }
     }
 
     pub fn from_db_str(value: &str) -> Result<Self> {
         match value {
             "release" => Ok(Self::Release),
+            "preview" => Ok(Self::Preview),
+            "beta" => Ok(Self::Beta),
             other => Err(BedrockError::DbError(format!(
                 "Unsupported Bedrock channel '{other}'"
             ))),
         }
+    }
+}
+
+impl std::str::FromStr for BedrockChannel {
+    type Err = BedrockError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::from_db_str(&value.trim().to_ascii_lowercase())
     }
 }
 
@@ -137,6 +180,14 @@ pub struct BedrockSystemStatus {
     pub total_ram_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uwp_query_warning: Option<String>,
+    #[serde(default)]
+    pub gaming_services_installed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_package_format: Option<BedrockPackageFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_display_version: Option<String>,
+    #[serde(default)]
+    pub preview_package_installed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -190,6 +241,10 @@ pub struct BedrockSettingsPatch {
     pub default_installation_id: Option<Option<String>>,
 }
 
+fn default_architecture() -> String {
+    "x64".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BedrockVersion {
     pub uuid: String,
@@ -203,6 +258,10 @@ pub struct BedrockVersion {
     pub package_size_bytes: Option<i64>,
     pub installed_at: Option<String>,
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_full_name: Option<String>,
+    #[serde(default = "default_architecture")]
+    pub architecture: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -293,6 +352,8 @@ pub struct BedrockTaskFinishedEvent {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BedrockPackageStage {
+    Downloading,
+    Extracting,
     BackingUp,
     RemovingOld,
     Registering,

@@ -1,21 +1,26 @@
 <script setup lang="ts">
 import {
 	ArchiveIcon,
-	ArrowLeftRightIcon,
 	CheckCircleIcon,
-	CubeIcon,
+	CpuIcon,
+	DatabaseIcon,
+	ExternalIcon,
 	FolderArchiveIcon,
 	FolderIcon,
 	FolderOpenIcon,
-	LayersIcon,
+	MemoryStickIcon,
+	MonitorIcon,
+	PackageIcon,
 	RefreshCwIcon,
 	RotateCounterClockwiseIcon,
 	SaveIcon,
+	ShieldAlertIcon,
+	ShieldCheckIcon,
 	TriangleAlertIcon,
 	XIcon,
 } from '@modrinth/assets'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { useRoute } from 'vue-router'
 
 import { bedrockPickDirectory } from '@/platform/bedrock/ipc'
 import {
@@ -27,6 +32,17 @@ import {
 import { useBedrockStore } from '@/stores/bedrockStore'
 
 const store = useBedrockStore()
+const route = useRoute()
+
+const activeTab = computed<'general' | 'backups' | 'system'>(() => {
+	const tab = route.query.tab
+	if (tab === 'backups' || tab === 'system') {
+		return tab
+	}
+	return 'general'
+})
+
+const status = computed(() => store.systemStatus.value)
 
 const form = reactive({
 	auto_backup_before_switch: true,
@@ -63,7 +79,7 @@ watch(
 
 function formatBytes(bytes: number): string {
 	if (!Number.isFinite(bytes) || bytes < 0) {
-		return 'Unknown size'
+		return 'Unknown'
 	}
 	if (bytes < 1024) {
 		return `${bytes} B`
@@ -77,19 +93,19 @@ function formatBytes(bytes: number): string {
 	return `${(bytes / 1024 ** 3).toFixed(2)} GB`
 }
 
+function formatBytesToGb(bytes: number): string {
+	if (!Number.isFinite(bytes) || bytes <= 0) {
+		return 'Unavailable'
+	}
+	return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+}
+
 function formatTimestamp(value: string): string {
 	const date = new Date(value)
 	if (Number.isNaN(date.getTime())) {
 		return value
 	}
 	return date.toLocaleString()
-}
-
-function isDeletedInstallation(installationId: string | null): boolean {
-	if (!installationId) {
-		return false
-	}
-	return !store.installations.value.some((item) => item.id === installationId)
 }
 
 function resolveInstallationName(installationId: string | null): string {
@@ -166,7 +182,7 @@ async function confirmRestore() {
 	if (outcome.restored) {
 		const restoredLabel = target.label
 		restoreTarget.value = null
-		backupSuccessMessage.value = `Restored "${restoredLabel}" to com.mojang.`
+		backupSuccessMessage.value = `Restored "${restoredLabel}".`
 	} else {
 		restoreError.value = outcome.error ?? 'Failed to restore backup.'
 	}
@@ -177,14 +193,6 @@ function handleEscapeKey(event: KeyboardEvent) {
 		closeRestoreModal()
 	}
 }
-
-onMounted(() => {
-	window.addEventListener('keydown', handleEscapeKey)
-})
-
-onUnmounted(() => {
-	window.removeEventListener('keydown', handleEscapeKey)
-})
 
 function syncFromStore() {
 	const current = store.settings.value
@@ -199,16 +207,14 @@ function syncFromStore() {
 	form.custom_versions_dir = current.custom_versions_dir ?? ''
 }
 
-function matchesSettings(
-	target: {
-		auto_backup_before_switch: boolean
-		keep_backups_limit: number
-		max_concurrent_downloads: number
-		download_buffer_bytes: number
-		keep_downloaded_packages: boolean
-		custom_versions_dir: string | null
-	},
-): boolean {
+function matchesSettings(target: {
+	auto_backup_before_switch: boolean
+	keep_backups_limit: number
+	max_concurrent_downloads: number
+	download_buffer_bytes: number
+	keep_downloaded_packages: boolean
+	custom_versions_dir: string | null
+}): boolean {
 	const trimmedDir = form.custom_versions_dir.trim()
 	const normalizedDir = trimmedDir.length > 0 ? trimmedDir : null
 	return (
@@ -306,375 +312,494 @@ async function handleSave() {
 		savedNotice.value = true
 	}
 }
+
+onMounted(() => {
+	window.addEventListener('keydown', handleEscapeKey)
+})
+
+onUnmounted(() => {
+	window.removeEventListener('keydown', handleEscapeKey)
+})
 </script>
 
 <template>
-	<div class="settings-view">
-		<header class="view-header">
-			<div class="header-copy">
+	<div class="settings-page">
+		<template v-if="activeTab === 'general'">
+			<div class="tab-header">
 				<div class="title-row">
-					<h1 class="view-title">Content &amp; Settings</h1>
-					<span v-if="isDirty" class="bedrock-badge bedrock-badge-gold">Unsaved</span>
-				</div>
-				<p class="view-subtitle">
-					Configure isolated Bedrock storage, download streaming limits, and backup retention.
-				</p>
-			</div>
-
-			<div class="header-actions">
-				<button
-					type="button"
-					class="bedrock-btn"
-					:disabled="!isDirty || store.savingSettings.value"
-					@click="resetForm"
-				>
-					<RotateCounterClockwiseIcon class="btn-icon" />
-					<span>Reset</span>
-				</button>
-				<button
-					type="button"
-					class="bedrock-btn bedrock-btn-primary"
-					:disabled="!store.settings.value || store.savingSettings.value || !isDirty"
-					@click="handleSave"
-				>
-					<SaveIcon class="btn-icon" />
-					<span>{{ store.savingSettings.value ? 'Saving...' : 'Save Settings' }}</span>
-				</button>
-			</div>
-		</header>
-
-		<div v-if="savedNotice && !isDirty" class="status-banner status-success" role="status">
-			<CheckCircleIcon class="status-icon icon-emerald" />
-			<span>Settings saved to <code>bedrock.db</code>.</span>
-		</div>
-
-		<div v-if="validationError" class="status-banner status-error" role="alert">
-			<TriangleAlertIcon class="status-icon icon-danger" />
-			<span>{{ validationError }}</span>
-		</div>
-
-		<div v-if="!store.settings.value" class="bedrock-card empty-state">
-			<span>
-				{{ store.loading.value ? 'Loading Bedrock settings...' : 'Settings are unavailable.' }}
-			</span>
-		</div>
-
-		<form v-else class="settings-grid" @submit.prevent="handleSave">
-			<section class="bedrock-card settings-card">
-				<h2 class="section-title">Backups &amp; Safety</h2>
-
-				<label class="toggle-row">
-					<div class="toggle-copy">
-						<strong>Auto-backup before switching versions</strong>
-						<span>Create a com.mojang archive before replacing an active Bedrock package.</span>
-					</div>
-					<input v-model="form.auto_backup_before_switch" type="checkbox" class="toggle-input" />
-				</label>
-
-				<div class="field-group">
-					<label for="setting-keep-backups" class="field-label">Keep backups limit (1&ndash;50)</label>
-					<input
-						id="setting-keep-backups"
-						v-model.number="form.keep_backups_limit"
-						type="number"
-						min="1"
-						max="50"
-						step="1"
-						class="bedrock-input number-input"
-					/>
-					<span class="field-hint">Maximum number of archived com.mojang backups retained.</span>
-				</div>
-			</section>
-
-			<section class="bedrock-card settings-card">
-				<h2 class="section-title">Downloads &amp; Storage</h2>
-
-				<div class="field-pair">
-					<div class="field-group">
-						<label for="setting-concurrency" class="field-label">Max concurrent downloads (1&ndash;2)</label>
-						<input
-							id="setting-concurrency"
-							v-model.number="form.max_concurrent_downloads"
-							type="number"
-							min="1"
-							max="2"
-							step="1"
-							class="bedrock-input number-input"
-						/>
-						<span class="field-hint">Bounded for 8 GB RAM and stable disk IO.</span>
-					</div>
-
-					<div class="field-group">
-						<label for="setting-buffer-bytes" class="field-label">Download buffer size</label>
-						<select
-							id="setting-buffer-bytes"
-							v-model.number="form.download_buffer_bytes"
-							class="bedrock-select"
-						>
-							<option :value="65536">64 KB (65536 bytes)</option>
-							<option :value="131072">128 KB (131072 bytes)</option>
-							<option :value="262144">256 KB (262144 bytes)</option>
-						</select>
-						<span class="field-hint">Fixed async streaming chunk size.</span>
-					</div>
+					<h2 class="tab-title">General</h2>
+					<span v-if="isDirty" class="bedrock-badge bedrock-badge-amber">Unsaved</span>
 				</div>
 
-				<label class="toggle-row">
-					<div class="toggle-copy">
-						<strong>Keep downloaded packages</strong>
-						<span>Retain downloaded .appx package archives after extraction.</span>
-					</div>
-					<input v-model="form.keep_downloaded_packages" type="checkbox" class="toggle-input" />
-				</label>
-
-				<div class="field-group">
-					<label for="setting-custom-dir" class="field-label">
-						Custom versions directory <span class="label-optional">(optional)</span>
-					</label>
-					<div class="input-with-action">
-						<input
-							id="setting-custom-dir"
-							v-model="form.custom_versions_dir"
-							type="text"
-							class="bedrock-input mono-input"
-							placeholder="Leave blank to use default isolated versions folder"
-						/>
-						<button
-							type="button"
-							class="bedrock-btn browse-btn"
-							:disabled="pickingVersionsDir || store.savingSettings.value"
-							@click="handleBrowseVersionsDir"
-						>
-							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
-							<span>{{ pickingVersionsDir ? 'Opening...' : 'Browse...' }}</span>
-						</button>
-					</div>
-					<span class="field-hint">Overrides where extracted Release packages are stored.</span>
-				</div>
-			</section>
-		</form>
-
-		<section class="bedrock-card backups-card">
-			<div class="backups-header">
-				<div class="backups-title-row">
-					<FolderArchiveIcon class="section-icon" />
-					<h2 class="section-title">Content &amp; com.mojang Backups</h2>
-					<span class="bedrock-badge">{{ store.backups.value.length }}</span>
-				</div>
-				<button
-					type="button"
-					class="bedrock-btn compact-btn"
-					:disabled="store.loadingBackups.value"
-					@click="store.loadBackups()"
-				>
-					<RefreshCwIcon
-						class="btn-icon"
-						:class="{ 'is-spinning': store.loadingBackups.value }"
-					/>
-					<span>Refresh Backups</span>
-				</button>
-			</div>
-
-			<div class="quick-open-row">
-				<button
-					type="button"
-					class="bedrock-btn compact-btn"
-					@click="store.openDataFolder('root')"
-				>
-					<FolderOpenIcon class="btn-icon" />
-					<span>Open Root</span>
-				</button>
-				<button
-					type="button"
-					class="bedrock-btn compact-btn"
-					@click="store.openDataFolder('com_mojang')"
-				>
-					<FolderOpenIcon class="btn-icon" />
-					<span>Open com.mojang</span>
-				</button>
-				<button
-					type="button"
-					class="bedrock-btn compact-btn"
-					@click="store.openDataFolder('backups')"
-				>
-					<FolderOpenIcon class="btn-icon" />
-					<span>Open Backups</span>
-				</button>
-			</div>
-
-			<p class="backups-note">
-				Backups for an existing installation restore to that installation's folder; live, active,
-				or deleted-installation backups restore directly to the live <code>com.mojang</code>
-				directory.
-			</p>
-
-			<form class="backup-form" @submit.prevent="handleCreateBackup">
-				<div class="backup-field backup-label-field">
-					<label for="backup-label-input" class="field-label">Backup Label</label>
-					<input
-						id="backup-label-input"
-						v-model="backupLabel"
-						type="text"
-						maxlength="120"
-						class="bedrock-input"
-						placeholder="Manual backup"
-						:disabled="store.creatingBackup.value"
-					/>
-				</div>
-
-				<div class="backup-field backup-scope-field">
-					<label for="backup-scope-select" class="field-label">Source Scope</label>
-					<select
-						id="backup-scope-select"
-						v-model="backupScope"
-						class="bedrock-select"
-						:disabled="store.creatingBackup.value"
-					>
-						<option value="">Current live com.mojang</option>
-						<option
-							v-for="item in store.installations.value"
-							:key="item.id"
-							:value="item.id"
-						>
-							{{ item.name }}
-						</option>
-					</select>
-				</div>
-
-				<button
-					type="submit"
-					class="bedrock-btn bedrock-btn-primary backup-submit"
-					:disabled="store.creatingBackup.value"
-				>
-					<RefreshCwIcon v-if="store.creatingBackup.value" class="btn-icon is-spinning" />
-					<ArchiveIcon v-else class="btn-icon" />
-					<span>{{ store.creatingBackup.value ? 'Creating...' : 'Create Backup' }}</span>
-				</button>
-			</form>
-
-			<div v-if="backupValidationError" class="status-banner status-error" role="alert">
-				<TriangleAlertIcon class="status-icon icon-danger" />
-				<span>{{ backupValidationError }}</span>
-			</div>
-
-			<div v-if="backupActionError" class="status-banner status-error" role="alert">
-				<TriangleAlertIcon class="status-icon icon-danger" />
-				<div class="inline-error-copy">
-					<strong v-if="getErrorCode(backupActionError)">{{ getErrorCode(backupActionError) }}</strong>
-					<span>{{ getErrorMessage(backupActionError) }}</span>
-					<span v-if="getErrorHint(backupActionError)" class="inline-error-hint">
-						{{ getErrorHint(backupActionError) }}
-					</span>
-				</div>
-			</div>
-
-			<div v-if="backupSuccessMessage" class="status-banner status-success" role="status">
-				<CheckCircleIcon class="status-icon icon-emerald" />
-				<span class="status-message-flex">{{ backupSuccessMessage }}</span>
-				<button
-					type="button"
-					class="inline-dismiss"
-					aria-label="Dismiss backup notice"
-					@click="backupSuccessMessage = null"
-				>
-					<XIcon class="btn-icon" />
-				</button>
-			</div>
-
-			<div v-if="store.loadingBackups.value && store.backups.value.length === 0" class="backup-empty">
-				<span>Loading saved backups...</span>
-			</div>
-
-			<div v-else-if="store.backups.value.length === 0" class="backup-empty">
-				<FolderArchiveIcon class="backup-empty-icon" />
-				<strong>No saved backups yet</strong>
-				<span>Create a snapshot above to protect your worlds, resource packs, and behavior packs.</span>
-			</div>
-
-			<div v-else class="backups-list">
-				<article
-					v-for="backup in store.backups.value"
-					:key="backup.id"
-					class="backup-row"
-				>
-					<div class="backup-row-main">
-						<div class="backup-row-title">
-							<strong class="backup-name">{{ backup.label }}</strong>
-							<span class="bedrock-badge">{{ formatBytes(backup.size_bytes) }}</span>
-						</div>
-						<div class="backup-row-meta">
-							<span>{{ resolveInstallationName(backup.installation_id) }}</span>
-							<span class="meta-sep">&middot;</span>
-							<span>{{ formatTimestamp(backup.created_at) }}</span>
-						</div>
-					</div>
+				<div class="header-actions">
 					<button
 						type="button"
-						class="bedrock-btn compact-btn"
-						:disabled="isRestoring"
-						@click="openRestoreModal(backup)"
+						class="bedrock-btn"
+						:disabled="!isDirty || store.savingSettings.value"
+						@click="resetForm"
 					>
-						<RotateCounterClockwiseIcon class="btn-icon" />
-						<span>Restore</span>
+						<RotateCounterClockwiseIcon class="btn-icon" aria-hidden="true" />
+						<span>Reset</span>
 					</button>
-				</article>
+					<button
+						type="button"
+						class="bedrock-btn bedrock-btn-primary"
+						:disabled="!store.settings.value || store.savingSettings.value || !isDirty"
+						@click="handleSave"
+					>
+						<SaveIcon class="btn-icon" aria-hidden="true" />
+						<span>{{ store.savingSettings.value ? 'Saving...' : 'Save' }}</span>
+					</button>
+				</div>
 			</div>
 
-			<div v-if="store.systemStatus.value" class="root-strip">
-				<div class="root-label">
-					<FolderIcon class="root-icon" />
-					<span>Isolated Root</span>
-				</div>
-				<code class="root-path">{{ store.systemStatus.value.data_root_path }}</code>
-			</div>
-		</section>
-
-		<section class="bedrock-card compat-card" aria-labelledby="compat-card-title">
-			<div class="compat-header">
-				<div class="compat-title-row">
-					<LayersIcon class="section-icon" aria-hidden="true" />
-					<h2 id="compat-card-title" class="section-title">Edition &amp; Packaging Compatibility</h2>
-				</div>
-				<span class="bedrock-badge bedrock-badge-emerald">Release only</span>
+			<div v-if="savedNotice && !isDirty" class="status-banner status-amber" role="status">
+				<CheckCircleIcon class="status-icon icon-amber" aria-hidden="true" />
+				<span>Settings saved.</span>
 			</div>
 
-			<dl class="compat-list">
-				<div class="compat-row">
-					<dt class="compat-term">Active Channel</dt>
-					<dd class="compat-desc">
-						<span class="bedrock-badge bedrock-badge-emerald">Release only</span>
-						<span>Beta &amp; Preview deferred</span>
-					</dd>
-				</div>
-
-				<div class="compat-row">
-					<dt class="compat-term">UWP .appx (&lt;= 1.21.114.x)</dt>
-					<dd class="compat-desc">
-						<span>Supported via WinRT <code>PackageManager</code></span>
-						<code class="compat-path">%LOCALAPPDATA%\Packages\Microsoft.MinecraftUWP_8wekyb3d8bbwe\LocalState\games\com.mojang</code>
-					</dd>
-				</div>
-
-				<div class="compat-row">
-					<dt class="compat-term">GDK .msixvc (&gt;= 1.21.120)</dt>
-					<dd class="compat-desc">
-						<span>Detected &amp; guarded (adapter pending)</span>
-						<code class="compat-path">%APPDATA%\Minecraft Bedrock\users\shared\games\com.mojang\</code>
-					</dd>
-				</div>
-			</dl>
-
-			<div class="compat-actions">
-				<RouterLink to="/java" class="bedrock-btn compact-btn">
-					<CubeIcon class="btn-icon" aria-hidden="true" />
-					<span>Open Java Edition</span>
-				</RouterLink>
-				<RouterLink to="/?switch=1" class="bedrock-btn compact-btn">
-					<ArrowLeftRightIcon class="btn-icon" aria-hidden="true" />
-					<span>Edition Selector</span>
-				</RouterLink>
+			<div v-if="validationError" class="status-banner status-error" role="alert">
+				<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
+				<span>{{ validationError }}</span>
 			</div>
-		</section>
+
+			<div v-if="!store.settings.value" class="bedrock-card empty-state">
+				<span>
+					{{ store.loading.value ? 'Loading settings...' : 'Settings unavailable.' }}
+				</span>
+			</div>
+
+			<form v-else class="settings-stack" @submit.prevent="handleSave">
+				<section class="bedrock-card settings-card">
+					<div class="field-group">
+						<label for="setting-custom-dir" class="field-label">Custom versions directory</label>
+						<div class="input-with-action">
+							<input
+								id="setting-custom-dir"
+								v-model="form.custom_versions_dir"
+								type="text"
+								class="bedrock-input mono-input"
+								placeholder="Default versions folder"
+							/>
+							<button
+								type="button"
+								class="bedrock-btn"
+								:disabled="pickingVersionsDir || store.savingSettings.value"
+								@click="handleBrowseVersionsDir"
+							>
+								<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+								<span>{{ pickingVersionsDir ? 'Opening...' : 'Browse...' }}</span>
+							</button>
+						</div>
+					</div>
+
+					<div class="toggle-row" @click="form.keep_downloaded_packages = !form.keep_downloaded_packages">
+						<strong class="toggle-title">Keep downloaded packages</strong>
+						<button
+							type="button"
+							role="switch"
+							:aria-checked="form.keep_downloaded_packages"
+							aria-label="Keep downloaded packages"
+							class="bedrock-switch"
+							:class="{ 'is-checked': form.keep_downloaded_packages }"
+							@click.stop="form.keep_downloaded_packages = !form.keep_downloaded_packages"
+						>
+							<span class="bedrock-switch-thumb" aria-hidden="true"></span>
+						</button>
+					</div>
+
+					<div class="toggle-row" @click="form.auto_backup_before_switch = !form.auto_backup_before_switch">
+						<strong class="toggle-title">Auto-backup before switching versions</strong>
+						<button
+							type="button"
+							role="switch"
+							:aria-checked="form.auto_backup_before_switch"
+							aria-label="Auto-backup before switching versions"
+							class="bedrock-switch"
+							:class="{ 'is-checked': form.auto_backup_before_switch }"
+							@click.stop="form.auto_backup_before_switch = !form.auto_backup_before_switch"
+						>
+							<span class="bedrock-switch-thumb" aria-hidden="true"></span>
+						</button>
+					</div>
+
+					<div class="field-grid">
+						<div class="field-group">
+							<label for="setting-concurrency" class="field-label">Max concurrent downloads</label>
+							<input
+								id="setting-concurrency"
+								v-model.number="form.max_concurrent_downloads"
+								type="number"
+								min="1"
+								max="2"
+								step="1"
+								class="bedrock-input"
+							/>
+						</div>
+
+						<div class="field-group">
+							<label for="setting-keep-backups" class="field-label">Keep backups limit</label>
+							<input
+								id="setting-keep-backups"
+								v-model.number="form.keep_backups_limit"
+								type="number"
+								min="1"
+								max="50"
+								step="1"
+								class="bedrock-input"
+							/>
+						</div>
+
+						<div class="field-group">
+							<label for="setting-buffer-bytes" class="field-label">Download buffer size</label>
+							<select
+								id="setting-buffer-bytes"
+								v-model.number="form.download_buffer_bytes"
+								class="bedrock-select"
+							>
+								<option :value="65536">64 KB</option>
+								<option :value="131072">128 KB</option>
+								<option :value="262144">256 KB</option>
+							</select>
+						</div>
+					</div>
+				</section>
+			</form>
+		</template>
+
+		<template v-else-if="activeTab === 'backups'">
+			<div class="tab-header">
+				<div class="title-row">
+					<h2 class="tab-title">Backups &amp; Data</h2>
+					<span class="bedrock-badge">{{ store.backups.value.length }}</span>
+				</div>
+
+				<div class="header-actions">
+					<button
+						type="button"
+						class="bedrock-btn"
+						:disabled="store.loadingBackups.value"
+						@click="store.loadBackups()"
+					>
+						<RefreshCwIcon
+							class="btn-icon"
+							:class="{ 'bedrock-spin': store.loadingBackups.value }"
+							aria-hidden="true"
+						/>
+						<span>Refresh</span>
+					</button>
+				</div>
+			</div>
+
+			<section class="bedrock-card settings-card">
+				<div class="quick-open-row">
+					<button type="button" class="bedrock-btn" @click="store.openDataFolder('root')">
+						<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+						<span>Open Root</span>
+					</button>
+					<button type="button" class="bedrock-btn" @click="store.openDataFolder('com_mojang')">
+						<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+						<span>Open com.mojang</span>
+					</button>
+					<button type="button" class="bedrock-btn" @click="store.openDataFolder('backups')">
+						<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+						<span>Open Backups</span>
+					</button>
+				</div>
+
+				<form class="backup-form" @submit.prevent="handleCreateBackup">
+					<div class="field-group backup-grow">
+						<label for="backup-label-input" class="field-label">Backup Label</label>
+						<input
+							id="backup-label-input"
+							v-model="backupLabel"
+							type="text"
+							maxlength="120"
+							class="bedrock-input"
+							placeholder="Manual backup"
+							:disabled="store.creatingBackup.value"
+						/>
+					</div>
+
+					<div class="field-group backup-scope">
+						<label for="backup-scope-select" class="field-label">Source Scope</label>
+						<select
+							id="backup-scope-select"
+							v-model="backupScope"
+							class="bedrock-select"
+							:disabled="store.creatingBackup.value"
+						>
+							<option value="">Live com.mojang</option>
+							<option
+								v-for="item in store.installations.value"
+								:key="item.id"
+								:value="item.id"
+							>
+								{{ item.name }}
+							</option>
+						</select>
+					</div>
+
+					<button
+						type="submit"
+						class="bedrock-btn bedrock-btn-primary backup-submit"
+						:disabled="store.creatingBackup.value"
+					>
+						<RefreshCwIcon
+							v-if="store.creatingBackup.value"
+							class="btn-icon bedrock-spin"
+							aria-hidden="true"
+						/>
+						<ArchiveIcon v-else class="btn-icon" aria-hidden="true" />
+						<span>{{ store.creatingBackup.value ? 'Creating...' : 'Create Backup' }}</span>
+					</button>
+				</form>
+
+				<div v-if="backupValidationError" class="status-banner status-error" role="alert">
+					<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
+					<span>{{ backupValidationError }}</span>
+				</div>
+
+				<div v-if="backupActionError" class="status-banner status-error" role="alert">
+					<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
+					<div class="inline-error-copy">
+						<strong v-if="getErrorCode(backupActionError)">{{ getErrorCode(backupActionError) }}</strong>
+						<span>{{ getErrorMessage(backupActionError) }}</span>
+						<span v-if="getErrorHint(backupActionError)" class="inline-error-hint">
+							{{ getErrorHint(backupActionError) }}
+						</span>
+					</div>
+				</div>
+
+				<div v-if="backupSuccessMessage" class="status-banner status-amber" role="status">
+					<CheckCircleIcon class="status-icon icon-amber" aria-hidden="true" />
+					<span class="status-message-flex">{{ backupSuccessMessage }}</span>
+					<button
+						type="button"
+						class="inline-dismiss"
+						aria-label="Dismiss backup notice"
+						@click="backupSuccessMessage = null"
+					>
+						<XIcon class="btn-icon" aria-hidden="true" />
+					</button>
+				</div>
+
+				<div
+					v-if="store.loadingBackups.value && store.backups.value.length === 0"
+					class="backup-empty"
+				>
+					<span>Loading backups...</span>
+				</div>
+
+				<div v-else-if="store.backups.value.length === 0" class="backup-empty">
+					<FolderArchiveIcon class="backup-empty-icon" aria-hidden="true" />
+					<strong>No saved backups yet</strong>
+				</div>
+
+				<div v-else class="backups-list">
+					<article v-for="backup in store.backups.value" :key="backup.id" class="backup-row">
+						<div class="backup-row-main">
+							<div class="backup-row-title">
+								<strong class="backup-name">{{ backup.label }}</strong>
+								<span class="bedrock-badge">{{ formatBytes(backup.size_bytes) }}</span>
+							</div>
+							<div class="backup-row-meta">
+								<span>{{ resolveInstallationName(backup.installation_id) }}</span>
+								<span class="meta-sep" aria-hidden="true">&middot;</span>
+								<span>{{ formatTimestamp(backup.created_at) }}</span>
+							</div>
+						</div>
+						<button
+							type="button"
+							class="bedrock-btn"
+							:disabled="isRestoring"
+							@click="openRestoreModal(backup)"
+						>
+							<RotateCounterClockwiseIcon class="btn-icon" aria-hidden="true" />
+							<span>Restore</span>
+						</button>
+					</article>
+				</div>
+			</section>
+		</template>
+
+		<template v-else>
+			<div class="tab-header">
+				<h2 class="tab-title">System</h2>
+
+				<div class="header-actions">
+					<button
+						type="button"
+						class="bedrock-btn"
+						:disabled="store.refreshingStatus.value || store.loading.value"
+						@click="store.refreshSystemStatus()"
+					>
+						<RefreshCwIcon
+							class="btn-icon"
+							:class="{ 'bedrock-spin': store.refreshingStatus.value || store.loading.value }"
+							aria-hidden="true"
+						/>
+						<span>Refresh</span>
+					</button>
+				</div>
+			</div>
+
+			<div v-if="store.loading.value && !status" class="bedrock-card empty-state">
+				<span>Loading system status...</span>
+			</div>
+
+			<div v-else-if="!status" class="bedrock-card empty-state">
+				<span>System status unavailable.</span>
+			</div>
+
+			<template v-else>
+				<section class="diagnostics-grid">
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<MonitorIcon class="metric-icon" aria-hidden="true" />
+							<span class="metric-label">Windows</span>
+						</div>
+						<strong class="metric-value">{{ status.windows_version }}</strong>
+					</div>
+
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<ShieldCheckIcon
+								v-if="status.developer_mode_enabled"
+								class="metric-icon icon-amber"
+								aria-hidden="true"
+							/>
+							<ShieldAlertIcon v-else class="metric-icon icon-amber" aria-hidden="true" />
+							<span class="metric-label">Developer Mode</span>
+						</div>
+						<span
+							class="bedrock-badge metric-badge"
+							:class="status.developer_mode_enabled ? 'bedrock-badge-amber' : ''"
+						>
+							{{ status.developer_mode_enabled ? 'Enabled' : 'Disabled' }}
+						</span>
+						<button
+							v-if="!status.developer_mode_enabled"
+							type="button"
+							class="bedrock-btn bedrock-btn-warning metric-action"
+							@click="store.openDeveloperSettings()"
+						>
+							<ExternalIcon class="btn-icon" aria-hidden="true" />
+							<span>Open Settings</span>
+						</button>
+					</div>
+
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<CpuIcon class="metric-icon" aria-hidden="true" />
+							<span class="metric-label">Gaming Services</span>
+						</div>
+						<span
+							class="bedrock-badge metric-badge"
+							:class="status.gaming_services_installed === true ? 'bedrock-badge-amber' : ''"
+						>
+							{{
+								status.gaming_services_installed === true
+									? 'Detected'
+									: status.gaming_services_installed === false
+										? 'Not detected'
+										: 'Unknown'
+							}}
+						</span>
+					</div>
+
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<PackageIcon class="metric-icon" aria-hidden="true" />
+							<span class="metric-label">Minecraft Bedrock</span>
+						</div>
+						<strong class="metric-value">
+							{{
+								status.uwp_package_installed
+									? (status.installed_display_version ?? status.installed_package_version ?? 'Installed')
+									: 'Not detected'
+							}}
+						</strong>
+						<span v-if="status.uwp_query_warning" class="metric-warning" role="status">
+							{{ status.uwp_query_warning }}
+						</span>
+					</div>
+
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<PackageIcon class="metric-icon" aria-hidden="true" />
+							<span class="metric-label">Preview</span>
+						</div>
+						<span
+							class="bedrock-badge metric-badge"
+							:class="status.preview_package_installed === true ? 'bedrock-badge-amber' : ''"
+						>
+							{{
+								status.preview_package_installed === true
+									? 'Installed'
+									: status.preview_package_installed === false
+										? 'Not detected'
+										: 'Unknown'
+							}}
+						</span>
+					</div>
+
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<CheckCircleIcon class="metric-icon icon-amber" aria-hidden="true" />
+							<span class="metric-label">Game Process</span>
+						</div>
+						<span
+							class="bedrock-badge metric-badge"
+							:class="status.bedrock_running ? 'bedrock-badge-amber' : ''"
+						>
+							{{ status.bedrock_running ? 'Running' : 'Not running' }}
+						</span>
+					</div>
+
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<DatabaseIcon class="metric-icon" aria-hidden="true" />
+							<span class="metric-label">Free Disk</span>
+						</div>
+						<strong class="metric-value">{{ formatBytesToGb(status.free_disk_bytes) }}</strong>
+					</div>
+
+					<div class="bedrock-card metric-tile">
+						<div class="metric-head">
+							<MemoryStickIcon class="metric-icon" aria-hidden="true" />
+							<span class="metric-label">Total RAM</span>
+						</div>
+						<strong class="metric-value">{{ formatBytesToGb(status.total_ram_bytes) }}</strong>
+					</div>
+				</section>
+
+				<section class="bedrock-card settings-card">
+					<div class="root-row">
+						<div class="root-label">
+							<FolderIcon class="section-icon" aria-hidden="true" />
+							<strong>Data Root</strong>
+						</div>
+						<code class="root-path">{{ status.data_root_path }}</code>
+					</div>
+
+					<div class="quick-open-row">
+						<button type="button" class="bedrock-btn" @click="store.openDataFolder('root')">
+							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+							<span>Open Root</span>
+						</button>
+						<button type="button" class="bedrock-btn" @click="store.openDataFolder('com_mojang')">
+							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+							<span>Open com.mojang</span>
+						</button>
+						<button type="button" class="bedrock-btn" @click="store.openDataFolder('backups')">
+							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+							<span>Open Backups</span>
+						</button>
+					</div>
+				</section>
+			</template>
+		</template>
 
 		<div v-if="restoreTarget" class="modal-backdrop" @click.self="closeRestoreModal">
 			<div
@@ -684,7 +809,7 @@ async function handleSave() {
 				aria-labelledby="restore-backup-title"
 			>
 				<div class="modal-header">
-					<h2 id="restore-backup-title" class="modal-title">Restore Backup</h2>
+					<h3 id="restore-backup-title" class="modal-title">Restore Backup</h3>
 					<button
 						type="button"
 						class="modal-close"
@@ -692,23 +817,11 @@ async function handleSave() {
 						:disabled="isRestoring"
 						@click="closeRestoreModal"
 					>
-						<XIcon class="btn-icon" />
+						<XIcon class="btn-icon" aria-hidden="true" />
 					</button>
 				</div>
 
 				<div class="modal-body">
-					<div class="modal-warning">
-						<TriangleAlertIcon class="status-icon icon-warning" />
-						<span>
-							Close Minecraft Bedrock completely before restoring. Continuing performs an atomic
-							swap of your current <code>com.mojang</code> contents with this archive.
-							<template v-if="isDeletedInstallation(restoreTarget.installation_id)">
-								Because this backup came from a deleted installation, it will restore directly to
-								the live <code>com.mojang</code> directory.
-							</template>
-						</span>
-					</div>
-
 					<div class="restore-summary">
 						<div class="summary-item">
 							<span class="summary-label">Backup</span>
@@ -719,7 +832,7 @@ async function handleSave() {
 							<span>{{ resolveInstallationName(restoreTarget.installation_id) }}</span>
 						</div>
 						<div class="summary-item">
-							<span class="summary-label">Archive Size</span>
+							<span class="summary-label">Size</span>
 							<span>{{ formatBytes(restoreTarget.size_bytes) }}</span>
 						</div>
 						<div class="summary-item">
@@ -729,7 +842,7 @@ async function handleSave() {
 					</div>
 
 					<div v-if="restoreError" class="status-banner status-error" role="alert">
-						<TriangleAlertIcon class="status-icon icon-danger" />
+						<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
 						<div class="inline-error-copy">
 							<strong v-if="getErrorCode(restoreError)">{{ getErrorCode(restoreError) }}</strong>
 							<span>{{ getErrorMessage(restoreError) }}</span>
@@ -754,9 +867,13 @@ async function handleSave() {
 							:disabled="isRestoring"
 							@click="confirmRestore"
 						>
-							<RefreshCwIcon v-if="isRestoring" class="btn-icon is-spinning" />
-							<RotateCounterClockwiseIcon v-else class="btn-icon" />
-							<span>{{ isRestoring ? 'Restoring...' : 'Confirm Restore' }}</span>
+							<RefreshCwIcon
+								v-if="isRestoring"
+								class="btn-icon bedrock-spin"
+								aria-hidden="true"
+							/>
+							<RotateCounterClockwiseIcon v-else class="btn-icon" aria-hidden="true" />
+							<span>{{ isRestoring ? 'Restoring...' : 'Restore' }}</span>
 						</button>
 					</div>
 				</div>
@@ -766,177 +883,80 @@ async function handleSave() {
 </template>
 
 <style scoped>
-.settings-view {
+.settings-page {
 	display: flex;
 	flex-direction: column;
-	gap: 1.25rem;
-	max-width: 1120px;
+	gap: 1.05rem;
+	max-width: 1060px;
+	width: 100%;
 	margin: 0 auto;
+	padding: 1.25rem 1.5rem 1.75rem;
 }
 
-.view-header {
+.tab-header {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: space-between;
 	gap: 1rem;
 	flex-wrap: wrap;
 }
 
-.header-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.25rem;
-}
-
 .title-row {
 	display: flex;
 	align-items: center;
-	gap: 0.6rem;
+	gap: 0.55rem;
 }
 
-.view-title {
+.tab-title {
 	margin: 0;
-	font-size: 1.65rem;
+	font-size: 1.35rem;
 	font-weight: 700;
 	letter-spacing: -0.02em;
 	color: var(--bedrock-text-primary);
 }
 
-.view-subtitle {
-	margin: 0;
-	font-size: 0.9rem;
-	color: var(--bedrock-text-secondary);
-}
-
 .header-actions {
 	display: flex;
 	align-items: center;
-	gap: 0.6rem;
+	gap: 0.5rem;
 }
 
-.status-banner {
+.settings-stack {
 	display: flex;
-	align-items: center;
-	gap: 0.6rem;
-	padding: 0.8rem 1rem;
-	border-radius: 12px;
-	font-size: 0.86rem;
-}
-
-.status-success {
-	background-color: var(--bedrock-accent-soft);
-	border: 1px solid rgba(34, 197, 94, 0.36);
-	color: #d1fae5;
-}
-
-.status-error {
-	background-color: var(--bedrock-danger-soft);
-	border: 1px solid rgba(239, 68, 68, 0.36);
-	color: #fecaca;
-}
-
-.status-icon {
-	width: 17px;
-	height: 17px;
-	flex-shrink: 0;
-}
-
-.icon-emerald {
-	color: var(--bedrock-accent);
-}
-
-.icon-danger {
-	color: var(--bedrock-danger);
-}
-
-.empty-state {
-	padding: 2.25rem;
-	text-align: center;
-	color: var(--bedrock-text-secondary);
-	font-size: 0.92rem;
-}
-
-.settings-grid {
-	display: grid;
-	grid-template-columns: 1fr;
+	flex-direction: column;
 	gap: 1rem;
 }
 
 .settings-card {
-	padding: 1.35rem;
 	display: flex;
 	flex-direction: column;
-	gap: 1.1rem;
-}
-
-.section-title {
-	margin: 0;
-	font-size: 1.05rem;
-	font-weight: 700;
-	color: var(--bedrock-text-primary);
-}
-
-.toggle-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	gap: 1rem;
-	padding: 0.9rem 1rem;
-	border-radius: 12px;
-	background-color: var(--bedrock-bg);
-	border: 1px solid var(--bedrock-border);
-	cursor: pointer;
+	padding: 1.2rem 1.3rem;
 }
 
-.toggle-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.2rem;
-}
-
-.toggle-copy strong {
-	font-size: 0.9rem;
-	color: var(--bedrock-text-primary);
-}
-
-.toggle-copy span {
-	font-size: 0.8rem;
-	color: var(--bedrock-text-secondary);
-}
-
-.toggle-input {
-	width: 18px;
-	height: 18px;
-	accent-color: var(--bedrock-accent);
+.section-icon {
+	width: 17px;
+	height: 17px;
+	color: var(--bedrock-brand);
 	flex-shrink: 0;
-	cursor: pointer;
 }
 
-.field-pair {
+.field-grid {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 1rem;
+	grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+	gap: 0.95rem;
 }
 
 .field-group {
 	display: flex;
 	flex-direction: column;
-	gap: 0.4rem;
+	gap: 0.38rem;
 }
 
 .field-label {
-	font-size: 0.84rem;
+	font-size: 0.78rem;
 	font-weight: 600;
-	color: var(--bedrock-text-primary);
-}
-
-.label-optional {
-	font-weight: 400;
-	color: var(--bedrock-text-secondary);
-}
-
-.number-input {
-	max-width: 240px;
+	color: var(--bedrock-text-default);
 }
 
 .mono-input {
@@ -946,165 +966,83 @@ async function handleSave() {
 .input-with-action {
 	display: flex;
 	align-items: center;
-	gap: 0.6rem;
+	gap: 0.5rem;
 }
 
-.input-with-action .bedrock-input {
-	flex: 1;
-	min-width: 0;
-}
-
-.browse-btn {
-	min-height: 38px;
-	flex-shrink: 0;
-}
-
-.backups-note {
-	margin: 0;
-	font-size: 0.8rem;
-	color: var(--bedrock-text-secondary);
-}
-
-.backups-note code {
-	font-family: var(--font-mono, monospace);
-	font-size: 0.78rem;
-	color: #e6ddd2;
-}
-
-.field-hint {
-	font-size: 0.78rem;
-	color: var(--bedrock-text-secondary);
-}
-
-.backups-card {
-	padding: 1.35rem;
-	display: flex;
-	flex-direction: column;
-	gap: 0.95rem;
-}
-
-.backups-header {
+.toggle-row {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 0.75rem;
-	flex-wrap: wrap;
+	gap: 1rem;
+	padding: 0.85rem 1rem;
+	border-radius: 10px;
+	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface-soft);
+	cursor: pointer;
+	transition: background-color 150ms ease;
 }
 
-.backups-title-row {
-	display: flex;
-	align-items: center;
-	gap: 0.55rem;
+.toggle-row:hover {
+	background-color: var(--bedrock-surface-elevated);
 }
 
-.section-icon {
-	width: 18px;
-	height: 18px;
-	color: var(--bedrock-gold);
+.toggle-title {
+	font-size: 0.86rem;
+	color: var(--bedrock-text-primary);
 }
 
 .quick-open-row {
 	display: flex;
 	align-items: center;
-	gap: 0.55rem;
+	gap: 0.5rem;
 	flex-wrap: wrap;
 }
 
-.compact-btn {
-	min-height: 32px;
-	padding: 0 0.72rem;
-	font-size: 0.8rem;
-}
-
 .backup-form {
-	display: grid;
-	grid-template-columns: minmax(180px, 1.3fr) minmax(180px, 1fr) auto;
-	align-items: end;
-	gap: 0.75rem;
-	padding: 0.95rem;
-	border-radius: 12px;
-	background-color: var(--bedrock-bg);
-	border: 1px solid var(--bedrock-border);
+	display: flex;
+	align-items: flex-end;
+	gap: 0.7rem;
+	flex-wrap: wrap;
 }
 
-.backup-field {
-	display: flex;
-	flex-direction: column;
-	gap: 0.35rem;
-	min-width: 0;
+.backup-grow {
+	flex: 1;
+	min-width: 200px;
+}
+
+.backup-scope {
+	min-width: 200px;
 }
 
 .backup-submit {
 	min-height: 38px;
 }
 
-.inline-error-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.18rem;
-	min-width: 0;
-	flex: 1;
-	word-break: break-word;
-}
-
-.inline-error-hint {
-	color: #f4e4e4;
-	font-size: 0.8rem;
-}
-
-.status-message-flex {
-	flex: 1;
-	min-width: 0;
-}
-
-.inline-dismiss {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	border-radius: 8px;
-	border: 1px solid rgba(34, 197, 94, 0.32);
-	background: transparent;
-	color: #86efac;
-	cursor: pointer;
-	flex-shrink: 0;
-}
-
-.inline-dismiss:hover {
-	background-color: rgba(34, 197, 94, 0.16);
-}
-
 .backup-empty {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	justify-content: center;
 	text-align: center;
-	gap: 0.35rem;
-	padding: 1.75rem 1.25rem;
-	border-radius: 12px;
-	background-color: var(--bedrock-bg);
-	border: 1px dashed var(--bedrock-border);
-	font-size: 0.86rem;
+	gap: 0.45rem;
+	padding: 2rem 1rem;
+	border-radius: 10px;
+	border: 1px dashed var(--bedrock-border-strong);
 	color: var(--bedrock-text-secondary);
-}
-
-.backup-empty strong {
-	color: var(--bedrock-text-primary);
-	font-size: 0.94rem;
+	font-size: 0.84rem;
 }
 
 .backup-empty-icon {
-	width: 24px;
-	height: 24px;
-	color: var(--bedrock-gold);
+	width: 28px;
+	height: 28px;
+	color: var(--bedrock-text-secondary);
 }
 
 .backups-list {
 	display: flex;
 	flex-direction: column;
-	gap: 0.65rem;
+	border: 1px solid var(--bedrock-border);
+	border-radius: 10px;
+	overflow: hidden;
 }
 
 .backup-row {
@@ -1112,156 +1050,201 @@ async function handleSave() {
 	align-items: center;
 	justify-content: space-between;
 	gap: 1rem;
-	padding: 0.85rem 1rem;
-	border-radius: 12px;
-	background-color: var(--bedrock-bg);
-	border: 1px solid var(--bedrock-border);
-	flex-wrap: wrap;
+	padding: 0.78rem 0.95rem;
+	background-color: var(--bedrock-surface-soft);
+	border-bottom: 1px solid var(--bedrock-border);
+}
+
+.backup-row:last-child {
+	border-bottom: none;
 }
 
 .backup-row-main {
 	display: flex;
 	flex-direction: column;
-	gap: 0.25rem;
+	gap: 0.2rem;
 	min-width: 0;
-	flex: 1;
 }
 
 .backup-row-title {
 	display: flex;
 	align-items: center;
-	gap: 0.55rem;
+	gap: 0.45rem;
 	flex-wrap: wrap;
 }
 
 .backup-name {
-	font-size: 0.92rem;
+	font-size: 0.88rem;
 	color: var(--bedrock-text-primary);
 }
 
 .backup-row-meta {
 	display: flex;
 	align-items: center;
-	gap: 0.45rem;
-	flex-wrap: wrap;
-	font-size: 0.78rem;
+	gap: 0.4rem;
+	font-size: 0.76rem;
 	color: var(--bedrock-text-secondary);
 }
 
 .meta-sep {
-	color: #5e5348;
-}
-
-.status-banner code,
-.modal-warning code {
-	font-family: var(--font-mono, monospace);
-	font-size: 0.82rem;
-	color: #e6ddd2;
-}
-
-.root-strip {
-	display: flex;
-	align-items: center;
-	gap: 0.75rem;
-	padding: 0.75rem 0.95rem;
-	border-radius: 10px;
-	background-color: var(--bedrock-bg);
-	border: 1px solid var(--bedrock-border);
-	flex-wrap: wrap;
-}
-
-.root-label {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.4rem;
-	font-size: 0.78rem;
-	font-weight: 700;
 	color: var(--bedrock-text-secondary);
-	white-space: nowrap;
 }
 
-.root-icon {
-	width: 15px;
-	height: 15px;
-}
-
-.root-path {
-	font-family: var(--font-mono, monospace);
-	font-size: 0.82rem;
-	color: #e6ddd2;
-	word-break: break-all;
-}
-
-.compat-card {
-	padding: 1.35rem;
-	display: flex;
-	flex-direction: column;
-	gap: 0.95rem;
-}
-
-.compat-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem;
-	flex-wrap: wrap;
-}
-
-.compat-title-row {
-	display: flex;
-	align-items: center;
-	gap: 0.55rem;
-}
-
-.compat-list {
-	margin: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 0.65rem;
-}
-
-.compat-row {
+.diagnostics-grid {
 	display: grid;
-	grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
-	gap: 0.5rem 1rem;
-	align-items: start;
-	padding: 0.8rem 0.95rem;
-	border-radius: 10px;
-	background-color: var(--bedrock-bg);
-	border: 1px solid var(--bedrock-border);
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: 0.85rem;
 }
 
-.compat-term {
-	font-size: 0.84rem;
+.metric-tile {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.5rem;
+	padding: 1rem 1.05rem;
+}
+
+.metric-head {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	color: var(--bedrock-text-secondary);
+}
+
+.metric-icon {
+	width: 16px;
+	height: 16px;
+	flex-shrink: 0;
+}
+
+.metric-label {
+	font-size: 0.72rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.metric-value {
+	font-size: 1.05rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
 
-.compat-desc {
-	margin: 0;
+.metric-badge {
+	align-self: flex-start;
+}
+
+.metric-warning {
+	font-size: 0.74rem;
+	color: var(--bedrock-brand-hover);
+}
+
+.metric-action {
+	margin-top: 0.15rem;
+}
+
+.root-row {
 	display: flex;
 	flex-direction: column;
-	gap: 0.3rem;
-	min-width: 0;
-	font-size: 0.83rem;
-	color: var(--bedrock-text-secondary);
+	gap: 0.4rem;
 }
 
-.compat-desc code {
+.root-label {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	font-size: 0.86rem;
+	color: var(--bedrock-text-primary);
+}
+
+.root-path {
 	font-family: var(--font-mono, monospace);
-	font-size: 0.79rem;
-	color: #e6ddd2;
-}
-
-.compat-path {
+	font-size: 0.78rem;
+	padding: 0.55rem 0.75rem;
+	border-radius: 10px;
+	background-color: var(--bedrock-bg);
+	border: 1px solid var(--bedrock-border);
+	color: var(--bedrock-text-secondary);
 	word-break: break-all;
 }
 
-.compat-actions {
+.status-banner {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.55rem;
+	padding: 0.7rem 0.9rem;
+	border-radius: 10px;
+	font-size: 0.82rem;
+}
+
+.status-amber {
+	border: 1px solid var(--bedrock-brand-border);
+	background-color: var(--bedrock-brand-soft);
+	color: var(--bedrock-brand-hover);
+}
+
+.status-error {
+	border: 1px solid var(--bedrock-danger-border);
+	background-color: var(--bedrock-danger-soft);
+	color: var(--bedrock-danger-text);
+}
+
+.status-icon {
+	width: 16px;
+	height: 16px;
+	margin-top: 1px;
+	flex-shrink: 0;
+}
+
+.icon-amber {
+	color: var(--bedrock-brand-hover);
+}
+
+.icon-danger {
+	color: var(--bedrock-danger-text);
+}
+
+.status-message-flex {
+	flex: 1;
+}
+
+.inline-dismiss {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: currentColor;
+	cursor: pointer;
+}
+
+.inline-error-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 0.14rem;
+}
+
+.inline-error-hint {
+	color: var(--bedrock-brand-hover);
+	font-size: 0.76rem;
+}
+
+.empty-state {
 	display: flex;
 	align-items: center;
-	gap: 0.55rem;
-	flex-wrap: wrap;
+	justify-content: center;
+	padding: 2.5rem 1.25rem;
+	font-size: 0.88rem;
+	color: var(--bedrock-text-secondary);
+}
+
+.btn-icon {
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
 }
 
 .modal-backdrop {
@@ -1271,17 +1254,15 @@ async function handleSave() {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	padding: 1.5rem;
-	background-color: rgba(10, 9, 8, 0.72);
-	backdrop-filter: blur(4px);
+	padding: 1.25rem;
+	background-color: rgba(10, 8, 6, 0.78);
 }
 
 .modal-dialog {
 	width: 100%;
 	max-width: 480px;
 	padding: 1.35rem;
-	background-color: var(--bedrock-surface);
-	box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+	box-shadow: var(--bedrock-shadow-modal);
 }
 
 .modal-header {
@@ -1289,12 +1270,12 @@ async function handleSave() {
 	align-items: center;
 	justify-content: space-between;
 	gap: 1rem;
-	margin-bottom: 1rem;
+	margin-bottom: 0.95rem;
 }
 
 .modal-title {
 	margin: 0;
-	font-size: 1.15rem;
+	font-size: 1.1rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
@@ -1312,60 +1293,27 @@ async function handleSave() {
 	cursor: pointer;
 }
 
-.modal-close:hover:not(:disabled) {
-	color: var(--bedrock-text-primary);
-	border-color: #4a4037;
-}
-
-.modal-close:disabled {
-	opacity: 0.55;
-	cursor: not-allowed;
-}
-
 .modal-body {
 	display: flex;
 	flex-direction: column;
-	gap: 1rem;
-}
-
-.modal-warning {
-	display: flex;
-	align-items: flex-start;
-	gap: 0.65rem;
-	padding: 0.85rem 0.95rem;
-	border-radius: 10px;
-	background-color: var(--bedrock-warning-soft);
-	border: 1px solid rgba(245, 158, 11, 0.36);
-	font-size: 0.84rem;
-	line-height: 1.45;
-	color: var(--bedrock-text-secondary);
-}
-
-.icon-warning {
-	color: var(--bedrock-warning);
+	gap: 0.95rem;
 }
 
 .restore-summary {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.7rem;
+	gap: 0.65rem;
 	padding: 0.85rem 0.95rem;
 	border-radius: 10px;
-	background-color: var(--bedrock-bg);
 	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface-soft);
 }
 
 .summary-item {
 	display: flex;
 	flex-direction: column;
-	gap: 0.15rem;
-	font-size: 0.84rem;
-	color: var(--bedrock-text-secondary);
-	min-width: 0;
-	word-break: break-word;
-}
-
-.summary-item strong {
+	gap: 0.14rem;
+	font-size: 0.8rem;
 	color: var(--bedrock-text-primary);
 }
 
@@ -1374,40 +1322,13 @@ async function handleSave() {
 	font-weight: 700;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
-	color: #9e9185;
+	color: var(--bedrock-text-secondary);
 }
 
 .modal-actions {
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 0.6rem;
-}
-
-.btn-icon {
-	width: 15px;
-	height: 15px;
-}
-
-.is-spinning {
-	animation: settings-spin 0.9s linear infinite;
-}
-
-@keyframes settings-spin {
-	from {
-		transform: rotate(0deg);
-	}
-	to {
-		transform: rotate(360deg);
-	}
-}
-
-@media (max-width: 780px) {
-	.field-pair,
-	.backup-form,
-	.restore-summary,
-	.compat-row {
-		grid-template-columns: 1fr;
-	}
+	gap: 0.55rem;
 }
 </style>

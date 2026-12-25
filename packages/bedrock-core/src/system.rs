@@ -1,10 +1,11 @@
 use crate::error::{BedrockError, Result};
-use crate::models::BedrockSystemStatus;
+use crate::models::{BedrockPackageFormat, BedrockSystemStatus};
 use crate::paths::BedrockPaths;
 use std::path::Path;
 use sysinfo::{Disks, MemoryRefreshKind, ProcessRefreshKind, RefreshKind, System};
 
 pub const MINECRAFT_RELEASE_PFN: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
+pub const MINECRAFT_PREVIEW_PFN: &str = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
 const MINECRAFT_PROCESS_NAME: &str = "minecraft.windows.exe";
 
 pub async fn get_system_status(paths: &BedrockPaths) -> Result<BedrockSystemStatus> {
@@ -42,15 +43,7 @@ pub fn open_developer_settings() -> Result<()> {
 }
 
 fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
-    let (
-        windows_version,
-        windows_build,
-        developer_mode_enabled,
-        uwp_package_installed,
-        installed_package_version,
-        installed_package_full_name,
-        uwp_query_warning,
-    ) = query_os_and_uwp();
+    let os_info = query_os_and_uwp();
 
     static TOTAL_RAM_BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
@@ -64,23 +57,82 @@ fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
     let free_disk_bytes = find_free_disk_bytes(paths.root());
 
     BedrockSystemStatus {
-        windows_version,
-        windows_build,
-        developer_mode_enabled,
-        uwp_package_installed,
-        installed_package_version,
-        installed_package_full_name,
+        windows_version: os_info.windows_version,
+        windows_build: os_info.windows_build,
+        developer_mode_enabled: os_info.developer_mode_enabled,
+        uwp_package_installed: os_info.uwp_package_installed,
+        installed_package_version: os_info.installed_package_version,
+        installed_package_full_name: os_info.installed_package_full_name,
         bedrock_running,
         data_root_path: paths.root().to_string_lossy().into_owned(),
         free_disk_bytes,
         total_ram_bytes,
-        uwp_query_warning,
+        uwp_query_warning: os_info.uwp_query_warning,
+        gaming_services_installed: os_info.gaming_services_installed,
+        installed_package_format: os_info.installed_package_format,
+        installed_display_version: os_info.installed_display_version,
+        preview_package_installed: os_info.preview_package_installed,
     }
 }
 
+struct OsAndPackageSnapshot {
+    windows_version: String,
+    windows_build: u32,
+    developer_mode_enabled: bool,
+    uwp_package_installed: bool,
+    installed_package_version: Option<String>,
+    installed_package_full_name: Option<String>,
+    uwp_query_warning: Option<String>,
+    gaming_services_installed: bool,
+    installed_package_format: Option<BedrockPackageFormat>,
+    installed_display_version: Option<String>,
+    preview_package_installed: bool,
+}
+
+struct PackageProbeSnapshot {
+    installed: bool,
+    version: Option<String>,
+    full_name: Option<String>,
+    warning: Option<String>,
+    gaming_services_installed: bool,
+    installed_package_format: Option<BedrockPackageFormat>,
+    installed_display_version: Option<String>,
+    preview_package_installed: bool,
+}
+
+pub(crate) fn format_display_version(
+    raw_version: &str,
+    format: BedrockPackageFormat,
+) -> String {
+    if format == BedrockPackageFormat::GdkMsixvc {
+        let mut parts = raw_version.trim().split('.');
+        if let (Some(major), Some(minor), Some(build), Some(rev), None) = (
+            parts.next().and_then(|s| s.parse::<u32>().ok()),
+            parts.next().and_then(|s| s.parse::<u32>().ok()),
+            parts.next().and_then(|s| s.parse::<u32>().ok()),
+            parts.next().and_then(|s| s.parse::<u32>().ok()),
+            parts.next(),
+        ) && let Some(decoded) =
+            crate::gdk_backend::decode_gdk_package_version(major, minor, build, rev)
+        {
+            return decoded;
+        }
+    }
+    raw_version.to_string()
+}
+
 pub(crate) fn is_bedrock_running() -> bool {
-    let sys = System::new_with_specifics(
+    let mut sys = System::new_with_specifics(
         RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
+    );
+    is_bedrock_running_with_system(&mut sys)
+}
+
+pub(crate) fn is_bedrock_running_with_system(sys: &mut System) -> bool {
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing(),
     );
     sys.processes()
         .values()
@@ -108,15 +160,7 @@ pub(crate) fn is_developer_mode_enabled() -> bool {
 }
 
 #[cfg(windows)]
-fn query_os_and_uwp() -> (
-    String,
-    u32,
-    bool,
-    bool,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
+fn query_os_and_uwp() -> OsAndPackageSnapshot {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
 
@@ -142,19 +186,21 @@ fn query_os_and_uwp() -> (
         };
 
     let developer_mode_enabled = is_developer_mode_enabled();
+    let probe = query_installed_uwp_package();
 
-    let (uwp_installed, pkg_version, pkg_full_name, uwp_query_warning) =
-        query_installed_uwp_package();
-
-    (
+    OsAndPackageSnapshot {
         windows_version,
         windows_build,
         developer_mode_enabled,
-        uwp_installed,
-        pkg_version,
-        pkg_full_name,
-        uwp_query_warning,
-    )
+        uwp_package_installed: probe.installed,
+        installed_package_version: probe.version,
+        installed_package_full_name: probe.full_name,
+        uwp_query_warning: probe.warning,
+        gaming_services_installed: probe.gaming_services_installed,
+        installed_package_format: probe.installed_package_format,
+        installed_display_version: probe.installed_display_version,
+        preview_package_installed: probe.preview_package_installed,
+    }
 }
 
 #[cfg(windows)]
@@ -192,7 +238,9 @@ impl Drop for WinRtApartmentGuard {
 }
 
 #[cfg(windows)]
-fn query_installed_uwp_package() -> (bool, Option<String>, Option<String>, Option<String>) {
+fn query_installed_uwp_package() -> PackageProbeSnapshot {
+    use crate::backend::InstalledPackageInfo;
+    use crate::gdk_backend::{GAMING_SERVICES_PFN, is_gdk_installed_package};
     use windows::Management::Deployment::PackageManager;
     use windows_core::HSTRING;
 
@@ -201,7 +249,16 @@ fn query_installed_uwp_package() -> (bool, Option<String>, Option<String>, Optio
         Err(err) => {
             let warning = format!("Failed to initialize WinRT MTA apartment: {err}");
             tracing::warn!("{warning}");
-            return (false, None, None, Some(warning));
+            return PackageProbeSnapshot {
+                installed: false,
+                version: None,
+                full_name: None,
+                warning: Some(warning),
+                gaming_services_installed: false,
+                installed_package_format: None,
+                installed_display_version: None,
+                preview_package_installed: false,
+            };
         }
     };
 
@@ -210,29 +267,77 @@ fn query_installed_uwp_package() -> (bool, Option<String>, Option<String>, Optio
         Err(err) => {
             let warning = format!("Failed to create WinRT PackageManager: {err}");
             tracing::warn!("{warning}");
-            return (false, None, None, Some(warning));
+            return PackageProbeSnapshot {
+                installed: false,
+                version: None,
+                full_name: None,
+                warning: Some(warning),
+                gaming_services_installed: false,
+                installed_package_format: None,
+                installed_display_version: None,
+                preview_package_installed: false,
+            };
         }
     };
 
     let user_sid = HSTRING::new();
+    let gs_family = HSTRING::from(GAMING_SERVICES_PFN);
+    let gaming_services_installed = manager
+        .FindPackagesByUserSecurityIdPackageFamilyName(&user_sid, &gs_family)
+        .ok()
+        .is_some_and(|packages| packages.into_iter().next().is_some());
+
+    let preview_family = HSTRING::from(MINECRAFT_PREVIEW_PFN);
+    let preview_package_installed = manager
+        .FindPackagesByUserSecurityIdPackageFamilyName(&user_sid, &preview_family)
+        .ok()
+        .is_some_and(|packages| packages.into_iter().next().is_some());
+
     let family_name = HSTRING::from(MINECRAFT_RELEASE_PFN);
     let packages = match manager.FindPackagesByUserSecurityIdPackageFamilyName(&user_sid, &family_name) {
         Ok(packages) => packages,
         Err(err) => {
             let warning = format!("Failed to query Minecraft UWP package: {err}");
             tracing::warn!("{warning}");
-            return (false, None, None, Some(warning));
+            return PackageProbeSnapshot {
+                installed: false,
+                version: None,
+                full_name: None,
+                warning: Some(warning),
+                gaming_services_installed,
+                installed_package_format: None,
+                installed_display_version: None,
+                preview_package_installed,
+            };
         }
     };
 
     let Some(package) = packages.into_iter().next() else {
-        return (false, None, None, None);
+        return PackageProbeSnapshot {
+            installed: false,
+            version: None,
+            full_name: None,
+            warning: None,
+            gaming_services_installed,
+            installed_package_format: None,
+            installed_display_version: None,
+            preview_package_installed,
+        };
     };
 
     let Ok(id) = package.Id() else {
         let warning = "Minecraft UWP package found but PackageId could not be read".to_string();
         tracing::warn!("{warning}");
-        return (true, None, None, Some(warning));
+        return PackageProbeSnapshot {
+            installed: true,
+            version: None,
+            full_name: None,
+            warning: Some(warning),
+            gaming_services_installed,
+            installed_package_format: Some(BedrockPackageFormat::UwpAppx),
+            installed_display_version: None,
+            preview_package_installed,
+        };
     };
 
     let mut warnings = Vec::new();
@@ -256,29 +361,67 @@ fn query_installed_uwp_package() -> (bool, Option<String>, Option<String>, Optio
         }
     };
 
+    let installed_location = package
+        .InstalledLocation()
+        .ok()
+        .and_then(|folder| folder.Path().ok())
+        .map(|path| path.to_string());
+    let is_development_mode = package.IsDevelopmentMode().unwrap_or(false);
+
+    let info = InstalledPackageInfo {
+        version: version.clone().unwrap_or_default(),
+        full_name: full_name.clone().unwrap_or_default(),
+        installed_location,
+        is_development_mode,
+    };
+    let installed_package_format = if is_gdk_installed_package(&info) {
+        BedrockPackageFormat::GdkMsixvc
+    } else {
+        BedrockPackageFormat::UwpAppx
+    };
+    let installed_display_version = version
+        .as_deref()
+        .map(|raw| format_display_version(raw, installed_package_format));
+
     let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
-    (true, version, full_name, warning)
+    PackageProbeSnapshot {
+        installed: true,
+        version,
+        full_name,
+        warning,
+        gaming_services_installed,
+        installed_package_format: Some(installed_package_format),
+        installed_display_version,
+        preview_package_installed,
+    }
 }
 
 #[cfg(not(windows))]
-fn query_os_and_uwp() -> (
-    String,
-    u32,
-    bool,
-    bool,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
-    (
-        std::env::consts::OS.to_string(),
-        0,
-        false,
-        false,
-        None,
-        None,
-        None,
-    )
+fn query_os_and_uwp() -> OsAndPackageSnapshot {
+    OsAndPackageSnapshot {
+        windows_version: std::env::consts::OS.to_string(),
+        windows_build: 0,
+        developer_mode_enabled: false,
+        uwp_package_installed: false,
+        installed_package_version: None,
+        installed_package_full_name: None,
+        uwp_query_warning: None,
+        gaming_services_installed: false,
+        installed_package_format: None,
+        installed_display_version: None,
+        preview_package_installed: false,
+    }
+}
+
+pub(crate) fn detect_installed_package_format_best_effort() -> Option<BedrockPackageFormat> {
+    #[cfg(windows)]
+    {
+        query_installed_uwp_package().installed_package_format
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 pub(crate) fn find_free_disk_bytes(target_path: &Path) -> u64 {

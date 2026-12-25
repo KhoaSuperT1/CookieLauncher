@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import {
-	CheckCircleIcon,
+	CheckIcon,
+	CopyIcon,
+	CubeIcon,
 	EditIcon,
-	FolderIcon,
+	FolderOpenIcon,
 	LayersIcon,
+	MoreHorizontalIcon,
+	PlayIcon,
 	PlusIcon,
+	SearchIcon,
 	TrashIcon,
 	TriangleAlertIcon,
 	XIcon,
@@ -12,27 +17,57 @@ import {
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
+	type BedrockChannel,
 	type BedrockErrorPayload,
 	type BedrockInstallation,
+	type BedrockVersion,
 	formatBedrockError,
+	formatBedrockVersionDisplayName,
 	isBedrockErrorPayload,
 } from '@/platform/bedrock/types'
 import { useBedrockStore } from '@/stores/bedrockStore'
 
 const LATEST_RELEASE_UUID = 'latest-release'
+const LATEST_PREVIEW_UUID = 'latest-preview'
+const LATEST_BETA_UUID = 'latest-beta'
+const SYNTHETIC_VERSION_UUIDS = new Set([
+	LATEST_RELEASE_UUID,
+	LATEST_PREVIEW_UUID,
+	LATEST_BETA_UUID,
+])
 
 const store = useBedrockStore()
+
+const searchQuery = ref('')
+const sortBy = ref<'latest' | 'name'>('latest')
+const showReleases = ref(true)
+const showPreviews = ref(true)
+const showBetas = ref(true)
+const installedOnly = ref(false)
+const openMenuId = ref<string | null>(null)
+const actionError = ref<BedrockErrorPayload | string | null>(null)
+const duplicatingId = ref<string | null>(null)
 
 const showCreateModal = ref(false)
 const createName = ref('')
 const createDirectoryName = ref('')
 const createVersionUuid = ref(LATEST_RELEASE_UUID)
+const createVersionSearch = ref('')
+const createShowReleases = ref(true)
+const createShowPreviews = ref(true)
+const createShowBetas = ref(true)
+const createInstalledOnly = ref(false)
 const createError = ref<BedrockErrorPayload | string | null>(null)
 const submittingCreate = ref(false)
 
 const editingTarget = ref<BedrockInstallation | null>(null)
 const editName = ref('')
 const editVersionUuid = ref(LATEST_RELEASE_UUID)
+const editVersionSearch = ref('')
+const editShowReleases = ref(true)
+const editShowPreviews = ref(true)
+const editShowBetas = ref(true)
+const editInstalledOnly = ref(false)
 const editError = ref<BedrockErrorPayload | string | null>(null)
 const submittingEdit = ref(false)
 
@@ -41,6 +76,12 @@ const deleteFolderData = ref(false)
 const deleteError = ref<BedrockErrorPayload | string | null>(null)
 const submittingDelete = ref(false)
 
+const concreteVersions = computed(() =>
+	store.versions.value.filter((item) => !SYNTHETIC_VERSION_UUIDS.has(item.uuid)),
+)
+
+const isLaunching = computed(() => store.launchingInstallationId.value !== null)
+
 const defaultVersionUuid = computed(
 	() =>
 		store.selectedInstallation.value?.version_uuid ??
@@ -48,90 +89,223 @@ const defaultVersionUuid = computed(
 		LATEST_RELEASE_UUID,
 )
 
-const versionNameMap = computed(() => {
-	const map = new Map<string, string>()
-	for (const version of store.versions.value) {
-		map.set(version.uuid, version.version_name)
-	}
-	return map
-})
-
-interface VersionOption {
+interface PickerOption {
 	uuid: string
 	label: string
+	resolvedLabel: string | null
+	channel: BedrockChannel
+	isInstalled: boolean
+	isLatest: boolean
 }
 
-function buildVersionOptions(selectedUuid: string): VersionOption[] {
-	const options: VersionOption[] = []
-	const seen = new Set<string>()
-	const latestConcrete = store.versions.value.find((item) => item.uuid !== LATEST_RELEASE_UUID)
-	const latestParts: string[] = ['Latest Release']
-	if (latestConcrete?.status === 'installed') {
-		latestParts.push('[Installed]')
+function getSyntheticTitle(uuid: string): string | null {
+	if (uuid === LATEST_RELEASE_UUID) {
+		return 'Latest Release'
 	}
-	if (latestConcrete?.package_format === 'gdk_msixvc') {
-		latestParts.push('[GDK .msixvc - pending]')
+	if (uuid === LATEST_PREVIEW_UUID) {
+		return 'Latest Preview'
 	}
-	options.push({
-		uuid: LATEST_RELEASE_UUID,
-		label: latestParts.join(' '),
-	})
-	seen.add(LATEST_RELEASE_UUID)
+	if (uuid === LATEST_BETA_UUID) {
+		return 'Latest Beta'
+	}
+	return null
+}
 
-	for (const version of store.versions.value) {
+function getSyntheticChannel(uuid: string): BedrockChannel {
+	if (uuid === LATEST_PREVIEW_UUID) {
+		return 'preview'
+	}
+	if (uuid === LATEST_BETA_UUID) {
+		return 'beta'
+	}
+	return 'release'
+}
+
+function resolveVersionInfo(versionUuid: string): {
+	label: string
+	concrete: BedrockVersion | null
+	channel: BedrockChannel
+	isInstalled: boolean
+} {
+	const syntheticTitle = getSyntheticTitle(versionUuid)
+	const concrete = store.resolveEffectiveVersion(versionUuid)
+	const channel = syntheticTitle ? getSyntheticChannel(versionUuid) : (concrete?.channel ?? 'release')
+	const label = syntheticTitle
+		? concrete
+			? `${syntheticTitle} • ${formatBedrockVersionDisplayName(concrete)}`
+			: syntheticTitle
+		: concrete
+			? formatBedrockVersionDisplayName(concrete)
+			: 'Release'
+	return {
+		label,
+		concrete,
+		channel,
+		isInstalled: concrete?.status === 'installed',
+	}
+}
+
+function isChannelAllowed(
+	channel: BedrockChannel,
+	releases: boolean,
+	previews: boolean,
+	betas: boolean,
+): boolean {
+	if (channel === 'preview') {
+		return previews
+	}
+	if (channel === 'beta') {
+		return betas
+	}
+	return releases
+}
+
+function buildPickerOptions(
+	selectedUuid: string,
+	query: string,
+	releases: boolean,
+	previews: boolean,
+	betas: boolean,
+	onlyInstalled: boolean,
+): PickerOption[] {
+	const all: PickerOption[] = []
+	const seen = new Set<string>()
+	const syntheticEntries: Array<{ uuid: string; title: string; channel: BedrockChannel }> = [
+		{ uuid: LATEST_RELEASE_UUID, title: 'Latest Release', channel: 'release' },
+		{ uuid: LATEST_PREVIEW_UUID, title: 'Latest Preview', channel: 'preview' },
+		{ uuid: LATEST_BETA_UUID, title: 'Latest Beta', channel: 'beta' },
+	]
+
+	for (const entry of syntheticEntries) {
+		const target = store.resolveEffectiveVersion(entry.uuid)
+		all.push({
+			uuid: entry.uuid,
+			label: entry.title,
+			resolvedLabel: target ? formatBedrockVersionDisplayName(target) : null,
+			channel: entry.channel,
+			isInstalled: target?.status === 'installed',
+			isLatest: true,
+		})
+		seen.add(entry.uuid)
+	}
+
+	for (const version of concreteVersions.value) {
 		if (seen.has(version.uuid)) {
 			continue
 		}
 		seen.add(version.uuid)
-		const parts: string[] = [version.version_name]
-		if (version.status === 'installed') {
-			parts.push('[Installed]')
-		}
-		if (version.package_format === 'gdk_msixvc') {
-			parts.push('[GDK .msixvc - pending]')
-		}
-		options.push({
+		all.push({
 			uuid: version.uuid,
-			label: parts.join(' '),
+			label: formatBedrockVersionDisplayName(version),
+			resolvedLabel: null,
+			channel: version.channel,
+			isInstalled: version.status === 'installed',
+			isLatest: false,
 		})
 	}
 
 	if (selectedUuid && !seen.has(selectedUuid)) {
-		options.push({
+		all.push({
 			uuid: selectedUuid,
-			label: selectedUuid,
+			label: 'Saved version',
+			resolvedLabel: null,
+			channel: 'release',
+			isInstalled: false,
+			isLatest: false,
 		})
 	}
 
-	return options
+	const needle = query.trim().toLowerCase()
+	return all.filter((opt) => {
+		if (!isChannelAllowed(opt.channel, releases, previews, betas)) {
+			return false
+		}
+		if (onlyInstalled && !opt.isInstalled) {
+			return false
+		}
+		if (needle.length === 0) {
+			return true
+		}
+		return (
+			opt.label.toLowerCase().includes(needle) ||
+			(opt.resolvedLabel?.toLowerCase().includes(needle) ?? false) ||
+			opt.channel.toLowerCase().includes(needle)
+		)
+	})
 }
 
-const createVersionOptions = computed(() => buildVersionOptions(createVersionUuid.value))
-const editVersionOptions = computed(() => buildVersionOptions(editVersionUuid.value))
+const createPickerOptions = computed(() =>
+	buildPickerOptions(
+		createVersionUuid.value,
+		createVersionSearch.value,
+		createShowReleases.value,
+		createShowPreviews.value,
+		createShowBetas.value,
+		createInstalledOnly.value,
+	),
+)
 
-function isGdkVersion(versionUuid: string): boolean {
-	if (versionUuid === LATEST_RELEASE_UUID) {
-		const latestConcrete = store.versions.value.find((item) => item.uuid !== LATEST_RELEASE_UUID)
-		return latestConcrete?.package_format === 'gdk_msixvc'
-	}
-	return (
-		store.versions.value.find((item) => item.uuid === versionUuid)?.package_format === 'gdk_msixvc'
-	)
-}
+const editPickerOptions = computed(() =>
+	buildPickerOptions(
+		editVersionUuid.value,
+		editVersionSearch.value,
+		editShowReleases.value,
+		editShowPreviews.value,
+		editShowBetas.value,
+		editInstalledOnly.value,
+	),
+)
 
-function resolveVersionLabel(versionUuid: string): string {
-	return versionNameMap.value.get(versionUuid) ?? versionUuid
-}
+const filteredInstallations = computed(() => {
+	const needle = searchQuery.value.trim().toLowerCase()
+	const list = store.installations.value.filter((item) => {
+		const info = resolveVersionInfo(item.version_uuid)
+		if (!isChannelAllowed(info.channel, showReleases.value, showPreviews.value, showBetas.value)) {
+			return false
+		}
+		if (installedOnly.value && !info.isInstalled) {
+			return false
+		}
+		if (needle.length === 0) {
+			return true
+		}
+		return (
+			item.name.toLowerCase().includes(needle) ||
+			info.label.toLowerCase().includes(needle) ||
+			item.directory_name.toLowerCase().includes(needle)
+		)
+	})
 
-function formatTimestamp(value: string | null): string {
-	if (!value) {
-		return 'Never played'
+	return [...list].sort((a, b) => {
+		if (sortBy.value === 'name') {
+			return a.name.localeCompare(b.name)
+		}
+		const aTime = a.last_played_at ? Date.parse(a.last_played_at) : 0
+		const bTime = b.last_played_at ? Date.parse(b.last_played_at) : 0
+		if (bTime !== aTime) {
+			return bTime - aTime
+		}
+		return a.name.localeCompare(b.name)
+	})
+})
+
+const hasActiveFilters = computed(
+	() =>
+		searchQuery.value.trim().length > 0 ||
+		!showReleases.value ||
+		!showPreviews.value ||
+		!showBetas.value ||
+		installedOnly.value,
+)
+
+function formatChannelLabel(channel: BedrockChannel): string {
+	if (channel === 'preview') {
+		return 'Preview'
 	}
-	const date = new Date(value)
-	if (Number.isNaN(date.getTime())) {
-		return value
+	if (channel === 'beta') {
+		return 'Beta'
 	}
-	return date.toLocaleString()
+	return 'Release'
 }
 
 function formatErrorCode(value: BedrockErrorPayload | string | null): string | null {
@@ -142,10 +316,75 @@ function formatErrorText(value: BedrockErrorPayload | string | null): string | n
 	return value ? formatBedrockError(value) : null
 }
 
+function resetFilters() {
+	searchQuery.value = ''
+	showReleases.value = true
+	showPreviews.value = true
+	showBetas.value = true
+	installedOnly.value = false
+}
+
+function toggleMoreMenu(id: string) {
+	openMenuId.value = openMenuId.value === id ? null : id
+}
+
+function handleDocumentPointerDown(event: PointerEvent) {
+	if (!openMenuId.value) {
+		return
+	}
+	const target = event.target as Element | null
+	if (target && !target.closest('.more-menu-wrap')) {
+		openMenuId.value = null
+	}
+}
+
+async function handlePlay(item: BedrockInstallation) {
+	if (isLaunching.value) {
+		return
+	}
+	openMenuId.value = null
+	actionError.value = null
+	const outcome = await store.playInstallation(item.id)
+	if (outcome.error) {
+		actionError.value = outcome.error
+	}
+}
+
+function handleOpenFolder(item: BedrockInstallation) {
+	openMenuId.value = null
+	void store.openDataFolder(`installation:${item.id}`)
+}
+
+async function handleDuplicate(item: BedrockInstallation) {
+	if (duplicatingId.value !== null) {
+		return
+	}
+	openMenuId.value = null
+	actionError.value = null
+	duplicatingId.value = item.id
+	try {
+		const outcome = await store.createInstallation({
+			name: `${item.name} Copy`,
+			version_uuid: item.version_uuid,
+		})
+		if (!outcome.installation) {
+			actionError.value = outcome.error ?? 'Failed to duplicate installation.'
+		}
+	} finally {
+		duplicatingId.value = null
+	}
+}
+
 function openCreateModal() {
+	openMenuId.value = null
 	createName.value = ''
 	createDirectoryName.value = ''
 	createVersionUuid.value = defaultVersionUuid.value
+	createVersionSearch.value = ''
+	createShowReleases.value = true
+	createShowPreviews.value = true
+	createShowBetas.value = true
+	createInstalledOnly.value = false
 	createError.value = null
 	store.clearError()
 	showCreateModal.value = true
@@ -186,9 +425,15 @@ async function submitCreate() {
 }
 
 function openEditModal(installation: BedrockInstallation) {
+	openMenuId.value = null
 	editingTarget.value = installation
 	editName.value = installation.name
 	editVersionUuid.value = installation.version_uuid
+	editVersionSearch.value = ''
+	editShowReleases.value = true
+	editShowPreviews.value = true
+	editShowBetas.value = true
+	editInstalledOnly.value = false
 	editError.value = null
 	store.clearError()
 }
@@ -230,6 +475,7 @@ async function submitEdit() {
 }
 
 function openDeleteModal(installation: BedrockInstallation) {
+	openMenuId.value = null
 	deleteTarget.value = installation
 	deleteFolderData.value = false
 	deleteError.value = null
@@ -269,7 +515,9 @@ function handleEscapeKey(event: KeyboardEvent) {
 	if (event.key !== 'Escape') {
 		return
 	}
-	if (showCreateModal.value) {
+	if (openMenuId.value) {
+		openMenuId.value = null
+	} else if (showCreateModal.value) {
 		closeCreateModal()
 	} else if (editingTarget.value) {
 		closeEditModal()
@@ -280,113 +528,284 @@ function handleEscapeKey(event: KeyboardEvent) {
 
 onMounted(() => {
 	window.addEventListener('keydown', handleEscapeKey)
+	document.addEventListener('pointerdown', handleDocumentPointerDown)
 })
 
 onUnmounted(() => {
 	window.removeEventListener('keydown', handleEscapeKey)
+	document.removeEventListener('pointerdown', handleDocumentPointerDown)
 })
 </script>
 
 <template>
-	<div class="installations-view">
-		<header class="view-header">
-			<div class="header-copy">
-				<div class="title-row">
-					<h1 class="view-title">Installations</h1>
-					<span class="bedrock-badge">{{ store.installations.value.length }}</span>
+	<div class="installations-page">
+		<section class="filter-toolbar" aria-label="Installation filters">
+			<div class="toolbar-col">
+				<label for="installations-search" class="toolbar-label">Search</label>
+				<div class="search-wrap">
+					<SearchIcon class="search-icon" aria-hidden="true" />
+					<input
+						id="installations-search"
+						v-model="searchQuery"
+						type="search"
+						class="bedrock-input search-input"
+						placeholder="Search installations..."
+					/>
+					<button
+						v-if="searchQuery.length > 0"
+						type="button"
+						class="search-clear"
+						aria-label="Clear search"
+						@click="searchQuery = ''"
+					>
+						<XIcon class="btn-icon" aria-hidden="true" />
+					</button>
 				</div>
-				<p class="view-subtitle">
-					Isolated Bedrock profiles stored in <code>bedrock.db</code> with separate directory names.
-				</p>
 			</div>
-			<button type="button" class="bedrock-btn bedrock-btn-primary" @click="openCreateModal">
-				<PlusIcon class="btn-icon" />
-				<span>New Installation</span>
-			</button>
-		</header>
 
-		<div v-if="store.loading.value && store.installations.value.length === 0" class="bedrock-card empty-state">
-			<LayersIcon class="empty-icon" />
-			<p class="empty-title">Loading installations...</p>
-		</div>
+			<div class="toolbar-divider" aria-hidden="true"></div>
 
-		<div v-else-if="store.installations.value.length === 0" class="bedrock-card empty-state">
-			<LayersIcon class="empty-icon" />
-			<h2 class="empty-title">No Bedrock installations yet</h2>
-			<p class="empty-desc">
-				Create your first isolated Release installation to prepare its data folder and settings.
-			</p>
-			<button type="button" class="bedrock-btn bedrock-btn-primary" @click="openCreateModal">
-				<PlusIcon class="btn-icon" />
-				<span>Create Installation</span>
-			</button>
-		</div>
+			<div class="toolbar-col">
+				<label for="installations-sort" class="toolbar-label">Sort By</label>
+				<select id="installations-sort" v-model="sortBy" class="bedrock-select">
+					<option value="latest">Latest Played</option>
+					<option value="name">Name</option>
+				</select>
+			</div>
 
-		<div v-else class="installations-list">
-			<article
-				v-for="item in store.installations.value"
-				:key="item.id"
-				class="bedrock-card installation-card"
-				:class="{ 'is-active': store.selectedInstallationId.value === item.id }"
-			>
-				<div class="card-main">
-					<div class="card-title-row">
-						<h2 class="card-name">{{ item.name }}</h2>
-						<span
-							v-if="store.selectedInstallationId.value === item.id"
-							class="bedrock-badge bedrock-badge-emerald"
-						>
-							<CheckCircleIcon class="chip-icon" />
-							Active
-						</span>
-						<span class="bedrock-badge">{{ resolveVersionLabel(item.version_uuid) }}</span>
-						<span
-							v-if="isGdkVersion(item.version_uuid)"
-							class="bedrock-badge bedrock-badge-gold"
-						>
-							GDK .msixvc
-						</span>
-					</div>
-					<div class="card-meta-row">
-						<span class="meta-item">
-							<FolderIcon class="meta-icon" />
-							<code>{{ item.directory_name }}</code>
-						</span>
-						<span class="meta-divider">&middot;</span>
-						<span class="meta-item">Last played: {{ formatTimestamp(item.last_played_at) }}</span>
-						<span class="meta-divider">&middot;</span>
-						<span class="meta-item">Created: {{ formatTimestamp(item.created_at) }}</span>
-					</div>
-				</div>
+			<div class="toolbar-divider" aria-hidden="true"></div>
 
-				<div class="card-actions">
+			<div class="toolbar-col">
+				<span class="toolbar-label">Filters</span>
+				<div class="chip-strip" role="group" aria-label="Filter installations">
 					<button
 						type="button"
-						class="bedrock-btn"
-						:class="{ 'bedrock-btn-primary': store.selectedInstallationId.value === item.id }"
-						:disabled="store.selectedInstallationId.value === item.id"
-						@click="store.selectInstallation(item.id)"
+						class="bedrock-filter-chip"
+						:class="{ 'is-active': showReleases }"
+						:aria-pressed="showReleases"
+						@click="showReleases = !showReleases"
 					>
-						<span>{{ store.selectedInstallationId.value === item.id ? 'Selected' : 'Select' }}</span>
+						Releases
 					</button>
-					<button type="button" class="bedrock-btn" @click="openEditModal(item)">
-						<EditIcon class="btn-icon" />
-						<span>Edit</span>
+					<button
+						type="button"
+						class="bedrock-filter-chip"
+						:class="{ 'is-active': showPreviews }"
+						:aria-pressed="showPreviews"
+						@click="showPreviews = !showPreviews"
+					>
+						Previews
 					</button>
-					<button type="button" class="bedrock-btn bedrock-btn-danger" @click="openDeleteModal(item)">
-						<TrashIcon class="btn-icon" />
-						<span>Delete</span>
+					<button
+						type="button"
+						class="bedrock-filter-chip"
+						:class="{ 'is-active': showBetas }"
+						:aria-pressed="showBetas"
+						@click="showBetas = !showBetas"
+					>
+						Betas
+					</button>
+					<button
+						type="button"
+						class="bedrock-filter-chip"
+						:class="{ 'is-active': installedOnly }"
+						:aria-pressed="installedOnly"
+						@click="installedOnly = !installedOnly"
+					>
+						Installed
 					</button>
 				</div>
-			</article>
+			</div>
+		</section>
+
+		<div class="list-workspace">
+			<div class="action-strip">
+				<button type="button" class="bedrock-btn bedrock-btn-primary" @click="openCreateModal">
+					<PlusIcon class="btn-icon" aria-hidden="true" />
+					<span>New installation</span>
+				</button>
+			</div>
+
+			<div v-if="actionError" class="inline-banner" role="alert">
+				<TriangleAlertIcon class="banner-icon" aria-hidden="true" />
+				<div class="banner-copy">
+					<strong v-if="formatErrorCode(actionError)">{{ formatErrorCode(actionError) }}</strong>
+					<span>{{ formatErrorText(actionError) }}</span>
+				</div>
+				<button
+					type="button"
+					class="banner-close"
+					aria-label="Dismiss error"
+					@click="actionError = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
+			<div
+				v-if="store.loading.value && store.installations.value.length === 0"
+				class="bedrock-card empty-panel"
+			>
+				<LayersIcon class="empty-icon" aria-hidden="true" />
+				<p class="empty-title">Loading installations...</p>
+			</div>
+
+			<div v-else-if="filteredInstallations.length === 0" class="bedrock-card empty-panel">
+				<LayersIcon class="empty-icon" aria-hidden="true" />
+				<h2 class="empty-title">
+					{{ hasActiveFilters ? 'No matching installations' : 'No installations yet' }}
+				</h2>
+				<button v-if="hasActiveFilters" type="button" class="bedrock-btn" @click="resetFilters">
+					<span>Reset filters</span>
+				</button>
+				<button
+					v-else
+					type="button"
+					class="bedrock-btn bedrock-btn-primary"
+					@click="openCreateModal"
+				>
+					<PlusIcon class="btn-icon" aria-hidden="true" />
+					<span>New installation</span>
+				</button>
+			</div>
+
+			<div v-else class="bedrock-card rows-frame">
+				<article
+					v-for="item in filteredInstallations"
+					:key="item.id"
+					class="installation-row"
+					:class="{
+						'is-selected': store.selectedInstallationId.value === item.id,
+						'is-menu-open': openMenuId === item.id,
+					}"
+				>
+					<button
+						type="button"
+						class="row-main-btn"
+						@click="store.selectInstallation(item.id)"
+					>
+						<span
+							class="row-icon-tile"
+							:class="{ 'is-installed': resolveVersionInfo(item.version_uuid).isInstalled }"
+							aria-hidden="true"
+						>
+							<CubeIcon class="row-cube-icon" />
+						</span>
+
+						<div class="row-copy">
+							<div class="row-title-line">
+								<span class="row-name">{{ item.name }}</span>
+								<span
+									v-if="resolveVersionInfo(item.version_uuid).channel !== 'release'"
+									class="bedrock-badge bedrock-badge-channel"
+								>
+									{{ formatChannelLabel(resolveVersionInfo(item.version_uuid).channel) }}
+								</span>
+								<span
+									v-if="store.selectedInstallationId.value === item.id"
+									class="bedrock-badge bedrock-badge-amber"
+								>
+									Active
+								</span>
+							</div>
+
+							<div class="row-meta-line">
+								<span class="row-version">{{ resolveVersionInfo(item.version_uuid).label }}</span>
+								<template v-if="resolveVersionInfo(item.version_uuid).isInstalled">
+									<span class="row-sep" aria-hidden="true">&middot;</span>
+									<span class="row-status">
+										<span class="bedrock-dot bedrock-dot-amber" aria-hidden="true"></span>
+										<span>Installed</span>
+									</span>
+								</template>
+								<span class="row-sep" aria-hidden="true">&middot;</span>
+								<code class="row-dir">{{ item.directory_name }}</code>
+							</div>
+						</div>
+					</button>
+
+					<div class="row-actions">
+						<button
+							type="button"
+							class="bedrock-btn bedrock-btn-primary"
+							:disabled="isLaunching"
+							:aria-label="`Play ${item.name}`"
+							@click="handlePlay(item)"
+						>
+							<PlayIcon class="btn-icon" aria-hidden="true" />
+							<span>Play</span>
+						</button>
+
+						<button
+							type="button"
+							class="bedrock-btn bedrock-btn-icon"
+							:aria-label="`Open folder for ${item.name}`"
+							title="Open installation folder"
+							@click="handleOpenFolder(item)"
+						>
+							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+						</button>
+
+						<div class="more-menu-wrap">
+							<button
+								type="button"
+								class="bedrock-btn bedrock-btn-icon"
+								:aria-expanded="openMenuId === item.id"
+								aria-haspopup="menu"
+								:aria-label="`More actions for ${item.name}`"
+								@click="toggleMoreMenu(item.id)"
+							>
+								<MoreHorizontalIcon class="btn-icon" aria-hidden="true" />
+							</button>
+
+							<div v-if="openMenuId === item.id" class="more-popover" role="menu">
+								<button type="button" role="menuitem" class="menu-item" @click="openEditModal(item)">
+									<EditIcon class="btn-icon" aria-hidden="true" />
+									<span>Edit</span>
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									class="menu-item"
+									:disabled="duplicatingId === item.id"
+									@click="handleDuplicate(item)"
+								>
+									<CopyIcon class="btn-icon" aria-hidden="true" />
+									<span>Duplicate</span>
+								</button>
+								<div class="menu-divider"></div>
+								<button
+									type="button"
+									role="menuitem"
+									class="menu-item is-danger"
+									@click="openDeleteModal(item)"
+								>
+									<TrashIcon class="btn-icon" aria-hidden="true" />
+									<span>Delete</span>
+								</button>
+							</div>
+						</div>
+					</div>
+				</article>
+			</div>
 		</div>
 
 		<div v-if="showCreateModal" class="modal-backdrop" @click.self="closeCreateModal">
-			<div class="modal-dialog bedrock-card" role="dialog" aria-modal="true" aria-labelledby="create-title">
+			<div
+				class="modal-dialog bedrock-card"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="create-title"
+			>
 				<div class="modal-header">
 					<h2 id="create-title" class="modal-title">Create Installation</h2>
-					<button type="button" class="modal-close" aria-label="Close modal" @click="closeCreateModal">
-						<XIcon class="btn-icon" />
+					<button
+						type="button"
+						class="modal-close"
+						aria-label="Close modal"
+						@click="closeCreateModal"
+					>
+						<XIcon class="btn-icon" aria-hidden="true" />
 					</button>
 				</div>
 
@@ -405,51 +824,129 @@ onUnmounted(() => {
 					</div>
 
 					<div class="field-group">
+						<span class="field-label">Version</span>
+						<div class="picker-search-wrap">
+							<SearchIcon class="picker-search-icon" aria-hidden="true" />
+							<input
+								v-model="createVersionSearch"
+								type="search"
+								class="bedrock-input picker-search-input"
+								placeholder="Search versions..."
+								aria-label="Search versions"
+							/>
+						</div>
+						<div class="chip-strip" role="group" aria-label="Filter versions">
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': createShowReleases }"
+								:aria-pressed="createShowReleases"
+								@click="createShowReleases = !createShowReleases"
+							>
+								Releases
+							</button>
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': createShowPreviews }"
+								:aria-pressed="createShowPreviews"
+								@click="createShowPreviews = !createShowPreviews"
+							>
+								Previews
+							</button>
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': createShowBetas }"
+								:aria-pressed="createShowBetas"
+								@click="createShowBetas = !createShowBetas"
+							>
+								Betas
+							</button>
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': createInstalledOnly }"
+								:aria-pressed="createInstalledOnly"
+								@click="createInstalledOnly = !createInstalledOnly"
+							>
+								Installed
+							</button>
+						</div>
+
+						<div class="version-picker-list" role="listbox" aria-label="Bedrock versions">
+							<div v-if="createPickerOptions.length === 0" class="picker-empty">
+								No matching versions
+							</div>
+							<button
+								v-for="opt in createPickerOptions"
+								:key="opt.uuid"
+								type="button"
+								role="option"
+								:aria-selected="createVersionUuid === opt.uuid"
+								class="picker-option"
+								:class="{ 'is-selected': createVersionUuid === opt.uuid }"
+								@click="createVersionUuid = opt.uuid"
+							>
+								<span class="picker-option-title">{{ opt.label }}</span>
+								<span class="picker-option-meta">
+									<span v-if="opt.isLatest && opt.resolvedLabel" class="picker-resolved">
+										{{ opt.resolvedLabel }}
+									</span>
+									<span
+										v-if="!opt.isLatest && opt.channel !== 'release'"
+										class="bedrock-badge bedrock-badge-channel"
+									>
+										{{ formatChannelLabel(opt.channel) }}
+									</span>
+									<span v-if="opt.isInstalled" class="bedrock-badge bedrock-badge-amber">
+										Installed
+									</span>
+									<CheckIcon
+										v-if="createVersionUuid === opt.uuid"
+										class="picker-check"
+										aria-hidden="true"
+									/>
+								</span>
+							</button>
+						</div>
+					</div>
+
+					<div class="field-group">
 						<label for="create-install-dir" class="field-label">
-							Custom Directory Name <span class="label-optional">(optional)</span>
+							Directory Name <span class="label-optional">(optional)</span>
 						</label>
 						<input
 							id="create-install-dir"
 							v-model="createDirectoryName"
 							type="text"
-							class="bedrock-input font-mono-input"
-							placeholder="survival-release"
+							class="bedrock-input mono-input"
+							placeholder="survival-world"
 						/>
-						<span class="field-hint">
-							ASCII-safe folder segment only. Leave blank to auto-generate from name.
-						</span>
 					</div>
 
-					<div class="field-group">
-						<label for="create-install-version" class="field-label">Release Version</label>
-						<select
-							id="create-install-version"
-							v-model="createVersionUuid"
-							class="bedrock-select"
-						>
-							<option
-								v-for="opt in createVersionOptions"
-								:key="opt.uuid"
-								:value="opt.uuid"
-							>
-								{{ opt.label }}
-							</option>
-						</select>
-					</div>
-
-					<div v-if="createError" class="inline-error" role="alert">
-						<TriangleAlertIcon class="error-icon" />
-						<div class="error-copy">
+					<div v-if="createError" class="inline-banner is-compact" role="alert">
+						<TriangleAlertIcon class="banner-icon" aria-hidden="true" />
+						<div class="banner-copy">
 							<strong v-if="formatErrorCode(createError)">{{ formatErrorCode(createError) }}</strong>
 							<span>{{ formatErrorText(createError) }}</span>
 						</div>
 					</div>
 
 					<div class="modal-actions">
-						<button type="button" class="bedrock-btn" :disabled="submittingCreate" @click="closeCreateModal">
+						<button
+							type="button"
+							class="bedrock-btn"
+							:disabled="submittingCreate"
+							@click="closeCreateModal"
+						>
 							Cancel
 						</button>
-						<button type="submit" class="bedrock-btn bedrock-btn-primary" :disabled="submittingCreate">
+						<button
+							type="submit"
+							class="bedrock-btn bedrock-btn-primary"
+							:disabled="submittingCreate"
+						>
 							<span>{{ submittingCreate ? 'Creating...' : 'Create' }}</span>
 						</button>
 					</div>
@@ -458,11 +955,21 @@ onUnmounted(() => {
 		</div>
 
 		<div v-if="editingTarget" class="modal-backdrop" @click.self="closeEditModal">
-			<div class="modal-dialog bedrock-card" role="dialog" aria-modal="true" aria-labelledby="edit-title">
+			<div
+				class="modal-dialog bedrock-card"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="edit-title"
+			>
 				<div class="modal-header">
 					<h2 id="edit-title" class="modal-title">Edit Installation</h2>
-					<button type="button" class="modal-close" aria-label="Close modal" @click="closeEditModal">
-						<XIcon class="btn-icon" />
+					<button
+						type="button"
+						class="modal-close"
+						aria-label="Close modal"
+						@click="closeEditModal"
+					>
+						<XIcon class="btn-icon" aria-hidden="true" />
 					</button>
 				</div>
 
@@ -480,20 +987,92 @@ onUnmounted(() => {
 					</div>
 
 					<div class="field-group">
-						<label for="edit-install-version" class="field-label">Release Version</label>
-						<select
-							id="edit-install-version"
-							v-model="editVersionUuid"
-							class="bedrock-select"
-						>
-							<option
-								v-for="opt in editVersionOptions"
-								:key="opt.uuid"
-								:value="opt.uuid"
+						<span class="field-label">Version</span>
+						<div class="picker-search-wrap">
+							<SearchIcon class="picker-search-icon" aria-hidden="true" />
+							<input
+								v-model="editVersionSearch"
+								type="search"
+								class="bedrock-input picker-search-input"
+								placeholder="Search versions..."
+								aria-label="Search versions"
+							/>
+						</div>
+						<div class="chip-strip" role="group" aria-label="Filter versions">
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': editShowReleases }"
+								:aria-pressed="editShowReleases"
+								@click="editShowReleases = !editShowReleases"
 							>
-								{{ opt.label }}
-							</option>
-						</select>
+								Releases
+							</button>
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': editShowPreviews }"
+								:aria-pressed="editShowPreviews"
+								@click="editShowPreviews = !editShowPreviews"
+							>
+								Previews
+							</button>
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': editShowBetas }"
+								:aria-pressed="editShowBetas"
+								@click="editShowBetas = !editShowBetas"
+							>
+								Betas
+							</button>
+							<button
+								type="button"
+								class="bedrock-filter-chip"
+								:class="{ 'is-active': editInstalledOnly }"
+								:aria-pressed="editInstalledOnly"
+								@click="editInstalledOnly = !editInstalledOnly"
+							>
+								Installed
+							</button>
+						</div>
+
+						<div class="version-picker-list" role="listbox" aria-label="Bedrock versions">
+							<div v-if="editPickerOptions.length === 0" class="picker-empty">
+								No matching versions
+							</div>
+							<button
+								v-for="opt in editPickerOptions"
+								:key="opt.uuid"
+								type="button"
+								role="option"
+								:aria-selected="editVersionUuid === opt.uuid"
+								class="picker-option"
+								:class="{ 'is-selected': editVersionUuid === opt.uuid }"
+								@click="editVersionUuid = opt.uuid"
+							>
+								<span class="picker-option-title">{{ opt.label }}</span>
+								<span class="picker-option-meta">
+									<span v-if="opt.isLatest && opt.resolvedLabel" class="picker-resolved">
+										{{ opt.resolvedLabel }}
+									</span>
+									<span
+										v-if="!opt.isLatest && opt.channel !== 'release'"
+										class="bedrock-badge bedrock-badge-channel"
+									>
+										{{ formatChannelLabel(opt.channel) }}
+									</span>
+									<span v-if="opt.isInstalled" class="bedrock-badge bedrock-badge-amber">
+										Installed
+									</span>
+									<CheckIcon
+										v-if="editVersionUuid === opt.uuid"
+										class="picker-check"
+										aria-hidden="true"
+									/>
+								</span>
+							</button>
+						</div>
 					</div>
 
 					<div class="field-group">
@@ -503,19 +1082,28 @@ onUnmounted(() => {
 						</div>
 					</div>
 
-					<div v-if="editError" class="inline-error" role="alert">
-						<TriangleAlertIcon class="error-icon" />
-						<div class="error-copy">
+					<div v-if="editError" class="inline-banner is-compact" role="alert">
+						<TriangleAlertIcon class="banner-icon" aria-hidden="true" />
+						<div class="banner-copy">
 							<strong v-if="formatErrorCode(editError)">{{ formatErrorCode(editError) }}</strong>
 							<span>{{ formatErrorText(editError) }}</span>
 						</div>
 					</div>
 
 					<div class="modal-actions">
-						<button type="button" class="bedrock-btn" :disabled="submittingEdit" @click="closeEditModal">
+						<button
+							type="button"
+							class="bedrock-btn"
+							:disabled="submittingEdit"
+							@click="closeEditModal"
+						>
 							Cancel
 						</button>
-						<button type="submit" class="bedrock-btn bedrock-btn-primary" :disabled="submittingEdit">
+						<button
+							type="submit"
+							class="bedrock-btn bedrock-btn-primary"
+							:disabled="submittingEdit"
+						>
 							<span>{{ submittingEdit ? 'Saving...' : 'Save Changes' }}</span>
 						</button>
 					</div>
@@ -524,41 +1112,61 @@ onUnmounted(() => {
 		</div>
 
 		<div v-if="deleteTarget" class="modal-backdrop" @click.self="closeDeleteModal">
-			<div class="modal-dialog bedrock-card" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+			<div
+				class="modal-dialog modal-sm bedrock-card"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="delete-title"
+			>
 				<div class="modal-header">
 					<h2 id="delete-title" class="modal-title">Delete Installation</h2>
-					<button type="button" class="modal-close" aria-label="Close modal" @click="closeDeleteModal">
-						<XIcon class="btn-icon" />
+					<button
+						type="button"
+						class="modal-close"
+						aria-label="Close modal"
+						@click="closeDeleteModal"
+					>
+						<XIcon class="btn-icon" aria-hidden="true" />
 					</button>
 				</div>
 
 				<div class="modal-form">
 					<p class="delete-copy">
-						Remove <strong>{{ deleteTarget.name }}</strong> from your Bedrock installations list?
+						Delete <strong>{{ deleteTarget.name }}</strong>?
 					</p>
 
-					<label class="checkbox-row">
-						<input v-model="deleteFolderData" type="checkbox" class="checkbox-input" />
-						<span>
-							Also delete installation folder data (<code>{{ deleteTarget.directory_name }}</code>)
+					<div class="switch-row" @click="deleteFolderData = !deleteFolderData">
+						<span class="switch-copy">
+							Delete folder data (<code>{{ deleteTarget.directory_name }}</code>)
 						</span>
-					</label>
-
-					<div v-if="deleteFolderData" class="inline-warning">
-						<TriangleAlertIcon class="error-icon warning-icon" />
-						<span>Deleting folder data permanently removes files stored under this installation directory.</span>
+						<button
+							type="button"
+							role="switch"
+							:aria-checked="deleteFolderData"
+							aria-label="Delete folder data"
+							class="bedrock-switch"
+							:class="{ 'is-checked': deleteFolderData }"
+							@click.stop="deleteFolderData = !deleteFolderData"
+						>
+							<span class="bedrock-switch-thumb" aria-hidden="true"></span>
+						</button>
 					</div>
 
-					<div v-if="deleteError" class="inline-error" role="alert">
-						<TriangleAlertIcon class="error-icon" />
-						<div class="error-copy">
+					<div v-if="deleteError" class="inline-banner is-compact" role="alert">
+						<TriangleAlertIcon class="banner-icon" aria-hidden="true" />
+						<div class="banner-copy">
 							<strong v-if="formatErrorCode(deleteError)">{{ formatErrorCode(deleteError) }}</strong>
 							<span>{{ formatErrorText(deleteError) }}</span>
 						</div>
 					</div>
 
 					<div class="modal-actions">
-						<button type="button" class="bedrock-btn" :disabled="submittingDelete" @click="closeDeleteModal">
+						<button
+							type="button"
+							class="bedrock-btn"
+							:disabled="submittingDelete"
+							@click="closeDeleteModal"
+						>
 							Cancel
 						</button>
 						<button
@@ -567,7 +1175,7 @@ onUnmounted(() => {
 							:disabled="submittingDelete"
 							@click="confirmDelete"
 						>
-							<TrashIcon class="btn-icon" />
+							<TrashIcon class="btn-icon" aria-hidden="true" />
 							<span>{{ submittingDelete ? 'Deleting...' : 'Delete' }}</span>
 						</button>
 					</div>
@@ -578,165 +1186,372 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.installations-view {
+.installations-page {
 	display: flex;
 	flex-direction: column;
-	gap: 1.25rem;
-	max-width: 1120px;
-	margin: 0 auto;
+	flex: 1;
+	min-height: 0;
 }
 
-.view-header {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 1rem;
-	flex-wrap: wrap;
-}
-
-.header-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.25rem;
-}
-
-.title-row {
-	display: flex;
+.filter-toolbar {
+	display: grid;
+	grid-template-columns: minmax(200px, 1fr) 1px minmax(150px, 0.45fr) 1px auto;
 	align-items: center;
-	gap: 0.6rem;
+	min-height: 82px;
+	padding: 0.75rem 1.5rem;
+	gap: 1rem;
+	background-color: var(--bedrock-header);
+	border-bottom: 1px solid var(--bedrock-border);
+	flex-shrink: 0;
 }
 
-.view-title {
-	margin: 0;
-	font-size: 1.65rem;
+.toolbar-col {
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	min-width: 0;
+}
+
+.toolbar-label {
+	font-size: 0.7rem;
 	font-weight: 700;
-	letter-spacing: -0.02em;
-	color: var(--bedrock-text-primary);
-}
-
-.view-subtitle {
-	margin: 0;
-	font-size: 0.9rem;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
 	color: var(--bedrock-text-secondary);
 }
 
-.view-subtitle code,
-.meta-item code,
-.readonly-field code,
-.checkbox-row code {
-	font-family: var(--font-mono, monospace);
-	font-size: 0.82rem;
-	color: #e6ddd2;
+.toolbar-divider {
+	width: 1px;
+	height: 44px;
+	background-color: var(--bedrock-border);
 }
 
-.empty-state {
+.search-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+
+.search-icon {
+	position: absolute;
+	left: 11px;
+	width: 15px;
+	height: 15px;
+	color: var(--bedrock-text-secondary);
+	pointer-events: none;
+}
+
+.search-input {
+	padding-left: 34px;
+	padding-right: 32px;
+}
+
+.search-clear {
+	position: absolute;
+	right: 6px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--bedrock-text-secondary);
+	cursor: pointer;
+}
+
+.search-clear:hover {
+	color: var(--bedrock-text-primary);
+}
+
+.chip-strip {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+}
+
+.list-workspace {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	padding: 1.25rem 1.5rem 1.75rem;
+	max-width: 1120px;
+	width: 100%;
+	margin: 0 auto;
+}
+
+.action-strip {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+}
+
+.inline-banner {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+	padding: 0.7rem 0.9rem;
+	border-radius: 10px;
+	border: 1px solid var(--bedrock-danger-border);
+	background-color: var(--bedrock-danger-soft);
+	color: var(--bedrock-danger-text);
+	font-size: 0.8rem;
+}
+
+.inline-banner.is-compact {
+	padding: 0.6rem 0.75rem;
+}
+
+.banner-icon {
+	width: 15px;
+	height: 15px;
+	flex-shrink: 0;
+}
+
+.banner-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+	flex: 1;
+	min-width: 0;
+}
+
+.banner-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--bedrock-danger-text);
+	cursor: pointer;
+}
+
+.empty-panel {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
 	text-align: center;
-	gap: 0.65rem;
+	gap: 0.75rem;
 	padding: 3rem 1.5rem;
 }
 
 .empty-icon {
 	width: 34px;
 	height: 34px;
-	color: var(--bedrock-accent);
+	color: var(--bedrock-brand);
 }
 
 .empty-title {
 	margin: 0;
-	font-size: 1.15rem;
+	font-size: 1.04rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
 
-.empty-desc {
-	margin: 0 0 0.5rem;
-	max-width: 420px;
-	font-size: 0.9rem;
-	color: var(--bedrock-text-secondary);
-}
-
-.installations-list {
+.rows-frame {
 	display: flex;
 	flex-direction: column;
-	gap: 0.85rem;
+	overflow: visible;
 }
 
-.installation-card {
+.installation-row {
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 1.25rem;
-	padding: 1.15rem 1.25rem;
-	flex-wrap: wrap;
-	transition: border-color 0.15s ease;
+	gap: 1rem;
+	padding: 0.8rem 1rem;
+	border-bottom: 1px solid var(--bedrock-border);
+	transition: background-color 150ms ease;
 }
 
-.installation-card.is-active {
-	border-color: rgba(34, 197, 94, 0.45);
-	background-color: #1f221d;
+.installation-row:first-child {
+	border-radius: 13px 13px 0 0;
 }
 
-.card-main {
+.installation-row:last-child {
+	border-bottom: none;
+	border-radius: 0 0 13px 13px;
+}
+
+.installation-row:only-child {
+	border-radius: 13px;
+}
+
+.installation-row:hover,
+.installation-row:focus-within,
+.installation-row.is-menu-open {
+	background-color: var(--bedrock-surface-soft);
+}
+
+.installation-row.is-selected {
+	background-color: var(--bedrock-surface-elevated);
+}
+
+.row-main-btn {
+	display: flex;
+	align-items: center;
+	gap: 0.85rem;
+	flex: 1;
+	min-width: 0;
+	padding: 0.1rem 0;
+	border: none;
+	background: transparent;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.row-icon-tile {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	height: 40px;
+	border-radius: 10px;
+	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface-elevated);
+	color: var(--bedrock-text-secondary);
+	flex-shrink: 0;
+}
+
+.row-icon-tile.is-installed {
+	border-color: var(--bedrock-brand-border);
+	background-color: var(--bedrock-brand-soft);
+	color: var(--bedrock-brand-hover);
+}
+
+.row-cube-icon {
+	width: 20px;
+	height: 20px;
+}
+
+.row-copy {
 	display: flex;
 	flex-direction: column;
-	gap: 0.45rem;
+	gap: 0.25rem;
 	min-width: 0;
 	flex: 1;
 }
 
-.card-title-row {
+.row-title-line {
 	display: flex;
 	align-items: center;
-	gap: 0.55rem;
+	gap: 0.45rem;
 	flex-wrap: wrap;
 }
 
-.card-name {
-	margin: 0;
-	font-size: 1.08rem;
+.row-name {
+	font-size: 0.94rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
 
-.card-meta-row {
+.row-meta-line {
 	display: flex;
 	align-items: center;
-	gap: 0.55rem;
+	gap: 0.45rem;
 	flex-wrap: wrap;
-	font-size: 0.8rem;
+	font-size: 0.78rem;
 	color: var(--bedrock-text-secondary);
 }
 
-.meta-item {
+.row-version {
+	font-weight: 600;
+	color: var(--bedrock-text-default);
+}
+
+.row-sep {
+	color: var(--bedrock-text-secondary);
+}
+
+.row-status {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.35rem;
+	gap: 0.32rem;
 }
 
-.meta-icon,
-.chip-icon {
-	width: 14px;
-	height: 14px;
+.row-dir {
+	font-family: var(--font-mono, monospace);
+	font-size: 0.74rem;
+	color: var(--bedrock-text-secondary);
 }
 
-.meta-divider {
-	color: #5e5348;
-}
-
-.card-actions {
+.row-actions {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
+	gap: 0.45rem;
 	flex-shrink: 0;
 }
 
+.more-menu-wrap {
+	position: relative;
+}
+
+.more-popover {
+	position: absolute;
+	top: calc(100% + 6px);
+	right: 0;
+	z-index: 40;
+	min-width: 164px;
+	padding: 0.35rem;
+	border-radius: 12px;
+	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface);
+	box-shadow: var(--bedrock-shadow-popover);
+}
+
+.menu-item {
+	display: flex;
+	align-items: center;
+	gap: 0.55rem;
+	width: 100%;
+	padding: 0.52rem 0.65rem;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--bedrock-text-default);
+	font-size: 0.82rem;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 140ms ease;
+}
+
+.menu-item:hover:not(:disabled) {
+	background-color: var(--bedrock-surface-elevated);
+	color: var(--bedrock-text-primary);
+}
+
+.menu-item:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.menu-item.is-danger {
+	color: var(--bedrock-danger-text);
+}
+
+.menu-item.is-danger:hover:not(:disabled) {
+	background-color: var(--bedrock-danger-soft);
+}
+
+.menu-divider {
+	height: 1px;
+	margin: 0.25rem 0.2rem;
+	background-color: var(--bedrock-border);
+}
+
 .btn-icon {
-	width: 15px;
-	height: 15px;
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
 }
 
 .modal-backdrop {
@@ -746,17 +1561,23 @@ onUnmounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	padding: 1.5rem;
-	background-color: rgba(10, 9, 8, 0.72);
-	backdrop-filter: blur(4px);
+	padding: 1.25rem;
+	background-color: rgba(10, 8, 6, 0.78);
 }
 
 .modal-dialog {
 	width: 100%;
-	max-width: 480px;
+	max-width: 580px;
+	max-height: calc(100vh - 2.5rem);
+	display: flex;
+	flex-direction: column;
 	padding: 1.35rem;
-	background-color: var(--bedrock-surface);
-	box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+	box-shadow: var(--bedrock-shadow-modal);
+	overflow-y: auto;
+}
+
+.modal-dialog.modal-sm {
+	max-width: 460px;
 }
 
 .modal-header {
@@ -764,12 +1585,12 @@ onUnmounted(() => {
 	align-items: center;
 	justify-content: space-between;
 	gap: 1rem;
-	margin-bottom: 1.15rem;
+	margin-bottom: 1.05rem;
 }
 
 .modal-title {
 	margin: 0;
-	font-size: 1.15rem;
+	font-size: 1.12rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
@@ -785,11 +1606,14 @@ onUnmounted(() => {
 	background-color: var(--bedrock-surface-elevated);
 	color: var(--bedrock-text-secondary);
 	cursor: pointer;
+	transition:
+		background-color 150ms ease,
+		color 150ms ease;
 }
 
 .modal-close:hover {
+	background-color: var(--bedrock-border);
 	color: var(--bedrock-text-primary);
-	border-color: #4a4037;
 }
 
 .modal-form {
@@ -801,116 +1625,175 @@ onUnmounted(() => {
 .field-group {
 	display: flex;
 	flex-direction: column;
-	gap: 0.4rem;
+	gap: 0.45rem;
 }
 
 .field-label {
-	font-size: 0.82rem;
+	font-size: 0.78rem;
 	font-weight: 600;
-	color: var(--bedrock-text-primary);
+	color: var(--bedrock-text-default);
 }
 
 .label-optional {
-	font-weight: 400;
+	font-weight: 500;
 	color: var(--bedrock-text-secondary);
 }
 
-.font-mono-input {
+.mono-input {
 	font-family: var(--font-mono, monospace);
 }
 
-.field-hint {
-	font-size: 0.76rem;
+.picker-search-wrap {
+	position: relative;
+}
+
+.picker-search-icon {
+	position: absolute;
+	left: 11px;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 15px;
+	height: 15px;
+	color: var(--bedrock-text-secondary);
+	pointer-events: none;
+}
+
+.picker-search-input {
+	padding-left: 34px;
+}
+
+.version-picker-list {
+	max-height: 292px;
+	overflow-y: auto;
+	border: 1px solid var(--bedrock-border);
+	border-radius: 10px;
+	background-color: var(--bedrock-bg);
+}
+
+.picker-empty {
+	padding: 1.5rem 1rem;
+	text-align: center;
+	font-size: 0.82rem;
 	color: var(--bedrock-text-secondary);
 }
 
-.readonly-field {
+.picker-option {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem;
-	min-height: 38px;
-	padding: 0 0.75rem;
+	width: 100%;
+	min-height: 40px;
+	padding: 10px 12px;
+	border: none;
+	border-bottom: 1px solid var(--bedrock-border);
+	background: transparent;
+	color: var(--bedrock-text-primary);
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 140ms ease;
+}
+
+.picker-option:last-child {
+	border-bottom: none;
+}
+
+.picker-option:hover {
+	background-color: var(--bedrock-surface-soft);
+}
+
+.picker-option.is-selected {
+	background-color: var(--bedrock-surface-elevated);
+}
+
+.picker-option-title {
+	font-size: 0.86rem;
+	font-weight: 600;
+	color: var(--bedrock-text-primary);
+	white-space: nowrap;
+}
+
+.picker-option-meta {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-shrink: 0;
+}
+
+.picker-resolved {
+	font-size: 0.78rem;
+	font-weight: 500;
+	color: var(--bedrock-text-secondary);
+	white-space: nowrap;
+}
+
+.picker-check {
+	width: 15px;
+	height: 15px;
+	color: var(--bedrock-brand);
+	flex-shrink: 0;
+}
+
+.readonly-field {
+	padding: 0.6rem 0.8rem;
 	border-radius: 10px;
-	background-color: var(--bedrock-bg);
 	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-bg);
+	font-family: var(--font-mono, monospace);
+	font-size: 0.8rem;
+	color: var(--bedrock-text-secondary);
 }
 
 .delete-copy {
 	margin: 0;
-	font-size: 0.92rem;
-	line-height: 1.5;
+	font-size: 0.88rem;
 	color: var(--bedrock-text-secondary);
+	line-height: 1.5;
 }
 
 .delete-copy strong {
 	color: var(--bedrock-text-primary);
 }
 
-.checkbox-row {
+.switch-row {
 	display: flex;
-	align-items: flex-start;
-	gap: 0.6rem;
-	padding: 0.75rem;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.85rem;
+	padding: 0.75rem 0.9rem;
 	border-radius: 10px;
-	background-color: var(--bedrock-bg);
 	border: 1px solid var(--bedrock-border);
-	font-size: 0.86rem;
-	color: var(--bedrock-text-primary);
+	background-color: var(--bedrock-surface-elevated);
 	cursor: pointer;
 }
 
-.checkbox-input {
-	margin-top: 0.15rem;
-	accent-color: var(--bedrock-danger);
-}
-
-.inline-error,
-.inline-warning {
-	display: flex;
-	align-items: flex-start;
-	gap: 0.6rem;
-	padding: 0.75rem 0.85rem;
-	border-radius: 10px;
+.switch-copy {
 	font-size: 0.82rem;
+	color: var(--bedrock-text-default);
 }
 
-.inline-error {
-	background-color: var(--bedrock-danger-soft);
-	border: 1px solid rgba(239, 68, 68, 0.36);
-	color: #fecaca;
-}
-
-.inline-warning {
-	background-color: var(--bedrock-warning-soft);
-	border: 1px solid rgba(245, 158, 11, 0.36);
-	color: #fde68a;
-}
-
-.error-icon {
-	width: 16px;
-	height: 16px;
-	color: var(--bedrock-danger);
-	flex-shrink: 0;
-	margin-top: 0.1rem;
-}
-
-.warning-icon {
-	color: var(--bedrock-warning);
-}
-
-.error-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.12rem;
-	word-break: break-word;
+.switch-copy code {
+	font-family: var(--font-mono, monospace);
+	font-size: 0.78rem;
+	color: var(--bedrock-brand-hover);
 }
 
 .modal-actions {
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 0.6rem;
-	margin-top: 0.25rem;
+	gap: 0.55rem;
+	padding-top: 0.25rem;
+}
+
+@media (max-width: 1020px) {
+	.filter-toolbar {
+		grid-template-columns: 1fr;
+		gap: 0.7rem;
+	}
+
+	.toolbar-divider {
+		display: none;
+	}
 }
 </style>

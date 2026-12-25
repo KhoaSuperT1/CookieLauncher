@@ -34,7 +34,7 @@ zip = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 winreg = { workspace = true }
 windows-core = { workspace = true }
-windows = { workspace = true, features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Storage", "Storage_Search", "Win32_Foundation", "Win32_System_WinRT"] }
+windows = { workspace = true, features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Storage", "Storage_Search", "Win32_Foundation", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -24,12 +24,15 @@ import {
 import {
 	type BedrockActiveTaskState,
 	type BedrockBackup,
+	type BedrockChannel,
 	type BedrockDownloadProgressEvent,
 	type BedrockErrorPayload,
 	type BedrockExtractProgressEvent,
+	type BedrockGlobalProgress,
 	type BedrockInstallation,
 	type BedrockLaunchResult,
 	type BedrockPackageProgressEvent,
+	type BedrockPackageStage,
 	type BedrockSettings,
 	type BedrockSettingsPatch,
 	type BedrockSystemStatus,
@@ -38,9 +41,55 @@ import {
 	type BedrockVersion,
 	type CreateInstallationInput,
 	formatBedrockError,
+	formatBedrockVersionDisplayName,
 	isBedrockErrorPayload,
 	type UpdateInstallationInput,
 } from '@/platform/bedrock/types'
+
+const LATEST_RELEASE_UUID = 'latest-release'
+const LATEST_PREVIEW_UUID = 'latest-preview'
+const LATEST_BETA_UUID = 'latest-beta'
+const SYNTHETIC_VERSION_UUIDS = new Set([
+	LATEST_RELEASE_UUID,
+	LATEST_PREVIEW_UUID,
+	LATEST_BETA_UUID,
+])
+
+function compareVersionDesc(a: BedrockVersion, b: BedrockVersion): number {
+	const aParts = a.version_name.split('.').map((part) => Number.parseInt(part, 10))
+	const bParts = b.version_name.split('.').map((part) => Number.parseInt(part, 10))
+	const maxLen = Math.max(aParts.length, bParts.length)
+	for (let i = 0; i < maxLen; i += 1) {
+		const av = Number.isFinite(aParts[i]) ? aParts[i] : 0
+		const bv = Number.isFinite(bParts[i]) ? bParts[i] : 0
+		if (bv !== av) {
+			return bv - av
+		}
+	}
+	return b.updated_at.localeCompare(a.updated_at)
+}
+
+function pickLatestForChannel(channel: BedrockChannel): BedrockVersion | null {
+	const matches = versions.value.filter(
+		(item) => !SYNTHETIC_VERSION_UUIDS.has(item.uuid) && item.channel === channel,
+	)
+	if (matches.length === 0) {
+		return null
+	}
+	matches.sort(compareVersionDesc)
+	return matches[0] ?? null
+}
+
+const STAGE_LABELS: Record<BedrockPackageStage, string> = {
+	downloading: 'Downloading package',
+	extracting: 'Extracting package',
+	backing_up: 'Backing up com.mojang',
+	removing_old: 'Removing previous package',
+	registering: 'Registering package',
+	syncing_data: 'Syncing profile data',
+	launching: 'Launching Minecraft',
+	running: 'Running',
+}
 
 const systemStatus = ref<BedrockSystemStatus | null>(null)
 const settings = ref<BedrockSettings | null>(null)
@@ -61,6 +110,7 @@ const refreshingVersions = ref(false)
 const removingVersionUuids = ref<Set<string>>(new Set())
 const savingSettings = ref(false)
 const error = ref<BedrockErrorPayload | string | null>(null)
+const autoCatalogRefreshed = ref(false)
 
 let loadGeneration = 0
 let versionsGeneration = 0
@@ -76,6 +126,35 @@ let listenerAttachPromise: Promise<void> | null = null
 const finishedTaskIds = new Set<string>()
 const maxFinishedTaskHistory = 64
 
+function formatCompactBytes(bytes: number): string {
+	if (!Number.isFinite(bytes) || bytes < 0) {
+		return '0 B'
+	}
+	if (bytes < 1024) {
+		return `${Math.round(bytes)} B`
+	}
+	const kb = bytes / 1024
+	if (kb < 1024) {
+		return `${kb.toFixed(1)} KB`
+	}
+	const mb = kb / 1024
+	if (mb < 1024) {
+		return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`
+	}
+	return `${(mb / 1024).toFixed(2)} GB`
+}
+
+function formatCompactSpeed(bps: number): string {
+	if (!Number.isFinite(bps) || bps <= 0) {
+		return '0 KB/s'
+	}
+	const mbPerSec = bps / (1024 * 1024)
+	if (mbPerSec >= 1) {
+		return `${mbPerSec.toFixed(mbPerSec >= 10 ? 1 : 2)} MB/s`
+	}
+	return `${(bps / 1024).toFixed(0)} KB/s`
+}
+
 const selectedInstallation = computed<BedrockInstallation | null>(() => {
 	if (!selectedInstallationId.value) {
 		return null
@@ -83,7 +162,144 @@ const selectedInstallation = computed<BedrockInstallation | null>(() => {
 	return installations.value.find((item) => item.id === selectedInstallationId.value) ?? null
 })
 
+const latestReleaseVersion = computed<BedrockVersion | null>(() => pickLatestForChannel('release'))
+const latestPreviewVersion = computed<BedrockVersion | null>(() => pickLatestForChannel('preview'))
+const latestBetaVersion = computed<BedrockVersion | null>(() => pickLatestForChannel('beta'))
+const latestConcreteVersion = computed<BedrockVersion | null>(() => latestReleaseVersion.value)
+
+function resolveEffectiveVersion(versionUuid: string): BedrockVersion | null {
+	if (versionUuid === LATEST_RELEASE_UUID) {
+		return latestReleaseVersion.value
+	}
+	if (versionUuid === LATEST_PREVIEW_UUID) {
+		return latestPreviewVersion.value
+	}
+	if (versionUuid === LATEST_BETA_UUID) {
+		return latestBetaVersion.value
+	}
+	return versions.value.find((item) => item.uuid === versionUuid) ?? null
+}
+
 const activeTaskCount = computed(() => Object.keys(activeTasks.value).length)
+
+const globalProgress = computed<BedrockGlobalProgress>(() => {
+	const tasks = Object.values(activeTasks.value)
+	const activeTask = tasks[0] ?? null
+
+	if (activeTask) {
+		const matchedVersion = versions.value.find((item) => item.uuid === activeTask.version_uuid)
+		const versionLabel = matchedVersion
+			? formatBedrockVersionDisplayName(matchedVersion)
+			: activeTask.version_uuid
+
+		if (activeTask.mode === 'resolving') {
+			return {
+				visible: true,
+				label: `Resolving ${versionLabel}`,
+				detail: 'Requesting official Windows Update package URL',
+				percent: 0,
+				indeterminate: true,
+				cancellable: true,
+				taskId: activeTask.task_id,
+			}
+		}
+
+		if (activeTask.mode === 'verifying') {
+			return {
+				visible: true,
+				label: `Verifying ${versionLabel}`,
+				detail: formatCompactBytes(activeTask.downloaded_bytes),
+				percent: 100,
+				indeterminate: true,
+				cancellable: true,
+				taskId: activeTask.task_id,
+			}
+		}
+
+		if (activeTask.mode === 'extracting') {
+			const hasTotal = activeTask.total_entries > 0
+			const percent = hasTotal
+				? Math.max(0, Math.min(100, Math.round((activeTask.processed_entries / activeTask.total_entries) * 100)))
+				: 0
+			const detail = hasTotal
+				? `${activeTask.processed_entries} / ${activeTask.total_entries} files`
+				: `${activeTask.processed_entries} files`
+			return {
+				visible: true,
+				label: `Extracting ${versionLabel}`,
+				detail,
+				percent,
+				indeterminate: !hasTotal,
+				cancellable: true,
+				taskId: activeTask.task_id,
+			}
+		}
+
+		const hasTotalBytes = activeTask.total_bytes !== null && activeTask.total_bytes > 0
+		const percent = hasTotalBytes
+			? Math.max(
+					0,
+					Math.min(
+						100,
+						Math.round((activeTask.downloaded_bytes / (activeTask.total_bytes as number)) * 100),
+					),
+				)
+			: 0
+		const detail = hasTotalBytes
+			? `${formatCompactBytes(activeTask.downloaded_bytes)} / ${formatCompactBytes(activeTask.total_bytes as number)} • ${formatCompactSpeed(activeTask.speed_bps)}`
+			: `${formatCompactBytes(activeTask.downloaded_bytes)} • ${formatCompactSpeed(activeTask.speed_bps)}`
+
+		return {
+			visible: true,
+			label: `Downloading ${versionLabel}`,
+			detail,
+			percent,
+			indeterminate: !hasTotalBytes,
+			cancellable: true,
+			taskId: activeTask.task_id,
+		}
+	}
+
+	if (launchingInstallationId.value !== null) {
+		const instName =
+			installations.value.find((item) => item.id === launchingInstallationId.value)?.name ?? null
+		const pkg = packageProgress.value
+		if (pkg) {
+			const percent = Number.isFinite(pkg.percent) ? Math.max(0, Math.min(100, pkg.percent)) : 0
+			const indeterminate =
+				percent === 0 &&
+				(pkg.stage === 'registering' || pkg.stage === 'removing_old' || pkg.stage === 'launching')
+			return {
+				visible: true,
+				label: STAGE_LABELS[pkg.stage],
+				detail: instName,
+				percent,
+				indeterminate,
+				cancellable: false,
+				taskId: null,
+			}
+		}
+		return {
+			visible: true,
+			label: 'Preparing launch',
+			detail: instName,
+			percent: 0,
+			indeterminate: true,
+			cancellable: false,
+			taskId: null,
+		}
+	}
+
+	return {
+		visible: false,
+		label: '',
+		detail: null,
+		percent: 0,
+		indeterminate: false,
+		cancellable: false,
+		taskId: null,
+	}
+})
 
 function syncSelectedInstallation() {
 	const currentId = selectedInstallationId.value
@@ -254,11 +470,16 @@ async function loadVersions(
 	}
 }
 
-async function refreshVersionCatalog(): Promise<BedrockVersion[] | null> {
+async function refreshVersionCatalog(options?: {
+	silent?: boolean
+}): Promise<BedrockVersion[] | null> {
+	const silent = options?.silent === true
 	const generation = ++versionsGeneration
 	const refreshGeneration = ++catalogRefreshGeneration
 	refreshingVersions.value = true
-	error.value = null
+	if (!silent) {
+		error.value = null
+	}
 	try {
 		const refreshed = await bedrockRefreshVersionCatalog()
 		if (generation === versionsGeneration) {
@@ -266,7 +487,9 @@ async function refreshVersionCatalog(): Promise<BedrockVersion[] | null> {
 		}
 		return refreshed
 	} catch (err) {
-		captureError(err)
+		if (!silent) {
+			captureError(err)
+		}
 		return null
 	} finally {
 		if (refreshGeneration === catalogRefreshGeneration) {
@@ -322,6 +545,13 @@ async function cancelTask(taskId: string): Promise<boolean> {
 	}
 }
 
+async function cancelActiveTask(taskId: string | null): Promise<boolean> {
+	if (!taskId) {
+		return false
+	}
+	return cancelTask(taskId)
+}
+
 function isRemovingVersion(uuid: string): boolean {
 	return removingVersionUuids.value.has(uuid)
 }
@@ -366,6 +596,60 @@ async function loadBackups(installationId?: string | null): Promise<BedrockBacku
 	}
 }
 
+async function refreshAfterLaunch(): Promise<void> {
+	const currentBackupsGeneration = ++backupsGeneration
+	const [statusResult, installationsResult, versionsResult, backupsResult] =
+		await Promise.allSettled([
+			bedrockGetSystemStatus(),
+			bedrockListInstallations(),
+			bedrockListVersions(),
+			bedrockListBackups(),
+		])
+	if (statusResult.status === 'fulfilled') {
+		systemStatus.value = statusResult.value
+	}
+	if (installationsResult.status === 'fulfilled') {
+		installations.value = installationsResult.value
+		syncSelectedInstallation()
+	}
+	if (versionsResult.status === 'fulfilled') {
+		versions.value = versionsResult.value
+	}
+	if (backupsResult.status === 'fulfilled' && currentBackupsGeneration === backupsGeneration) {
+		backups.value = backupsResult.value
+	}
+}
+
+function clearStaleActiveTasksForInstallation(installationId: string): void {
+	const target = installations.value.find((item) => item.id === installationId)
+	const candidates = new Set<string>()
+	if (target) {
+		candidates.add(target.version_uuid)
+		const effective = resolveEffectiveVersion(target.version_uuid)
+		if (effective) {
+			candidates.add(effective.uuid)
+		}
+	}
+	if (packageProgress.value?.installation_id === installationId) {
+		candidates.add(packageProgress.value.version_uuid)
+	}
+	if (candidates.size === 0) {
+		return
+	}
+	const nextTasks: Record<string, BedrockActiveTaskState> = {}
+	let removed = false
+	for (const [versionUuid, task] of Object.entries(activeTasks.value)) {
+		if (candidates.has(versionUuid) || candidates.has(task.version_uuid)) {
+			removed = true
+		} else {
+			nextTasks[versionUuid] = task
+		}
+	}
+	if (removed) {
+		activeTasks.value = nextTasks
+	}
+}
+
 async function launchInstallation(
 	installationId: string,
 ): Promise<{ result: BedrockLaunchResult | null; error: BedrockErrorPayload | string | null }> {
@@ -382,26 +666,23 @@ async function launchInstallation(
 	} catch (err) {
 		return { result: null, error: toErrorValue(err) }
 	} finally {
-		const currentBackupsGeneration = ++backupsGeneration
-		const [statusResult, installationsResult, backupsResult] = await Promise.allSettled([
-			bedrockGetSystemStatus(),
-			bedrockListInstallations(),
-			bedrockListBackups(),
-		])
-		if (statusResult.status === 'fulfilled') {
-			systemStatus.value = statusResult.value
-		}
-		if (installationsResult.status === 'fulfilled') {
-			installations.value = installationsResult.value
-			syncSelectedInstallation()
-		}
-		if (backupsResult.status === 'fulfilled' && currentBackupsGeneration === backupsGeneration) {
-			backups.value = backupsResult.value
-		}
+		await refreshAfterLaunch()
 		if (launchingInstallationId.value === installationId) {
+			clearStaleActiveTasksForInstallation(installationId)
+			packageProgress.value = null
 			launchingInstallationId.value = null
 		}
 	}
+}
+
+async function playInstallation(
+	installationId: string,
+): Promise<{ result: BedrockLaunchResult | null; error: BedrockErrorPayload | string | null }> {
+	if (launchingInstallationId.value !== null) {
+		return { result: null, error: 'A Bedrock launch is already in progress.' }
+	}
+	selectedInstallationId.value = installationId
+	return launchInstallation(installationId)
 }
 
 async function createBackup(
@@ -461,6 +742,7 @@ async function loadAll(): Promise<void> {
 	const currentBackupsGeneration = ++backupsGeneration
 	loading.value = true
 	error.value = null
+	let shouldAutoRefreshCatalog = false
 	try {
 		const [statusResult, settingsResult, installationsResult, versionsResult, backupsResult] =
 			await Promise.allSettled([
@@ -503,6 +785,11 @@ async function loadAll(): Promise<void> {
 			firstError = versionsResult.reason
 		}
 
+		if (!autoCatalogRefreshed.value) {
+			autoCatalogRefreshed.value = true
+			shouldAutoRefreshCatalog = true
+		}
+
 		if (backupsResult.status === 'fulfilled') {
 			if (currentBackupsGeneration === backupsGeneration) {
 				backups.value = backupsResult.value
@@ -520,6 +807,10 @@ async function loadAll(): Promise<void> {
 		if (generation === loadGeneration) {
 			loading.value = false
 		}
+	}
+
+	if (shouldAutoRefreshCatalog) {
+		void refreshVersionCatalog({ silent: true })
 	}
 }
 
@@ -651,8 +942,14 @@ export function useBedrockStore() {
 		backups,
 		activeTasks,
 		activeTaskCount,
+		globalProgress,
 		selectedInstallationId,
 		selectedInstallation,
+		latestReleaseVersion,
+		latestPreviewVersion,
+		latestBetaVersion,
+		latestConcreteVersion,
+		resolveEffectiveVersion,
 		loading,
 		loadingBackups,
 		creatingBackup,
@@ -662,6 +959,7 @@ export function useBedrockStore() {
 		lastLaunchResult,
 		refreshingStatus,
 		refreshingVersions,
+		autoCatalogRefreshed,
 		removingVersionUuids,
 		isRemovingVersion,
 		savingSettings,
@@ -674,8 +972,10 @@ export function useBedrockStore() {
 		refreshVersionCatalog,
 		downloadAndExtractVersion,
 		cancelTask,
+		cancelActiveTask,
 		removeVersionFiles,
 		launchInstallation,
+		playInstallation,
 		createBackup,
 		restoreBackup,
 		openDataFolder,

@@ -135,6 +135,14 @@ impl BedrockTaskManager {
         self.tasks.remove(task_id);
     }
 
+    pub(crate) fn register_inline_task(&self, task_id: String, cancel: CancellationToken) {
+        self.register_task(task_id, cancel);
+    }
+
+    pub(crate) fn unregister_inline_task(&self, task_id: &str) {
+        self.unregister_task(task_id);
+    }
+
     async fn acquire_download_slot(
         &self,
         max_concurrent: u32,
@@ -230,8 +238,12 @@ pub async fn start_download_and_extract(
             version.version_name
         )));
     }
-    if version.package_format == BedrockPackageFormat::GdkMsixvc {
-        return Err(crate::gdk_backend::gdk_pending_error());
+    if version.package_format == BedrockPackageFormat::GdkMsixvc
+        && crate::system::is_bedrock_running()
+    {
+        return Err(BedrockError::GameAlreadyRunning(
+            "Close Minecraft Bedrock Edition before installing a GDK package".to_string(),
+        ));
     }
     validate_directory_name(&version.uuid)?;
 
@@ -279,21 +291,40 @@ pub async fn start_download_and_extract(
 
     tokio::spawn(async move {
         let _reservation = reservation;
-        let run_result = execute_download_and_extract(
-            db.pool(),
-            &paths,
-            &http_client,
-            &task_manager,
-            &version.uuid,
-            &version.update_id,
-            version.revision_number,
-            &settings,
-            &versions_root,
-            &task_id,
-            &cancel,
-            Arc::clone(&sink),
-        )
-        .await;
+        let run_result = match version.package_format {
+            BedrockPackageFormat::GdkMsixvc => {
+                execute_gdk_download_and_install(
+                    db.pool(),
+                    &http_client,
+                    &task_manager,
+                    &version,
+                    &settings,
+                    &versions_root,
+                    &task_id,
+                    &cancel,
+                    Arc::clone(&sink),
+                )
+                .await
+            }
+            BedrockPackageFormat::UwpAppx => {
+                execute_download_and_extract(
+                    db.pool(),
+                    &paths,
+                    &http_client,
+                    &task_manager,
+                    &version.uuid,
+                    &version.update_id,
+                    version.revision_number,
+                    version.channel,
+                    &settings,
+                    &versions_root,
+                    &task_id,
+                    &cancel,
+                    Arc::clone(&sink),
+                )
+                .await
+            }
+        };
 
         let finished_event = match run_result {
             Ok(()) => BedrockTaskFinishedEvent {
@@ -358,6 +389,470 @@ pub async fn start_download_and_extract(
     Ok(handle)
 }
 
+pub(crate) async fn download_and_extract_uwp_inline(
+    state: &BedrockState,
+    version: &crate::models::BedrockVersion,
+    installation_id: &str,
+    sink: Arc<dyn BedrockProgressSink>,
+) -> Result<crate::models::BedrockVersion> {
+    validate_directory_name(&version.uuid)?;
+    let http_client = state.http_client().await?;
+    let settings = state.get_settings().await?;
+    let versions_root = resolve_versions_root(&state.paths, &settings)?;
+    state.paths.ensure_layout().await?;
+
+    let task_id = Uuid::new_v4().to_string();
+    let cancel = CancellationToken::new();
+    state
+        .task_manager
+        .register_task(task_id.clone(), cancel.clone());
+    let _ = update_version_status(
+        state.db.pool(),
+        &version.uuid,
+        BedrockVersionStatus::Downloading,
+    )
+    .await;
+
+    sink.on_package_progress(BedrockPackageProgressEvent {
+        installation_id: installation_id.to_string(),
+        version_uuid: version.uuid.clone(),
+        stage: crate::models::BedrockPackageStage::Downloading,
+        percent: 5,
+    });
+
+    let forwarding_sink: Arc<dyn BedrockProgressSink> = Arc::new(InlineStageForwardingSink {
+        inner: Arc::clone(&sink),
+        installation_id: installation_id.to_string(),
+        version_uuid: version.uuid.clone(),
+    });
+
+    let result = execute_download_and_extract(
+        state.db.pool(),
+        &state.paths,
+        &http_client,
+        &state.task_manager,
+        &version.uuid,
+        &version.update_id,
+        version.revision_number,
+        version.channel,
+        &settings,
+        &versions_root,
+        &task_id,
+        &cancel,
+        forwarding_sink,
+    )
+    .await;
+
+    state.task_manager.unregister_task(&task_id);
+    emit_task_finished(sink.as_ref(), &task_id, &result);
+
+    if let Err(err) = result {
+        let next_status = if matches!(err, BedrockError::DownloadCancelled(_)) {
+            BedrockVersionStatus::Remote
+        } else {
+            BedrockVersionStatus::Failed
+        };
+        if let Err(db_err) = update_version_status(state.db.pool(), &version.uuid, next_status).await
+        {
+            tracing::warn!("Failed to update inline download version status: {db_err}");
+        }
+        return Err(err);
+    }
+
+    crate::versions::fetch_version(state.db.pool(), &version.uuid).await
+}
+
+pub(crate) fn emit_task_finished<T>(
+    sink: &dyn BedrockProgressSink,
+    task_id: &str,
+    result: &Result<T>,
+) {
+    let event = match result {
+        Ok(_) => BedrockTaskFinishedEvent {
+            task_id: task_id.to_string(),
+            status: BedrockTaskStatus::Completed,
+            error: None,
+        },
+        Err(BedrockError::DownloadCancelled(_)) => BedrockTaskFinishedEvent {
+            task_id: task_id.to_string(),
+            status: BedrockTaskStatus::Cancelled,
+            error: None,
+        },
+        Err(err) => BedrockTaskFinishedEvent {
+            task_id: task_id.to_string(),
+            status: BedrockTaskStatus::Failed,
+            error: Some(BedrockErrorPayload::from(err)),
+        },
+    };
+    sink.on_task_finished(event);
+}
+
+struct InlineStageForwardingSink {
+    inner: Arc<dyn BedrockProgressSink>,
+    installation_id: String,
+    version_uuid: String,
+}
+
+impl BedrockProgressSink for InlineStageForwardingSink {
+    fn on_download_progress(&self, event: BedrockDownloadProgressEvent) {
+        let percent = event
+            .total_bytes
+            .filter(|total| *total > 0)
+            .map(|total| ((event.downloaded_bytes.min(total) as u128 * 100) / total as u128) as u8)
+            .unwrap_or(0)
+            .min(99);
+        self.inner.on_download_progress(event);
+        self.inner.on_package_progress(BedrockPackageProgressEvent {
+            installation_id: self.installation_id.clone(),
+            version_uuid: self.version_uuid.clone(),
+            stage: crate::models::BedrockPackageStage::Downloading,
+            percent,
+        });
+    }
+
+    fn on_extract_progress(&self, event: BedrockExtractProgressEvent) {
+        let percent = if event.total_entries > 0 {
+            ((event.processed_entries.min(event.total_entries) as u128 * 100)
+                / event.total_entries as u128) as u8
+        } else {
+            0
+        }
+        .min(100);
+        self.inner.on_extract_progress(event);
+        self.inner.on_package_progress(BedrockPackageProgressEvent {
+            installation_id: self.installation_id.clone(),
+            version_uuid: self.version_uuid.clone(),
+            stage: crate::models::BedrockPackageStage::Extracting,
+            percent,
+        });
+    }
+
+    fn on_package_progress(&self, event: BedrockPackageProgressEvent) {
+        self.inner.on_package_progress(event);
+    }
+
+    fn on_task_finished(&self, event: BedrockTaskFinishedEvent) {
+        self.inner.on_task_finished(event);
+    }
+}
+
+pub(crate) fn find_cached_msixvc(
+    versions_root: &Path,
+    version_uuid: &str,
+    package_full_name: &str,
+) -> Option<PathBuf> {
+    let candidate = versions_root
+        .join(version_uuid)
+        .join(format!("{package_full_name}.msixvc"));
+    let long_candidate = to_windows_long_path(&candidate);
+    std::fs::symlink_metadata(&long_candidate)
+        .ok()
+        .filter(|meta| !is_reparse_point_or_symlink(meta) && meta.is_file() && meta.len() > 0)
+        .map(|_| candidate)
+}
+
+async fn execute_gdk_download_and_install(
+    pool: &SqlitePool,
+    client: &reqwest::Client,
+    task_manager: &BedrockTaskManager,
+    version: &crate::models::BedrockVersion,
+    settings: &BedrockSettings,
+    versions_root: &Path,
+    task_id: &str,
+    cancel: &CancellationToken,
+    sink: Arc<dyn BedrockProgressSink>,
+) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        let _ = (pool, client, task_manager, version, settings, versions_root, task_id, cancel, sink);
+        Err(BedrockError::UnsupportedPlatform(
+            "GDK .msixvc installation is only supported on Windows".to_string(),
+        ))
+    }
+
+    #[cfg(windows)]
+    {
+        let permit = task_manager
+            .acquire_download_slot(settings.max_concurrent_downloads, cancel)
+            .await?;
+
+        sink.on_download_progress(BedrockDownloadProgressEvent {
+            task_id: task_id.to_string(),
+            version_uuid: version.uuid.clone(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            speed_bps: 0,
+            phase: BedrockDownloadPhase::Resolving,
+        });
+
+        let required_full_name = version
+            .package_full_name
+            .as_deref()
+            .unwrap_or(&version.update_id);
+        let identity = crate::gdk_backend::parse_gdk_package_identity_from_full_name(required_full_name)
+            .ok_or_else(|| {
+                BedrockError::NetworkError(format!(
+                    "Version '{}' has no recorded GDK package identity. Refresh the version catalog while online.",
+                    version.version_name
+                ))
+            })?;
+        if !crate::gdk_backend::channel_matches_identity(version.channel, &identity) {
+            return Err(BedrockError::InvalidPathOrTraversal(format!(
+                "GDK package '{}' does not match channel '{}' family '{}'",
+                identity.full_name,
+                version.channel.label(),
+                version.channel.package_family_name()
+            )));
+        }
+
+        if !tokio::task::spawn_blocking(crate::gdk_backend::is_gaming_services_installed)
+            .await
+            .map_err(|err| {
+                BedrockError::WinRtError(format!("Gaming Services probe failed: {err}"))
+            })?
+        {
+            return Err(BedrockError::StoreLicenseOrDependencyMissing(
+                "Microsoft Gaming Services is not installed. Install Gaming Services from Microsoft Store and retry."
+                    .to_string(),
+            ));
+        }
+
+        let query_family = identity.family_name.clone();
+        let installed_packages = tokio::task::spawn_blocking(move || {
+            crate::uwp_backend::UwpAppxBackend::query_installed_packages_for_family(&query_family)
+        })
+        .await
+        .map_err(|err| BedrockError::WinRtError(format!("Package query worker failed: {err}")))??;
+
+        let eval = crate::gdk_backend::evaluate_gdk_install(&identity, &installed_packages);
+        if eval == crate::gdk_backend::GdkInstallStatus::Exact {
+            let exact = &installed_packages[0];
+            let now = Utc::now().to_rfc3339();
+            sqlx::query(
+                "UPDATE bedrock_versions
+                 SET status = ?,
+                     install_dir = ?,
+                     package_full_name = ?,
+                     installed_at = COALESCE(installed_at, ?),
+                     updated_at = ?
+                 WHERE uuid = ?",
+            )
+            .bind(BedrockVersionStatus::Installed.as_str())
+            .bind(&exact.installed_location)
+            .bind(&identity.full_name)
+            .bind(&now)
+            .bind(&now)
+            .bind(&version.uuid)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        }
+
+        let buffer_bytes = (settings.download_buffer_bytes as usize)
+            .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
+
+        let msixvc_path = match find_cached_msixvc(versions_root, &version.uuid, &identity.full_name) {
+            Some(path) => path,
+            None => {
+                let urls = crate::versions::fetch_gdk_urls(pool, &version.uuid).await?;
+                if urls.is_empty() {
+                    return Err(BedrockError::NetworkError(format!(
+                        "No GDK CDN download URLs are catalogued for '{}' ({}). Refresh the version catalog while online.",
+                        version.version_name, identity.full_name
+                    )));
+                }
+                download_gdk_msixvc_streaming(
+                    client,
+                    &urls,
+                    versions_root,
+                    &version.uuid,
+                    &identity.full_name,
+                    buffer_bytes,
+                    task_id,
+                    cancel,
+                    Arc::clone(&sink),
+                )
+                .await?
+            }
+        };
+
+        let package_size = tokio::fs::metadata(to_windows_long_path(&msixvc_path))
+            .await
+            .map(|meta| i64::try_from(meta.len()).unwrap_or(i64::MAX))
+            .ok();
+
+        drop(permit);
+
+        let extract_permit = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                return Err(BedrockError::DownloadCancelled(
+                    "Task cancelled while waiting for installation slot".to_string(),
+                ));
+            }
+            acquired = task_manager.extract_semaphore.clone().acquire_owned() => acquired.map_err(|_| {
+                BedrockError::WinRtError("Installation concurrency semaphore closed".to_string())
+            })?,
+        };
+
+        update_version_status(pool, &version.uuid, BedrockVersionStatus::Extracting).await?;
+        sink.on_extract_progress(BedrockExtractProgressEvent {
+            task_id: task_id.to_string(),
+            version_uuid: version.uuid.clone(),
+            processed_entries: 0,
+            total_entries: 1,
+            extracted_bytes: 0,
+        });
+
+        let deploy_result = crate::gdk_backend::deploy_gdk_package_with_recovery(
+            &identity,
+            &installed_packages,
+            eval,
+            &msixvc_path,
+            settings.keep_downloaded_packages,
+            |_stage, _pct| {},
+        )
+        .await;
+
+        drop(extract_permit);
+        let verified = deploy_result?;
+
+        sink.on_extract_progress(BedrockExtractProgressEvent {
+            task_id: task_id.to_string(),
+            version_uuid: version.uuid.clone(),
+            processed_entries: 1,
+            total_entries: 1,
+            extracted_bytes: package_size.unwrap_or(0).max(0) as u64,
+        });
+
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "UPDATE bedrock_versions
+             SET status = ?,
+                 install_dir = ?,
+                 package_size_bytes = COALESCE(?, package_size_bytes),
+                 package_full_name = ?,
+                 installed_at = ?,
+                 updated_at = ?
+             WHERE uuid = ?",
+        )
+        .bind(BedrockVersionStatus::Installed.as_str())
+        .bind(&verified.installed_location)
+        .bind(package_size)
+        .bind(&identity.full_name)
+        .bind(&now)
+        .bind(&now)
+        .bind(&version.uuid)
+        .execute(pool)
+        .await?;
+
+        Ok(())
+    }
+}
+
+pub async fn download_gdk_msixvc_streaming(
+    client: &reqwest::Client,
+    urls: &[String],
+    versions_root: &Path,
+    version_uuid: &str,
+    package_full_name: &str,
+    buffer_bytes: usize,
+    task_id: &str,
+    cancel: &CancellationToken,
+    sink: Arc<dyn BedrockProgressSink>,
+) -> Result<PathBuf> {
+    validate_directory_name(version_uuid)?;
+    let expected_identity =
+        crate::gdk_backend::parse_gdk_package_identity_from_full_name(package_full_name)
+            .ok_or_else(|| {
+                BedrockError::InvalidPathOrTraversal(format!(
+                    "Invalid GDK package identity '{package_full_name}'"
+                ))
+            })?;
+
+    if urls.is_empty() {
+        return Err(BedrockError::NetworkError(format!(
+            "No CDN mirror URLs available for {}",
+            expected_identity.full_name
+        )));
+    }
+
+    let version_dir = versions_root.join(version_uuid);
+    let long_version_dir = to_windows_long_path(&version_dir);
+    tokio::fs::create_dir_all(&long_version_dir)
+        .await
+        .map_err(|err| map_download_io_error(&version_dir, err))?;
+
+    let final_path = version_dir.join(format!("{}.msixvc", expected_identity.full_name));
+    let part_path = version_dir.join(format!("{}.msixvc.part", expected_identity.full_name));
+    let mut last_error: Option<BedrockError> = None;
+
+    for raw_url in urls {
+        if cancel.is_cancelled() {
+            return Err(BedrockError::DownloadCancelled(
+                "Download cancelled before trying next CDN mirror".to_string(),
+            ));
+        }
+
+        let Some(url_identity) = crate::gdk_backend::parse_gdk_package_identity_from_url(raw_url)
+        else {
+            tracing::warn!(
+                "Skipping invalid or untrusted GDK mirror URL '{raw_url}' for {}",
+                expected_identity.full_name
+            );
+            continue;
+        };
+        if url_identity != expected_identity {
+            tracing::warn!(
+                "Skipping mismatched GDK mirror URL '{raw_url}' (expected {}, got {})",
+                expected_identity.full_name,
+                url_identity.full_name
+            );
+            continue;
+        }
+
+        match download_to_part_streaming_with_validator(
+            client,
+            raw_url,
+            None,
+            &part_path,
+            &final_path,
+            buffer_bytes,
+            task_id,
+            version_uuid,
+            cancel,
+            Arc::clone(&sink),
+            UrlAllowlist::Gdk,
+        )
+        .await
+        {
+            Ok(_) => return Ok(final_path),
+            Err(
+                err @ (BedrockError::DownloadCancelled(_)
+                | BedrockError::InsufficientDiskSpace(_)
+                | BedrockError::InvalidPathOrTraversal(_)),
+            ) => {
+                return Err(err);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "GDK CDN mirror '{raw_url}' failed for {}: {err}",
+                    expected_identity.full_name
+                );
+                remove_file_best_effort(&to_windows_long_path(&part_path)).await;
+                last_error = Some(err);
+            }
+        }
+    }
+
+    Err(last_error.unwrap_or_else(|| {
+        BedrockError::NetworkError(format!(
+            "All GDK CDN mirrors failed for {}",
+            expected_identity.full_name
+        ))
+    }))
+}
+
 async fn execute_download_and_extract(
     pool: &SqlitePool,
     paths: &BedrockPaths,
@@ -366,6 +861,7 @@ async fn execute_download_and_extract(
     version_uuid: &str,
     update_id: &str,
     revision_number: i64,
+    channel: crate::models::BedrockChannel,
     settings: &BedrockSettings,
     versions_root: &Path,
     task_id: &str,
@@ -392,7 +888,19 @@ async fn execute_download_and_extract(
                 "Task cancelled while resolving download URL".to_string(),
             ));
         }
-        resolved = resolve_release_package_location(client, update_id, revision_number) => resolved?,
+        resolved = resolve_release_package_location(client, update_id, revision_number) => {
+            match resolved {
+                Ok(loc) => loc,
+                Err(BedrockError::StoreLicenseOrDependencyMissing(msg))
+                    if channel == crate::models::BedrockChannel::Beta =>
+                {
+                    return Err(BedrockError::StoreLicenseOrDependencyMissing(format!(
+                        "{msg} Legacy UWP Beta builds on Microsoft Store FE3 may require Xbox Insider authentication (Release and Preview resolve directly)."
+                    )));
+                }
+                Err(err) => return Err(err),
+            }
+        }
     };
 
     if crate::gdk_backend::is_msixvc_hint(&location.url) {
@@ -405,7 +913,10 @@ async fn execute_download_and_extract(
         .bind(version_uuid)
         .execute(pool)
         .await?;
-        return Err(crate::gdk_backend::gdk_pending_error());
+        return Err(BedrockError::NetworkError(
+            "Resolved download URL is a GDK .msixvc package. Refresh the version catalog and retry."
+                .to_string(),
+        ));
     }
 
     let downloads_dir = paths.downloads_dir();
@@ -679,6 +1190,21 @@ pub async fn download_to_part_streaming(
     .await
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UrlAllowlist {
+    Uwp,
+    Gdk,
+}
+
+impl UrlAllowlist {
+    fn allows(self, parsed: &Url) -> bool {
+        match self {
+            Self::Uwp => is_allowed_cdn_url(parsed),
+            Self::Gdk => crate::gdk_backend::is_allowed_gdk_cdn_url(parsed),
+        }
+    }
+}
+
 pub async fn download_to_part_streaming_with_digest(
     client: &reqwest::Client,
     url: &str,
@@ -691,6 +1217,35 @@ pub async fn download_to_part_streaming_with_digest(
     cancel: &CancellationToken,
     sink: Arc<dyn BedrockProgressSink>,
 ) -> Result<u64> {
+    download_to_part_streaming_with_validator(
+        client,
+        url,
+        expected_digest_b64,
+        part_path,
+        final_path,
+        buffer_bytes,
+        task_id,
+        version_uuid,
+        cancel,
+        sink,
+        UrlAllowlist::Uwp,
+    )
+    .await
+}
+
+async fn download_to_part_streaming_with_validator(
+    client: &reqwest::Client,
+    url: &str,
+    expected_digest_b64: Option<&str>,
+    part_path: &Path,
+    final_path: &Path,
+    buffer_bytes: usize,
+    task_id: &str,
+    version_uuid: &str,
+    cancel: &CancellationToken,
+    sink: Arc<dyn BedrockProgressSink>,
+    allowlist: UrlAllowlist,
+) -> Result<u64> {
     if cancel.is_cancelled() {
         return Err(BedrockError::DownloadCancelled(
             "Download cancelled before starting".to_string(),
@@ -700,7 +1255,7 @@ pub async fn download_to_part_streaming_with_digest(
     let parsed = Url::parse(url).map_err(|err| {
         BedrockError::NetworkError(format!("Invalid package download URL: {err}"))
     })?;
-    if !is_allowed_cdn_url(&parsed) {
+    if !allowlist.allows(&parsed) {
         return Err(BedrockError::NetworkError(format!(
             "Blocked untrusted package download URL host or scheme '{}'",
             parsed.scheme()
@@ -710,10 +1265,14 @@ pub async fn download_to_part_streaming_with_digest(
     let parent = part_path.parent().ok_or_else(|| {
         BedrockError::InvalidPathOrTraversal("Download part path has no parent directory".to_string())
     })?;
-    tokio::fs::create_dir_all(parent)
+    let long_parent = to_windows_long_path(parent);
+    let long_part_path = to_windows_long_path(part_path);
+    let long_final_path = to_windows_long_path(final_path);
+
+    tokio::fs::create_dir_all(&long_parent)
         .await
         .map_err(|err| map_download_io_error(parent, err))?;
-    let parent_meta = tokio::fs::symlink_metadata(parent)
+    let parent_meta = tokio::fs::symlink_metadata(&long_parent)
         .await
         .map_err(|err| map_download_io_error(parent, err))?;
     if is_reparse_point_or_symlink(&parent_meta) {
@@ -733,7 +1292,7 @@ pub async fn download_to_part_streaming_with_digest(
 
     let result: std::result::Result<u64, (BedrockError, bool)> = async {
         for attempt in 0_u8..2 {
-            let existing_len = match tokio::fs::symlink_metadata(part_path).await {
+            let existing_len = match tokio::fs::symlink_metadata(&long_part_path).await {
                 Ok(part_meta) => {
                     if is_reparse_point_or_symlink(&part_meta) || !part_meta.is_file() {
                         return Err((
@@ -787,7 +1346,7 @@ pub async fn download_to_part_streaming_with_digest(
 
             let status = response.status();
             if status == StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 && attempt == 0 {
-                remove_file_best_effort(part_path).await;
+                remove_file_best_effort(&long_part_path).await;
                 continue;
             }
             if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
@@ -857,7 +1416,7 @@ pub async fn download_to_part_streaming_with_digest(
 
                     if let Some(ref mut hasher) = digest {
                         hasher.reset();
-                        let mut existing_file = tokio::fs::File::open(part_path)
+                        let mut existing_file = tokio::fs::File::open(&long_part_path)
                             .await
                             .map_err(|err| (map_download_io_error(part_path, err), false))?;
                         let mut hash_buf = vec![0_u8; clamped_buffer];
@@ -895,7 +1454,7 @@ pub async fn download_to_part_streaming_with_digest(
                     let opened = tokio::fs::OpenOptions::new()
                         .write(true)
                         .append(true)
-                        .open(part_path)
+                        .open(&long_part_path)
                         .await
                         .map_err(|err| (map_download_io_error(part_path, err), false))?;
                     (existing_len, total_bytes, opened)
@@ -917,7 +1476,7 @@ pub async fn download_to_part_streaming_with_digest(
                     if let Some(ref mut hasher) = digest {
                         hasher.reset();
                     }
-                    let created = tokio::fs::File::create(part_path)
+                    let created = tokio::fs::File::create(&long_part_path)
                         .await
                         .map_err(|err| (map_download_io_error(part_path, err), false))?;
                     (0_u64, total_bytes, created)
@@ -1034,7 +1593,7 @@ pub async fn download_to_part_streaming_with_digest(
                 phase: BedrockDownloadPhase::Verifying,
             });
 
-            let part_meta = tokio::fs::metadata(part_path)
+            let part_meta = tokio::fs::metadata(&long_part_path)
                 .await
                 .map_err(|err| (map_download_io_error(part_path, err), false))?;
             if part_meta.len() == 0 {
@@ -1060,7 +1619,7 @@ pub async fn download_to_part_streaming_with_digest(
                 return Err((err, true));
             }
 
-            tokio::fs::rename(part_path, final_path)
+            tokio::fs::rename(&long_part_path, &long_final_path)
                 .await
                 .map_err(|err| (map_download_io_error(final_path, err), false))?;
             return Ok(downloaded_bytes);
@@ -1077,7 +1636,7 @@ pub async fn download_to_part_streaming_with_digest(
         Ok(bytes) => Ok(bytes),
         Err((err, delete_part)) => {
             if delete_part {
-                remove_file_best_effort(part_path).await;
+                remove_file_best_effort(&long_part_path).await;
             }
             Err(err)
         }
@@ -1331,7 +1890,10 @@ pub fn extract_appx_streaming(
 
     if !to_windows_long_path(&staging_dir.join("AppxManifest.xml")).is_file() {
         if to_windows_long_path(&staging_dir.join("MicrosoftGame.config")).is_file() {
-            return Err(crate::gdk_backend::gdk_pending_error());
+            return Err(BedrockError::NetworkError(
+                "Extracted archive is a GDK package rather than a UWP .appx package. Refresh the version catalog and retry."
+                    .to_string(),
+            ));
         }
         return Err(BedrockError::NetworkError(
             "Extracted package is missing AppxManifest.xml".to_string(),
@@ -1488,7 +2050,7 @@ pub(crate) fn ensure_safe_dir_inside(
     Ok(())
 }
 
-async fn update_version_status(
+pub(crate) async fn update_version_status(
     pool: &SqlitePool,
     version_uuid: &str,
     status: BedrockVersionStatus,
@@ -1503,7 +2065,7 @@ async fn update_version_status(
     Ok(())
 }
 
-async fn remove_file_best_effort(path: &Path) {
+pub(crate) async fn remove_file_best_effort(path: &Path) {
     match tokio::fs::remove_file(path).await {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}

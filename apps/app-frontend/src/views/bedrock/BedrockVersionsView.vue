@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {
-	CheckCircleIcon,
+	CubeIcon,
 	DownloadIcon,
+	FolderOpenIcon,
 	PackageIcon,
+	PlayIcon,
 	RefreshCwIcon,
 	SearchIcon,
 	StopCircleIcon,
-	TagIcon,
 	TrashIcon,
 	TriangleAlertIcon,
 	XIcon,
@@ -16,82 +17,70 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
 	type BedrockActiveTaskState,
 	type BedrockErrorPayload,
-	type BedrockPackageFormat,
 	type BedrockVersion,
 	formatBedrockError,
+	formatBedrockVersionDisplayName,
 	isBedrockErrorPayload,
 } from '@/platform/bedrock/types'
 import { useBedrockStore } from '@/stores/bedrockStore'
 
-const PAGE_SIZE = 40
-const LATEST_RELEASE_UUID = 'latest-release'
+const PAGE_SIZE = 50
+const SYNTHETIC_VERSION_UUIDS = new Set(['latest-release', 'latest-preview', 'latest-beta'])
 
 const store = useBedrockStore()
 
 const searchQuery = ref('')
+const showReleases = ref(true)
+const showPreviews = ref(true)
+const showBetas = ref(true)
 const installedOnly = ref(false)
-const formatFilter = ref<'all' | BedrockPackageFormat>('all')
 const visibleLimit = ref(PAGE_SIZE)
 const startingDownloadUuid = ref<string | null>(null)
 const cancellingTaskId = ref<string | null>(null)
+const actionError = ref<BedrockErrorPayload | string | null>(null)
+const playingVersionUuid = ref<string | null>(null)
 
 const removeTarget = ref<BedrockVersion | null>(null)
 const removeError = ref<BedrockErrorPayload | string | null>(null)
 
-const concreteVersions = computed(() =>
-	store.versions.value.filter((item) => item.uuid !== LATEST_RELEASE_UUID),
-)
+function isSyntheticVersion(version: BedrockVersion): boolean {
+	return SYNTHETIC_VERSION_UUIDS.has(version.uuid)
+}
 
-const hasConcreteVersions = computed(() => concreteVersions.value.length > 0)
-
-const latestConcreteVersion = computed<BedrockVersion | null>(
-	() => concreteVersions.value[0] ?? null,
-)
-
-function resolveEffectiveVersion(version: BedrockVersion): BedrockVersion {
-	if (version.uuid === LATEST_RELEASE_UUID && latestConcreteVersion.value) {
-		return latestConcreteVersion.value
+function resolveEffectiveVersion(version: BedrockVersion): BedrockVersion | null {
+	if (isSyntheticVersion(version)) {
+		return store.resolveEffectiveVersion(version.uuid)
 	}
 	return version
 }
-
-const totalReleaseCount = computed(() => concreteVersions.value.length)
-
-const installedCount = computed(
-	() => concreteVersions.value.filter((item) => item.status === 'installed').length,
-)
-
-const uwpCount = computed(
-	() => concreteVersions.value.filter((item) => item.package_format === 'uwp_appx').length,
-)
-
-const gdkCount = computed(
-	() => concreteVersions.value.filter((item) => item.package_format === 'gdk_msixvc').length,
-)
-
-const formatOptions: Array<{ value: 'all' | BedrockPackageFormat; label: string }> = [
-	{ value: 'all', label: 'All Formats' },
-	{ value: 'uwp_appx', label: 'UWP .appx' },
-	{ value: 'gdk_msixvc', label: 'GDK .msixvc' },
-]
 
 const filteredVersions = computed(() => {
 	const needle = searchQuery.value.trim().toLowerCase()
 	return store.versions.value.filter((item) => {
 		const effective = resolveEffectiveVersion(item)
-		if (installedOnly.value && effective.status !== 'installed') {
+		const channel = isSyntheticVersion(item) ? item.channel : (effective?.channel ?? item.channel)
+		if (channel === 'release' && !showReleases.value) {
 			return false
 		}
-		if (formatFilter.value !== 'all' && effective.package_format !== formatFilter.value) {
+		if (channel === 'preview' && !showPreviews.value) {
+			return false
+		}
+		if (channel === 'beta' && !showBetas.value) {
+			return false
+		}
+		if (installedOnly.value && effective?.status !== 'installed') {
 			return false
 		}
 		if (needle.length === 0) {
 			return true
 		}
+		const displayName = formatBedrockVersionDisplayName(item).toLowerCase()
+		const effectiveDisplay = effective ? formatBedrockVersionDisplayName(effective).toLowerCase() : ''
 		return (
+			displayName.includes(needle) ||
+			effectiveDisplay.includes(needle) ||
 			item.version_name.toLowerCase().includes(needle) ||
-			item.uuid.toLowerCase().includes(needle) ||
-			effective.version_name.toLowerCase().includes(needle)
+			(effective?.version_name.toLowerCase().includes(needle) ?? false)
 		)
 	})
 })
@@ -108,22 +97,22 @@ const remainingVersionCount = computed(
 
 const hasActiveFilters = computed(
 	() =>
-		searchQuery.value.trim().length > 0 || installedOnly.value || formatFilter.value !== 'all',
+		searchQuery.value.trim().length > 0 ||
+		!showReleases.value ||
+		!showPreviews.value ||
+		!showBetas.value ||
+		installedOnly.value,
 )
 
 const isRemovingSelected = computed(
-	() =>
-		removeTarget.value !== null && store.isRemovingVersion(removeTarget.value.uuid),
+	() => removeTarget.value !== null && store.isRemovingVersion(removeTarget.value.uuid),
 )
 
-watch([searchQuery, installedOnly, formatFilter], () => {
+watch([searchQuery, showReleases, showPreviews, showBetas, installedOnly], () => {
 	visibleLimit.value = PAGE_SIZE
 })
 
-function formatBytes(bytes: number | null): string {
-	if (bytes === null || !Number.isFinite(bytes) || bytes < 0) {
-		return 'Size unknown'
-	}
+function formatBytes(bytes: number): string {
 	if (bytes < 1024) {
 		return `${Math.round(bytes)} B`
 	}
@@ -138,20 +127,34 @@ function formatBytes(bytes: number | null): string {
 	return `${(mb / 1024).toFixed(2)} GB`
 }
 
+function getVisibleSize(version: BedrockVersion): string | null {
+	if (isSyntheticVersion(version)) {
+		return null
+	}
+	const size = resolveEffectiveVersion(version)?.package_size_bytes
+	if (size === null || size === undefined || !Number.isFinite(size) || size <= 0) {
+		return null
+	}
+	return formatBytes(size)
+}
+
 function formatSpeed(bps: number): string {
 	if (!Number.isFinite(bps) || bps <= 0) {
-		return '0 MB/s'
+		return '0 KB/s'
 	}
 	const mbPerSec = bps / (1024 * 1024)
 	if (mbPerSec >= 1) {
 		return `${mbPerSec.toFixed(mbPerSec >= 10 ? 1 : 2)} MB/s`
 	}
-	const kbPerSec = bps / 1024
-	return `${kbPerSec.toFixed(0)} KB/s`
+	return `${(bps / 1024).toFixed(0)} KB/s`
 }
 
-function formatFormatLabel(version: BedrockVersion): string {
-	return version.package_format === 'gdk_msixvc' ? 'GDK .msixvc' : 'UWP .appx'
+function getEffectiveFormat(version: BedrockVersion) {
+	return resolveEffectiveVersion(version)?.package_format ?? version.package_format
+}
+
+function getEffectiveStatus(version: BedrockVersion) {
+	return resolveEffectiveVersion(version)?.status ?? version.status
 }
 
 function getActiveTask(uuid: string): BedrockActiveTaskState | null {
@@ -159,28 +162,29 @@ function getActiveTask(uuid: string): BedrockActiveTaskState | null {
 	if (direct) {
 		return direct
 	}
-	if (uuid === LATEST_RELEASE_UUID && latestConcreteVersion.value) {
-		return store.activeTasks.value[latestConcreteVersion.value.uuid] ?? null
+	if (SYNTHETIC_VERSION_UUIDS.has(uuid)) {
+		const effective = store.resolveEffectiveVersion(uuid)
+		if (effective) {
+			return store.activeTasks.value[effective.uuid] ?? null
+		}
 	}
 	return null
 }
 
 function isVersionBusy(version: BedrockVersion): boolean {
-	const effective = resolveEffectiveVersion(version)
+	const status = getEffectiveStatus(version)
 	return (
-		getActiveTask(version.uuid) !== null ||
-		effective.status === 'downloading' ||
-		effective.status === 'extracting'
+		getActiveTask(version.uuid) !== null || status === 'downloading' || status === 'extracting'
 	)
 }
 
-function getStatusLabel(version: BedrockVersion): string {
-	const effective = resolveEffectiveVersion(version)
+function getStatusLabel(version: BedrockVersion): string | null {
+	const status = getEffectiveStatus(version)
 	const task = getActiveTask(version.uuid)
 	if (task) {
 		return task.mode === 'extracting' ? 'Extracting' : 'Downloading'
 	}
-	switch (effective.status) {
+	switch (status) {
 		case 'downloading':
 			return 'Downloading'
 		case 'extracting':
@@ -190,23 +194,25 @@ function getStatusLabel(version: BedrockVersion): string {
 		case 'failed':
 			return 'Failed'
 		default:
-			return 'Remote'
+			return null
 	}
 }
 
 function getStatusBadgeClass(version: BedrockVersion): string {
-	const effective = resolveEffectiveVersion(version)
-	const task = getActiveTask(version.uuid)
-	if (task || effective.status === 'downloading' || effective.status === 'extracting') {
-		return 'bedrock-badge bedrock-badge-gold'
-	}
-	if (effective.status === 'installed') {
-		return 'bedrock-badge bedrock-badge-emerald'
-	}
-	if (effective.status === 'failed') {
+	if (getEffectiveStatus(version) === 'failed' && !getActiveTask(version.uuid)) {
 		return 'bedrock-badge bedrock-badge-danger'
 	}
-	return 'bedrock-badge'
+	return 'bedrock-badge bedrock-badge-amber'
+}
+
+function getChannelLabel(channel: BedrockVersion['channel']): string {
+	if (channel === 'preview') {
+		return 'Preview'
+	}
+	if (channel === 'beta') {
+		return 'Beta'
+	}
+	return 'Release'
 }
 
 function getProgressPercent(version: BedrockVersion): number | null {
@@ -236,38 +242,79 @@ function getProgressText(version: BedrockVersion): string {
 	}
 	if (task.mode === 'extracting') {
 		if (task.total_entries > 0) {
-			return `Extracting entry ${task.processed_entries} / ${task.total_entries}`
+			return `Extracting ${task.processed_entries} / ${task.total_entries} files`
 		}
-		return `Extracting entry ${task.processed_entries}`
+		return `Extracting ${task.processed_entries} files`
 	}
 	if (task.total_bytes !== null && task.total_bytes > 0) {
-		return `Downloading ${formatBytes(task.downloaded_bytes)} / ${formatBytes(task.total_bytes)} (${formatSpeed(task.speed_bps)})`
+		return `Downloading ${formatBytes(task.downloaded_bytes)} / ${formatBytes(task.total_bytes)} • ${formatSpeed(task.speed_bps)}`
 	}
-	return `Downloading ${formatBytes(task.downloaded_bytes)} (${formatSpeed(task.speed_bps)})`
+	return `Downloading ${formatBytes(task.downloaded_bytes)} • ${formatSpeed(task.speed_bps)}`
+}
+
+function isRegisteredWindowsGdkPackage(version: BedrockVersion): boolean {
+	if (version.package_format !== 'gdk_msixvc') {
+		return false
+	}
+	if (version.install_dir?.toLowerCase().includes('windowsapps')) {
+		return true
+	}
+	const status = store.systemStatus.value
+	if (!status) {
+		return false
+	}
+	const matchesReleaseStore =
+		version.channel === 'release' &&
+		status.uwp_package_installed &&
+		(Boolean(
+			version.package_full_name &&
+				status.installed_package_full_name &&
+				version.package_full_name.toLowerCase() === status.installed_package_full_name.toLowerCase(),
+		) ||
+			version.version_name === status.installed_display_version ||
+			version.version_name === status.installed_package_version)
+	if (matchesReleaseStore) {
+		return true
+	}
+	return (
+		version.channel === 'preview' &&
+		status.preview_package_installed === true &&
+		version.status === 'installed' &&
+		Boolean(version.install_dir?.toLowerCase().includes('microsoft.minecraftwindowsbeta'))
+	)
 }
 
 function canDownloadVersion(version: BedrockVersion): boolean {
 	if (isVersionBusy(version)) {
 		return false
 	}
-	if (version.uuid === LATEST_RELEASE_UUID && !hasConcreteVersions.value) {
+	const effective = resolveEffectiveVersion(version)
+	if (!effective) {
+		return false
+	}
+	return effective.status !== 'installed'
+}
+
+function canPlayVersion(version: BedrockVersion): boolean {
+	if (isVersionBusy(version) || store.launchingInstallationId.value !== null) {
 		return false
 	}
 	const effective = resolveEffectiveVersion(version)
-	if (effective.status !== 'remote' && effective.status !== 'failed') {
+	if (!effective) {
 		return false
 	}
-	if (effective.package_format !== 'uwp_appx') {
-		return false
+	if (isSyntheticVersion(version)) {
+		return true
 	}
-	return true
+	return effective.status === 'installed'
 }
 
 function canRemoveVersion(version: BedrockVersion): boolean {
 	return (
 		version.status === 'installed' &&
-		version.uuid !== LATEST_RELEASE_UUID &&
-		!isVersionBusy(version)
+		!isSyntheticVersion(version) &&
+		!isVersionBusy(version) &&
+		!isRegisteredWindowsGdkPackage(version)
 	)
 }
 
@@ -285,11 +332,14 @@ function showMore() {
 
 function clearFilters() {
 	searchQuery.value = ''
+	showReleases.value = true
+	showPreviews.value = true
+	showBetas.value = true
 	installedOnly.value = false
-	formatFilter.value = 'all'
 }
 
 async function handleRefreshCatalog() {
+	actionError.value = null
 	await store.refreshVersionCatalog()
 }
 
@@ -297,14 +347,54 @@ async function handleDownload(version: BedrockVersion) {
 	if (startingDownloadUuid.value === version.uuid) {
 		return
 	}
+	actionError.value = null
 	startingDownloadUuid.value = version.uuid
 	try {
-		await store.downloadAndExtractVersion(version.uuid)
+		const effective = resolveEffectiveVersion(version)
+		if (!effective) {
+			return
+		}
+		const outcome = await store.downloadAndExtractVersion(effective.uuid)
+		if (outcome.error) {
+			actionError.value = outcome.error
+		}
 	} finally {
 		if (startingDownloadUuid.value === version.uuid) {
 			startingDownloadUuid.value = null
 		}
 	}
+}
+
+async function handlePlay(version: BedrockVersion) {
+	if (playingVersionUuid.value !== null || store.launchingInstallationId.value !== null) {
+		return
+	}
+	actionError.value = null
+	playingVersionUuid.value = version.uuid
+	try {
+		let targetInst = store.installations.value.find((item) => item.version_uuid === version.uuid)
+		if (!targetInst) {
+			const created = await store.createInstallation({
+				name: formatBedrockVersionDisplayName(version),
+				version_uuid: version.uuid,
+			})
+			if (!created.installation) {
+				actionError.value = created.error ?? 'Failed to prepare installation for launch.'
+				return
+			}
+			targetInst = created.installation
+		}
+		const outcome = await store.playInstallation(targetInst.id)
+		if (outcome.error) {
+			actionError.value = outcome.error
+		}
+	} finally {
+		playingVersionUuid.value = null
+	}
+}
+
+function handleOpenFolder() {
+	void store.openDataFolder('root')
 }
 
 async function handleCancel(task: BedrockActiveTaskState) {
@@ -364,211 +454,188 @@ onUnmounted(() => {
 </script>
 
 <template>
-	<div class="versions-view">
-		<header class="view-header">
-			<div class="header-copy">
-				<div class="title-row">
-					<h1 class="view-title">Versions</h1>
-					<span class="bedrock-badge bedrock-badge-emerald">Release Track</span>
+	<div class="versions-page">
+		<section class="versions-hero">
+			<div class="hero-content">
+				<div class="hero-top">
+					<h2 class="hero-title">Versions</h2>
+
+					<button
+						type="button"
+						class="bedrock-btn bedrock-btn-primary refresh-btn"
+						:disabled="store.refreshingVersions.value"
+						@click="handleRefreshCatalog"
+					>
+						<RefreshCwIcon
+							class="btn-icon"
+							:class="{ 'bedrock-spin': store.refreshingVersions.value }"
+							aria-hidden="true"
+						/>
+						<span>{{ store.refreshingVersions.value ? 'Refreshing...' : 'Refresh' }}</span>
+					</button>
 				</div>
-				<p class="view-subtitle">
-					Legacy UWP Release catalog from <code>mc-w10-versiondb</code> cached in <code>bedrock.db</code> (separate GDK 1.21.120+ feed planned post-Phase-4).
-				</p>
-				<div class="summary-stats">
-					<span class="stat-pill">
-						<TagIcon class="stat-icon" />
-						<span>{{ totalReleaseCount }} Release</span>
-					</span>
-					<span class="stat-pill stat-pill-emerald">
-						<CheckCircleIcon class="stat-icon" />
-						<span>{{ installedCount }} Installed</span>
-					</span>
-					<span v-if="uwpCount > 0" class="stat-pill">
-						<PackageIcon class="stat-icon" />
-						<span>{{ uwpCount }} UWP .appx</span>
-					</span>
-					<span v-if="gdkCount > 0" class="stat-pill stat-pill-gold">
-						<TriangleAlertIcon class="stat-icon" />
-						<span>{{ gdkCount }} GDK .msixvc</span>
-					</span>
-					<span v-if="store.activeTaskCount.value > 0" class="stat-pill stat-pill-gold">
-						<DownloadIcon class="stat-icon" />
-						<span>{{ store.activeTaskCount.value }} Active</span>
-					</span>
+
+				<div class="hero-controls">
+					<div class="search-wrap">
+						<SearchIcon class="search-icon" aria-hidden="true" />
+						<input
+							v-model="searchQuery"
+							type="search"
+							class="bedrock-input search-input"
+							placeholder="Search versions..."
+							aria-label="Search versions"
+						/>
+						<button
+							v-if="searchQuery.length > 0"
+							type="button"
+							class="search-clear"
+							aria-label="Clear search"
+							@click="searchQuery = ''"
+						>
+							<XIcon class="btn-icon" aria-hidden="true" />
+						</button>
+					</div>
+
+					<div class="chip-strip" role="group" aria-label="Filter versions">
+						<button
+							type="button"
+							class="bedrock-filter-chip"
+							:class="{ 'is-active': showReleases }"
+							:aria-pressed="showReleases"
+							@click="showReleases = !showReleases"
+						>
+							Releases
+						</button>
+						<button
+							type="button"
+							class="bedrock-filter-chip"
+							:class="{ 'is-active': showPreviews }"
+							:aria-pressed="showPreviews"
+							@click="showPreviews = !showPreviews"
+						>
+							Previews
+						</button>
+						<button
+							type="button"
+							class="bedrock-filter-chip"
+							:class="{ 'is-active': showBetas }"
+							:aria-pressed="showBetas"
+							@click="showBetas = !showBetas"
+						>
+							Betas
+						</button>
+						<button
+							type="button"
+							class="bedrock-filter-chip"
+							:class="{ 'is-active': installedOnly }"
+							:aria-pressed="installedOnly"
+							@click="installedOnly = !installedOnly"
+						>
+							Installed
+						</button>
+					</div>
 				</div>
 			</div>
-
-			<button
-				type="button"
-				class="bedrock-btn bedrock-btn-primary"
-				:disabled="store.refreshingVersions.value"
-				@click="handleRefreshCatalog"
-			>
-				<RefreshCwIcon
-					class="btn-icon"
-					:class="{ 'is-spinning': store.refreshingVersions.value }"
-				/>
-				<span>{{ store.refreshingVersions.value ? 'Refreshing...' : 'Refresh Catalog' }}</span>
-			</button>
-		</header>
-
-		<section class="bedrock-card filter-bar">
-			<div class="search-field">
-				<SearchIcon class="search-icon" />
-				<input
-					v-model="searchQuery"
-					type="search"
-					class="bedrock-input search-input"
-					placeholder="Search Release versions..."
-					aria-label="Search Release versions"
-				/>
-				<button
-					v-if="searchQuery.length > 0"
-					type="button"
-					class="search-clear"
-					aria-label="Clear search"
-					@click="searchQuery = ''"
-				>
-					<XIcon class="btn-icon" />
-				</button>
-			</div>
-
-			<div class="format-filter" role="group" aria-label="Filter by package format">
-				<button
-					v-for="option in formatOptions"
-					:key="option.value"
-					type="button"
-					class="format-segment-btn"
-					:class="{ 'is-active': formatFilter === option.value }"
-					:aria-pressed="formatFilter === option.value"
-					@click="formatFilter = option.value"
-				>
-					{{ option.label }}
-				</button>
-			</div>
-
-			<label class="installed-toggle">
-				<input v-model="installedOnly" type="checkbox" class="toggle-checkbox" />
-				<span>Installed Only</span>
-			</label>
 		</section>
 
-		<aside
-			v-if="gdkCount > 0"
-			class="format-notice"
-			role="note"
-			aria-label="GDK package format compatibility notice"
-		>
-			<TriangleAlertIcon class="notice-icon" />
-			<p class="notice-copy">
-				<strong>{{ gdkCount }} GDK .msixvc {{ gdkCount === 1 ? 'build' : 'builds' }} detected.</strong>
-				1.21.120+ GDK .msixvc builds are automatically detected and guarded until the post-Phase-4 GDK
-				adapter, while UWP .appx builds are ready to download and play.
-			</p>
-		</aside>
-
-		<div v-if="store.loading.value && store.versions.value.length === 0" class="bedrock-card empty-state">
-			<PackageIcon class="empty-icon" />
-			<p class="empty-title">Loading Release catalog...</p>
-		</div>
-
-		<div v-else-if="filteredVersions.length === 0" class="bedrock-card empty-state">
-			<PackageIcon class="empty-icon" />
-			<h2 class="empty-title">
-				{{ hasActiveFilters ? 'No matching Release builds' : 'No cached Release builds yet' }}
-			</h2>
-			<p class="empty-desc">
-				{{
-					hasActiveFilters
-						? 'Adjust your search query, package format filter, or Installed Only toggle to see more Release versions.'
-						: 'Click Refresh Catalog to sync official Microsoft.MinecraftUWP Release versions.'
-				}}
-			</p>
-			<button
-				v-if="hasActiveFilters"
-				type="button"
-				class="bedrock-btn"
-				@click="clearFilters"
-			>
-				<span>Clear Filters</span>
-			</button>
-			<button
-				v-else
-				type="button"
-				class="bedrock-btn bedrock-btn-primary"
-				:disabled="store.refreshingVersions.value"
-				@click="handleRefreshCatalog"
-			>
-				<RefreshCwIcon
-					class="btn-icon"
-					:class="{ 'is-spinning': store.refreshingVersions.value }"
-				/>
-				<span>Refresh Catalog</span>
-			</button>
-		</div>
-
-		<section v-else class="versions-list-wrap">
-			<div class="versions-list">
-				<article
-					v-for="version in displayedVersions"
-					:key="version.uuid"
-					class="bedrock-card version-row"
-					:class="{
-						'is-installed': version.status === 'installed',
-						'is-busy': isVersionBusy(version),
-					}"
+		<div class="versions-body">
+			<div v-if="actionError" class="inline-banner" role="alert">
+				<TriangleAlertIcon class="banner-icon" aria-hidden="true" />
+				<div class="banner-copy">
+					<strong v-if="formatErrorCode(actionError)">{{ formatErrorCode(actionError) }}</strong>
+					<span>{{ formatErrorText(actionError) }}</span>
+				</div>
+				<button
+					type="button"
+					class="banner-close"
+					aria-label="Dismiss error"
+					@click="actionError = null"
 				>
-					<div class="version-top">
-						<div class="version-main">
-							<span class="version-icon-wrap" :class="{ 'is-installed': version.status === 'installed' }">
-								<PackageIcon class="version-icon" />
-							</span>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
 
-							<div class="version-copy">
-								<div class="version-title-row">
-									<h2 class="version-name">{{ version.version_name }}</h2>
-									<span class="bedrock-badge bedrock-badge-emerald">Release</span>
-									<span class="bedrock-badge">{{ formatFormatLabel(resolveEffectiveVersion(version)) }}</span>
-									<span :class="getStatusBadgeClass(version)">
-										{{ getStatusLabel(version) }}
-									</span>
-									<span
-										v-if="resolveEffectiveVersion(version).package_format === 'gdk_msixvc'"
-										class="bedrock-badge bedrock-badge-gold"
-									>
-										GDK pending
-									</span>
-								</div>
+			<div
+				v-if="store.loading.value && store.versions.value.length === 0"
+				class="bedrock-card empty-state"
+			>
+				<PackageIcon class="empty-icon" aria-hidden="true" />
+				<p class="empty-title">Loading versions...</p>
+			</div>
 
-								<div class="version-meta-row">
-									<span class="meta-item">{{ formatBytes(resolveEffectiveVersion(version).package_size_bytes) }}</span>
-									<template v-if="version.uuid === LATEST_RELEASE_UUID">
-										<span class="meta-divider">&middot;</span>
-										<span class="meta-item">
-											{{
-												latestConcreteVersion
-													? `Resolves to ${latestConcreteVersion.version_name} (${formatFormatLabel(latestConcreteVersion)}).`
-													: 'Refresh catalog to load concrete Release builds.'
-											}}
+			<div v-else-if="filteredVersions.length === 0" class="bedrock-card empty-state">
+				<PackageIcon class="empty-icon" aria-hidden="true" />
+				<h3 class="empty-title">
+					{{ hasActiveFilters ? 'No matching versions' : 'No versions yet' }}
+				</h3>
+				<button v-if="hasActiveFilters" type="button" class="bedrock-btn" @click="clearFilters">
+					<span>Clear Filters</span>
+				</button>
+				<button
+					v-else
+					type="button"
+					class="bedrock-btn bedrock-btn-primary"
+					:disabled="store.refreshingVersions.value"
+					@click="handleRefreshCatalog"
+				>
+					<RefreshCwIcon
+						class="btn-icon"
+						:class="{ 'bedrock-spin': store.refreshingVersions.value }"
+						aria-hidden="true"
+					/>
+					<span>Refresh</span>
+				</button>
+			</div>
+
+			<template v-else>
+				<div class="bedrock-card versions-frame">
+					<article
+						v-for="version in displayedVersions"
+						:key="version.uuid"
+						class="version-row"
+						:class="{
+							'is-installed': getEffectiveStatus(version) === 'installed',
+							'is-busy': isVersionBusy(version),
+						}"
+					>
+						<div class="row-top">
+							<div class="row-main">
+								<span
+									class="version-icon-tile"
+									:class="{ 'is-installed': getEffectiveStatus(version) === 'installed' }"
+									aria-hidden="true"
+								>
+									<CubeIcon class="version-cube-icon" />
+								</span>
+
+								<div class="version-copy">
+									<div class="version-title-row">
+										<h3 class="version-name">{{ formatBedrockVersionDisplayName(version) }}</h3>
+										<span
+											v-if="version.channel !== 'release'"
+											class="bedrock-badge bedrock-badge-channel"
+										>
+											{{ getChannelLabel(version.channel) }}
 										</span>
-									</template>
-									<template v-else>
-										<span class="meta-divider">&middot;</span>
-										<code class="meta-code">{{ version.uuid }}</code>
-									</template>
+										<span v-if="getStatusLabel(version)" :class="getStatusBadgeClass(version)">
+											{{ getStatusLabel(version) }}
+										</span>
+										<span v-if="getVisibleSize(version)" class="version-size">
+											{{ getVisibleSize(version) }}
+										</span>
+									</div>
 								</div>
 							</div>
-						</div>
 
-						<div class="version-actions">
-							<template v-if="getActiveTask(version.uuid)">
+							<div class="row-actions">
 								<button
+									v-if="getActiveTask(version.uuid)"
 									type="button"
 									class="bedrock-btn bedrock-btn-danger"
 									:disabled="cancellingTaskId === getActiveTask(version.uuid)?.task_id"
 									@click="handleCancel(getActiveTask(version.uuid)!)"
 								>
-									<StopCircleIcon class="btn-icon" />
+									<StopCircleIcon class="btn-icon" aria-hidden="true" />
 									<span>
 										{{
 											cancellingTaskId === getActiveTask(version.uuid)?.task_id
@@ -577,86 +644,103 @@ onUnmounted(() => {
 										}}
 									</span>
 								</button>
-							</template>
 
-							<template v-else-if="resolveEffectiveVersion(version).package_format === 'gdk_msixvc'">
-								<button
-									type="button"
-									class="bedrock-btn"
-									disabled
-									:aria-label="`Download unavailable for ${resolveEffectiveVersion(version).version_name} until GDK adapter`"
-									title="GDK .msixvc adapter pending post-Phase-4"
-								>
-									<DownloadIcon class="btn-icon" aria-hidden="true" />
-									<span>Download</span>
-								</button>
-							</template>
+								<template v-else>
+									<button
+										v-if="canPlayVersion(version)"
+										type="button"
+										class="bedrock-btn bedrock-btn-primary"
+										:disabled="playingVersionUuid !== null"
+										@click="handlePlay(version)"
+									>
+										<PlayIcon class="btn-icon" aria-hidden="true" />
+										<span>Play</span>
+									</button>
 
-							<template v-else-if="canDownloadVersion(version)">
-								<button
-									type="button"
-									class="bedrock-btn bedrock-btn-primary"
-									:disabled="startingDownloadUuid === version.uuid"
-									@click="handleDownload(version)"
-								>
-									<DownloadIcon class="btn-icon" />
-									<span>{{ startingDownloadUuid === version.uuid ? 'Starting...' : 'Download' }}</span>
-								</button>
-							</template>
+									<button
+										v-if="canDownloadVersion(version)"
+										type="button"
+										class="bedrock-btn bedrock-btn-primary"
+										:disabled="startingDownloadUuid === version.uuid"
+										@click="handleDownload(version)"
+									>
+										<DownloadIcon class="btn-icon" aria-hidden="true" />
+										<span>
+											{{
+												startingDownloadUuid === version.uuid
+													? 'Starting...'
+													: getEffectiveFormat(version) === 'gdk_msixvc'
+														? 'Install'
+														: 'Download'
+											}}
+										</span>
+									</button>
 
-							<template v-else-if="canRemoveVersion(version)">
-								<button
-									type="button"
-									class="bedrock-btn bedrock-btn-danger"
-									:disabled="store.isRemovingVersion(version.uuid)"
-									@click="openRemoveModal(version)"
-								>
-									<TrashIcon class="btn-icon" />
-									<span>Remove Files</span>
-								</button>
-							</template>
+									<span v-if="isRegisteredWindowsGdkPackage(version)" class="bedrock-badge">
+										Managed by Windows
+									</span>
+
+									<button
+										v-if="getEffectiveStatus(version) === 'installed'"
+										type="button"
+										class="bedrock-btn bedrock-btn-icon"
+										aria-label="Open Bedrock data folder"
+										title="Open Bedrock data folder"
+										@click="handleOpenFolder"
+									>
+										<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+									</button>
+
+									<button
+										v-if="canRemoveVersion(version)"
+										type="button"
+										class="bedrock-btn bedrock-btn-danger"
+										:disabled="store.isRemovingVersion(version.uuid)"
+										@click="openRemoveModal(version)"
+									>
+										<TrashIcon class="btn-icon" aria-hidden="true" />
+										<span>Remove</span>
+									</button>
+								</template>
+							</div>
 						</div>
-					</div>
 
-					<div v-if="isVersionBusy(version)" class="progress-panel">
-						<div class="progress-header">
-							<span class="progress-phase">{{ getProgressText(version) }}</span>
-							<span v-if="getProgressPercent(version) !== null" class="progress-percent">
-								{{ getProgressPercent(version) }}%
-							</span>
+						<div v-if="isVersionBusy(version)" class="row-progress">
+							<div class="progress-meta">
+								<span>{{ getProgressText(version) }}</span>
+								<span v-if="getProgressPercent(version) !== null" class="progress-num">
+									{{ getProgressPercent(version) }}%
+								</span>
+							</div>
+							<div class="progress-track">
+								<div
+									v-if="getProgressPercent(version) !== null"
+									class="progress-fill"
+									:style="{ width: `${getProgressPercent(version)}%` }"
+								></div>
+								<div v-else class="progress-fill is-indeterminate"></div>
+							</div>
 						</div>
-						<div class="progress-track">
-							<div
-								v-if="getProgressPercent(version) !== null"
-								class="progress-fill"
-								:style="{ width: `${getProgressPercent(version)}%` }"
-							></div>
-							<div v-else class="progress-fill progress-fill-indeterminate"></div>
-						</div>
-					</div>
-				</article>
-			</div>
+					</article>
+				</div>
 
-			<footer class="list-footer">
-				<span class="footer-count">
-					Showing {{ displayedVersions.length }} of {{ filteredVersions.length }} Release
-					{{ filteredVersions.length === 1 ? 'build' : 'builds' }}
-				</span>
-				<button
-					v-if="hasMoreVersions"
-					type="button"
-					class="bedrock-btn"
-					@click="showMore"
-				>
-					<span>Show more ({{ remainingVersionCount }} left)</span>
-				</button>
-			</footer>
-		</section>
+				<footer v-if="hasMoreVersions" class="versions-footer">
+					<button type="button" class="bedrock-btn" @click="showMore">
+						<span>Show more ({{ remainingVersionCount }})</span>
+					</button>
+				</footer>
+			</template>
+		</div>
 
 		<div v-if="removeTarget" class="modal-backdrop" @click.self="closeRemoveModal">
-			<div class="modal-dialog bedrock-card" role="dialog" aria-modal="true" aria-labelledby="remove-version-title">
+			<div
+				class="modal-dialog bedrock-card"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="remove-version-title"
+			>
 				<div class="modal-header">
-					<h2 id="remove-version-title" class="modal-title">Remove Version Files</h2>
+					<h3 id="remove-version-title" class="modal-title">Remove Version</h3>
 					<button
 						type="button"
 						class="modal-close"
@@ -664,25 +748,18 @@ onUnmounted(() => {
 						:disabled="isRemovingSelected"
 						@click="closeRemoveModal"
 					>
-						<XIcon class="btn-icon" />
+						<XIcon class="btn-icon" aria-hidden="true" />
 					</button>
 				</div>
 
 				<div class="modal-body">
 					<p class="modal-copy">
-						Delete extracted package files for <strong>{{ removeTarget.version_name }}</strong> from local storage?
-						<template v-if="store.settings.value?.keep_downloaded_packages">
-							Your cached <code>.appx</code> archive in <code>downloads/</code> will be kept (Keep downloaded packages is enabled).
-						</template>
-						<template v-else>
-							The cached <code>.appx</code> archive in <code>downloads/</code> will also be removed (Keep downloaded packages is disabled).
-						</template>
-						Your installation records and world data will remain untouched, and you can re-download this Release later.
+						Remove local files for <strong>{{ formatBedrockVersionDisplayName(removeTarget) }}</strong>?
 					</p>
 
-					<div v-if="removeError" class="inline-error" role="alert">
-						<TriangleAlertIcon class="error-icon" />
-						<div class="error-copy">
+					<div v-if="removeError" class="inline-banner" role="alert">
+						<TriangleAlertIcon class="banner-icon" aria-hidden="true" />
+						<div class="banner-copy">
 							<strong v-if="formatErrorCode(removeError)">{{ formatErrorCode(removeError) }}</strong>
 							<span>{{ formatErrorText(removeError) }}</span>
 						</div>
@@ -703,8 +780,8 @@ onUnmounted(() => {
 							:disabled="isRemovingSelected"
 							@click="confirmRemoveFiles"
 						>
-							<TrashIcon class="btn-icon" />
-							<span>{{ isRemovingSelected ? 'Removing...' : 'Remove Files' }}</span>
+							<TrashIcon class="btn-icon" aria-hidden="true" />
+							<span>{{ isRemovingSelected ? 'Removing...' : 'Remove' }}</span>
 						</button>
 					</div>
 				</div>
@@ -714,259 +791,153 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.versions-view {
+.versions-page {
 	display: flex;
 	flex-direction: column;
-	gap: 1.15rem;
-	width: 100%;
-	min-width: 0;
-	max-width: 1120px;
-	margin: 0 auto;
+	flex: 1;
+	min-height: 0;
 }
 
-.view-header {
+.versions-hero {
+	position: relative;
+	border-bottom: 1px solid var(--bedrock-border);
+	background:
+		radial-gradient(520px 170px at 86% 18%, rgba(245, 158, 11, 0.14), transparent 72%),
+		linear-gradient(180deg, #1b1714 0%, #161310 100%);
+	flex-shrink: 0;
+}
+
+.hero-content {
 	display: flex;
-	align-items: flex-start;
+	flex-direction: column;
+	gap: 0.9rem;
+	max-width: 1120px;
+	width: 100%;
+	margin: 0 auto;
+	padding: 1.15rem 1.5rem;
+}
+
+.hero-top {
+	display: flex;
+	align-items: center;
 	justify-content: space-between;
 	gap: 1rem;
 	flex-wrap: wrap;
 }
 
-.header-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.35rem;
-}
-
-.title-row {
-	display: flex;
-	align-items: center;
-	gap: 0.65rem;
-	flex-wrap: wrap;
-}
-
-.view-title {
+.hero-title {
 	margin: 0;
-	font-size: 1.65rem;
+	font-size: 1.45rem;
 	font-weight: 700;
 	letter-spacing: -0.02em;
 	color: var(--bedrock-text-primary);
 }
 
-.view-subtitle {
-	margin: 0;
-	font-size: 0.9rem;
-	color: var(--bedrock-text-secondary);
+.refresh-btn {
+	min-width: 112px;
 }
 
-.view-subtitle code,
-.meta-code {
-	font-family: var(--font-mono, monospace);
-	font-size: 0.8rem;
-	color: #dfd4c7;
-	word-break: break-all;
-}
-
-.summary-stats {
+.hero-controls {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
-	flex-wrap: wrap;
-	margin-top: 0.15rem;
-}
-
-.stat-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35rem;
-	padding: 0.22rem 0.6rem;
-	border-radius: 999px;
-	font-size: 0.78rem;
-	font-weight: 600;
-	color: var(--bedrock-text-secondary);
-	background-color: var(--bedrock-surface);
-	border: 1px solid var(--bedrock-border);
-}
-
-.stat-pill-emerald {
-	color: #86efac;
-	background-color: var(--bedrock-accent-soft);
-	border-color: rgba(34, 197, 94, 0.32);
-}
-
-.stat-pill-gold {
-	color: #fcd34d;
-	background-color: var(--bedrock-gold-soft);
-	border-color: rgba(245, 158, 11, 0.34);
-}
-
-.stat-icon {
-	width: 13px;
-	height: 13px;
-	flex-shrink: 0;
-}
-
-.filter-bar {
-	display: flex;
-	align-items: center;
-	gap: 0.75rem;
-	padding: 0.8rem 1rem;
+	gap: 0.9rem;
 	flex-wrap: wrap;
 }
 
-.search-field {
+.search-wrap {
 	position: relative;
-	display: flex;
-	align-items: center;
-	flex: 1 1 210px;
-	min-width: 180px;
-}
-
-.format-filter {
-	display: inline-flex;
-	align-items: center;
-	padding: 0.2rem;
-	border-radius: 10px;
-	border: 1px solid var(--bedrock-border);
-	background-color: var(--bedrock-bg);
-	gap: 0.2rem;
-	flex-shrink: 0;
-}
-
-.format-segment-btn {
-	position: relative;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-height: 32px;
-	padding: 0 0.72rem;
-	border-radius: 7px;
-	border: 1px solid transparent;
-	background: transparent;
-	color: var(--bedrock-text-secondary);
-	font-size: 0.8rem;
-	font-weight: 600;
-	white-space: nowrap;
-	cursor: pointer;
-	transition:
-		background-color 0.15s ease,
-		color 0.15s ease,
-		border-color 0.15s ease;
-}
-
-.format-segment-btn:hover {
-	color: var(--bedrock-text-primary);
-	background-color: var(--bedrock-surface);
-}
-
-.format-segment-btn.is-active {
-	color: #d1fae5;
-	background-color: var(--bedrock-accent-soft);
-	border-color: rgba(34, 197, 94, 0.35);
-}
-
-.format-segment-btn:focus-visible {
-	z-index: 1;
-	outline: 2px solid var(--bedrock-accent);
-	outline-offset: 2px;
-}
-
-.format-notice {
-	display: flex;
-	align-items: flex-start;
-	gap: 0.65rem;
-	padding: 0.75rem 1rem;
-	border-radius: 12px;
-	background-color: var(--bedrock-gold-soft);
-	border: 1px solid rgba(245, 158, 11, 0.34);
-	color: var(--bedrock-text-secondary);
-	font-size: 0.84rem;
-	line-height: 1.45;
-}
-
-.notice-icon {
-	width: 17px;
-	height: 17px;
-	color: var(--bedrock-warning);
-	flex-shrink: 0;
-	margin-top: 0.1rem;
-}
-
-.notice-copy {
-	margin: 0;
-	min-width: 0;
-}
-
-.notice-copy strong {
-	color: #fcd34d;
-	margin-right: 0.35rem;
+	flex: 1;
+	min-width: 220px;
+	max-width: 340px;
 }
 
 .search-icon {
 	position: absolute;
-	left: 0.75rem;
+	left: 11px;
+	top: 50%;
+	transform: translateY(-50%);
 	width: 15px;
 	height: 15px;
-	color: #8f8276;
+	color: var(--bedrock-text-secondary);
 	pointer-events: none;
 }
 
 .search-input {
-	padding-left: 2.25rem;
-	padding-right: 2.25rem;
+	padding-left: 34px;
+	padding-right: 32px;
 }
 
 .search-clear {
 	position: absolute;
-	right: 0.45rem;
+	right: 6px;
+	top: 50%;
+	transform: translateY(-50%);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--bedrock-text-secondary);
+	cursor: pointer;
+}
+
+.chip-strip {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+}
+
+.versions-body {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	max-width: 1120px;
+	width: 100%;
+	margin: 0 auto;
+	padding: 1.25rem 1.5rem 1.75rem;
+}
+
+.inline-banner {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+	padding: 0.7rem 0.9rem;
+	border-radius: 10px;
+	border: 1px solid var(--bedrock-danger-border);
+	background-color: var(--bedrock-danger-soft);
+	color: var(--bedrock-danger-text);
+	font-size: 0.8rem;
+}
+
+.banner-icon {
+	width: 15px;
+	height: 15px;
+	flex-shrink: 0;
+}
+
+.banner-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+	flex: 1;
+	min-width: 0;
+}
+
+.banner-close {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	width: 26px;
 	height: 26px;
-	border-radius: 7px;
 	border: none;
+	border-radius: 6px;
 	background: transparent;
-	color: var(--bedrock-text-secondary);
+	color: var(--bedrock-danger-text);
 	cursor: pointer;
-}
-
-.search-clear:hover {
-	color: var(--bedrock-text-primary);
-	background-color: var(--bedrock-surface-elevated);
-}
-
-.installed-toggle {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.5rem;
-	min-height: 38px;
-	padding: 0 0.85rem;
-	border-radius: 10px;
-	border: 1px solid var(--bedrock-border);
-	background-color: var(--bedrock-bg);
-	color: var(--bedrock-text-primary);
-	font-size: 0.86rem;
-	font-weight: 600;
-	cursor: pointer;
-	user-select: none;
-	flex-shrink: 0;
-	white-space: nowrap;
-}
-
-.installed-toggle:has(.toggle-checkbox:focus-visible) {
-	outline: 2px solid var(--bedrock-accent);
-	outline-offset: 2px;
-}
-
-.installed-toggle:hover {
-	border-color: #4a4037;
-}
-
-.toggle-checkbox {
-	accent-color: var(--bedrock-accent);
-	width: 15px;
-	height: 15px;
 }
 
 .empty-state {
@@ -975,59 +946,55 @@ onUnmounted(() => {
 	align-items: center;
 	justify-content: center;
 	text-align: center;
-	gap: 0.65rem;
+	gap: 0.75rem;
 	padding: 3rem 1.5rem;
 }
 
 .empty-icon {
 	width: 34px;
 	height: 34px;
-	color: var(--bedrock-accent);
+	color: var(--bedrock-brand);
 }
 
 .empty-title {
 	margin: 0;
-	font-size: 1.15rem;
+	font-size: 1.04rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
 
-.empty-desc {
-	margin: 0 0 0.35rem;
-	max-width: 440px;
-	font-size: 0.9rem;
-	color: var(--bedrock-text-secondary);
-}
-
-.versions-list-wrap {
+.versions-frame {
 	display: flex;
 	flex-direction: column;
-	gap: 0.9rem;
-}
-
-.versions-list {
-	display: flex;
-	flex-direction: column;
-	gap: 0.65rem;
+	overflow: hidden;
 }
 
 .version-row {
 	display: flex;
 	flex-direction: column;
-	gap: 0.8rem;
-	padding: 0.95rem 1.15rem;
-	transition: border-color 0.15s ease;
+	gap: 0.6rem;
+	padding: 10px 14px;
+	border-bottom: 1px solid var(--bedrock-border);
+	transition: background-color 140ms ease;
+}
+
+.version-row:last-child {
+	border-bottom: none;
+}
+
+.version-row:hover {
+	background-color: var(--bedrock-surface-soft);
 }
 
 .version-row.is-installed {
-	border-color: rgba(34, 197, 94, 0.36);
+	background-color: var(--bedrock-surface-elevated);
 }
 
 .version-row.is-busy {
-	border-color: rgba(245, 158, 11, 0.42);
+	background-color: var(--bedrock-surface-soft);
 }
 
-.version-top {
+.row-top {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -1035,173 +1002,124 @@ onUnmounted(() => {
 	flex-wrap: wrap;
 }
 
-.version-main {
+.row-main {
 	display: flex;
 	align-items: center;
-	gap: 0.85rem;
+	gap: 0.8rem;
 	min-width: 0;
 	flex: 1;
 }
 
-.version-icon-wrap {
-	width: 40px;
-	height: 40px;
-	border-radius: 10px;
+.version-icon-tile {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	background-color: var(--bedrock-surface-elevated);
+	width: 36px;
+	height: 36px;
+	border-radius: 10px;
 	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface-elevated);
 	color: var(--bedrock-text-secondary);
 	flex-shrink: 0;
 }
 
-.version-icon-wrap.is-installed {
-	background-color: var(--bedrock-accent-soft);
-	border-color: rgba(34, 197, 94, 0.34);
-	color: #86efac;
+.version-icon-tile.is-installed {
+	border-color: var(--bedrock-brand-border);
+	background-color: var(--bedrock-brand-soft);
+	color: var(--bedrock-brand-hover);
 }
 
-.version-icon {
-	width: 19px;
-	height: 19px;
+.version-cube-icon {
+	width: 18px;
+	height: 18px;
 }
 
 .version-copy {
 	display: flex;
-	flex-direction: column;
-	gap: 0.28rem;
+	align-items: center;
 	min-width: 0;
+	flex: 1;
 }
 
 .version-title-row {
 	display: flex;
 	align-items: center;
-	gap: 0.45rem;
+	gap: 0.5rem;
 	flex-wrap: wrap;
 }
 
 .version-name {
 	margin: 0;
-	font-size: 1.02rem;
+	font-size: 0.94rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
 
-.version-meta-row {
+.version-size {
+	font-size: 0.76rem;
+	color: var(--bedrock-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.row-actions {
 	display: flex;
 	align-items: center;
 	gap: 0.45rem;
-	flex-wrap: wrap;
-	font-size: 0.8rem;
-	color: var(--bedrock-text-secondary);
-}
-
-.meta-item {
-	white-space: nowrap;
-}
-
-.meta-divider {
-	color: #5e5348;
-}
-
-.version-actions {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
 	flex-shrink: 0;
 }
 
-.progress-panel {
+.row-progress {
 	display: flex;
 	flex-direction: column;
-	gap: 0.4rem;
-	padding-top: 0.7rem;
-	border-top: 1px solid var(--bedrock-border);
+	gap: 0.32rem;
+	padding-left: 48px;
 }
 
-.progress-header {
+.progress-meta {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem;
-	font-size: 0.8rem;
+	font-size: 0.76rem;
+	color: var(--bedrock-text-default);
 }
 
-.progress-phase {
-	color: var(--bedrock-text-secondary);
-	word-break: break-word;
-}
-
-.progress-percent {
+.progress-num {
+	color: var(--bedrock-brand-hover);
+	font-variant-numeric: tabular-nums;
 	font-weight: 700;
-	color: #fcd34d;
-	flex-shrink: 0;
 }
 
 .progress-track {
 	position: relative;
-	height: 8px;
-	width: 100%;
-	border-radius: 999px;
-	background-color: var(--bedrock-bg);
-	border: 1px solid var(--bedrock-border);
+	height: 6px;
+	border-radius: 9999px;
+	background-color: var(--bedrock-surface-elevated);
 	overflow: hidden;
 }
 
 .progress-fill {
 	height: 100%;
-	border-radius: 999px;
-	background-color: var(--bedrock-accent);
-	transition: width 0.15s ease;
+	background: linear-gradient(to right, #d97706 0%, #f59e0b 100%);
+	border-radius: 9999px;
+	transition: width 180ms ease;
 }
 
-.progress-fill-indeterminate {
-	width: 38%;
-	background-color: var(--bedrock-gold);
-	animation: bedrock-indeterminate 1.25s ease-in-out infinite;
+.progress-fill.is-indeterminate {
+	width: 32%;
+	animation: bedrock-indeterminate 1.4s ease-in-out infinite;
 }
 
-@keyframes bedrock-indeterminate {
-	0% {
-		transform: translateX(-110%);
-	}
-	100% {
-		transform: translateX(300%);
-	}
-}
-
-.list-footer {
+.versions-footer {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem;
-	flex-wrap: wrap;
-	padding: 0.35rem 0.15rem 0;
-}
-
-.footer-count {
-	font-size: 0.84rem;
-	color: var(--bedrock-text-secondary);
+	justify-content: flex-end;
 }
 
 .btn-icon {
-	width: 15px;
-	height: 15px;
+	width: 14px;
+	height: 14px;
 	flex-shrink: 0;
-}
-
-.is-spinning {
-	animation: bedrock-spin 0.9s linear infinite;
-}
-
-@keyframes bedrock-spin {
-	from {
-		transform: rotate(0deg);
-	}
-	to {
-		transform: rotate(360deg);
-	}
 }
 
 .modal-backdrop {
@@ -1211,17 +1129,15 @@ onUnmounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	padding: 1.5rem;
-	background-color: rgba(10, 9, 8, 0.72);
-	backdrop-filter: blur(4px);
+	padding: 1.25rem;
+	background-color: rgba(10, 8, 6, 0.78);
 }
 
 .modal-dialog {
 	width: 100%;
-	max-width: 460px;
+	max-width: 440px;
 	padding: 1.35rem;
-	background-color: var(--bedrock-surface);
-	box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+	box-shadow: var(--bedrock-shadow-modal);
 }
 
 .modal-header {
@@ -1229,12 +1145,12 @@ onUnmounted(() => {
 	align-items: center;
 	justify-content: space-between;
 	gap: 1rem;
-	margin-bottom: 1rem;
+	margin-bottom: 0.9rem;
 }
 
 .modal-title {
 	margin: 0;
-	font-size: 1.15rem;
+	font-size: 1.1rem;
 	font-weight: 700;
 	color: var(--bedrock-text-primary);
 }
@@ -1252,70 +1168,27 @@ onUnmounted(() => {
 	cursor: pointer;
 }
 
-.modal-close:hover:not(:disabled) {
-	color: var(--bedrock-text-primary);
-	border-color: #4a4037;
-}
-
-.modal-close:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
-}
-
 .modal-body {
 	display: flex;
 	flex-direction: column;
-	gap: 1rem;
+	gap: 0.95rem;
 }
 
 .modal-copy {
 	margin: 0;
-	font-size: 0.9rem;
-	line-height: 1.55;
+	font-size: 0.88rem;
 	color: var(--bedrock-text-secondary);
+	line-height: 1.5;
 }
 
 .modal-copy strong {
 	color: var(--bedrock-text-primary);
 }
 
-.modal-copy code {
-	font-family: var(--font-mono, monospace);
-	font-size: 0.84rem;
-	color: #e6ddd2;
-}
-
-.inline-error {
-	display: flex;
-	align-items: flex-start;
-	gap: 0.6rem;
-	padding: 0.75rem 0.85rem;
-	border-radius: 10px;
-	font-size: 0.82rem;
-	background-color: var(--bedrock-danger-soft);
-	border: 1px solid rgba(239, 68, 68, 0.36);
-	color: #fecaca;
-}
-
-.error-icon {
-	width: 16px;
-	height: 16px;
-	color: var(--bedrock-danger);
-	flex-shrink: 0;
-	margin-top: 0.1rem;
-}
-
-.error-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.12rem;
-	word-break: break-word;
-}
-
 .modal-actions {
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 0.6rem;
+	gap: 0.55rem;
 }
 </style>

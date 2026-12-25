@@ -3,8 +3,9 @@ use crate::downloader::{CleanupDirGuard, ensure_safe_dir_inside, validate_zip_en
 use crate::error::{BedrockError, Result, is_io_locked_or_access_denied};
 use crate::installations::{fetch_installation, is_reparse_point_or_symlink};
 use crate::models::{
-    BedrockBackup, BedrockInstallation, BedrockSettings, MAX_DOWNLOAD_BUFFER_BYTES,
-    MAX_KEEP_BACKUPS_LIMIT, MIN_DOWNLOAD_BUFFER_BYTES, MIN_KEEP_BACKUPS_LIMIT,
+    BedrockBackup, BedrockChannel, BedrockInstallation, BedrockPackageFormat, BedrockSettings,
+    MAX_DOWNLOAD_BUFFER_BYTES, MAX_KEEP_BACKUPS_LIMIT, MIN_DOWNLOAD_BUFFER_BYTES,
+    MIN_KEEP_BACKUPS_LIMIT,
 };
 use crate::paths::{
     BedrockPaths, to_windows_long_path, validate_directory_name, validate_no_parent_traversal,
@@ -23,7 +24,70 @@ use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-pub const KEY_ACTIVE_SYNCED_INSTALLATION_ID: &str = "active_synced_installation_id";
+pub const KEY_ACTIVE_SYNCED_UWP_INSTALLATION_ID: &str = "active_synced_uwp_installation_id";
+pub const KEY_ACTIVE_SYNCED_GDK_INSTALLATION_ID: &str = "active_synced_gdk_installation_id";
+pub const KEY_ACTIVE_SYNCED_PREVIEW_UWP_INSTALLATION_ID: &str =
+    "active_synced_preview_uwp_installation_id";
+pub const KEY_ACTIVE_SYNCED_PREVIEW_GDK_INSTALLATION_ID: &str =
+    "active_synced_preview_gdk_installation_id";
+pub const KEY_LEGACY_ACTIVE_SYNCED_INSTALLATION_ID: &str = "active_synced_installation_id";
+
+pub fn active_synced_key_for_format(format: BedrockPackageFormat) -> &'static str {
+    active_synced_key_for_channel_and_format(BedrockChannel::Release, format)
+}
+
+pub fn active_synced_key_for_channel_and_format(
+    channel: BedrockChannel,
+    format: BedrockPackageFormat,
+) -> &'static str {
+    match (channel, format) {
+        (BedrockChannel::Preview, BedrockPackageFormat::UwpAppx) => {
+            KEY_ACTIVE_SYNCED_PREVIEW_UWP_INSTALLATION_ID
+        }
+        (BedrockChannel::Preview, BedrockPackageFormat::GdkMsixvc) => {
+            KEY_ACTIVE_SYNCED_PREVIEW_GDK_INSTALLATION_ID
+        }
+        (BedrockChannel::Release | BedrockChannel::Beta, BedrockPackageFormat::UwpAppx) => {
+            KEY_ACTIVE_SYNCED_UWP_INSTALLATION_ID
+        }
+        (BedrockChannel::Release | BedrockChannel::Beta, BedrockPackageFormat::GdkMsixvc) => {
+            KEY_ACTIVE_SYNCED_GDK_INSTALLATION_ID
+        }
+    }
+}
+
+async fn resolve_installation_target(
+    pool: &SqlitePool,
+    installation: &BedrockInstallation,
+) -> (BedrockChannel, BedrockPackageFormat) {
+    if let Ok(concrete) =
+        crate::versions::resolve_concrete_version(pool, &installation.version_uuid).await
+    {
+        return (concrete.channel, concrete.package_format);
+    }
+    let row = sqlx::query("SELECT channel, package_format FROM bedrock_versions WHERE uuid = ?")
+        .bind(&installation.version_uuid)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    match row {
+        Some(r) => {
+            let channel = r
+                .try_get::<String, _>("channel")
+                .ok()
+                .and_then(|v| BedrockChannel::from_db_str(&v).ok())
+                .unwrap_or(BedrockChannel::Release);
+            let format = r
+                .try_get::<String, _>("package_format")
+                .ok()
+                .and_then(|v| BedrockPackageFormat::from_db_str(&v).ok())
+                .unwrap_or(BedrockPackageFormat::UwpAppx);
+            (channel, format)
+        }
+        None => (BedrockChannel::Release, BedrockPackageFormat::UwpAppx),
+    }
+}
 pub const AUTO_BACKUP_LABEL_PREFIX: &str = "Auto backup before ";
 
 const MAX_BACKUP_LABEL_CHARS: usize = 120;
@@ -115,7 +179,79 @@ impl Drop for CleanupFileGuard {
     }
 }
 
+pub fn default_gdk_com_mojang_dir() -> Result<PathBuf> {
+    default_gdk_com_mojang_dir_for_channel(BedrockChannel::Release)
+}
+
+pub fn default_gdk_com_mojang_dir_for_channel(channel: BedrockChannel) -> Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let app_data = dirs::data_dir().ok_or_else(|| {
+            BedrockError::InvalidPathOrTraversal(
+                "Unable to resolve Windows Roaming AppData directory".to_string(),
+            )
+        })?;
+        Ok(app_data
+            .join(channel.gdk_data_folder_name())
+            .join("Users")
+            .join("Shared")
+            .join("games")
+            .join("com.mojang"))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = channel;
+        Err(BedrockError::UnsupportedPlatform(
+            "Default Minecraft Bedrock GDK com.mojang path is only available on Windows"
+                .to_string(),
+        ))
+    }
+}
+
+pub fn resolve_active_com_mojang_dir(format: BedrockPackageFormat) -> Result<PathBuf> {
+    resolve_active_com_mojang_dir_for_channel(BedrockChannel::Release, format)
+}
+
+pub fn resolve_active_com_mojang_dir_for_channel(
+    channel: BedrockChannel,
+    format: BedrockPackageFormat,
+) -> Result<PathBuf> {
+    match format {
+        BedrockPackageFormat::UwpAppx => default_uwp_com_mojang_dir_for_channel(channel),
+        BedrockPackageFormat::GdkMsixvc => default_gdk_com_mojang_dir_for_channel(channel),
+    }
+}
+
+pub(crate) fn detect_live_com_mojang_dir() -> Result<PathBuf> {
+    let gdk_dir = default_gdk_com_mojang_dir()?;
+    let uwp_dir = default_uwp_com_mojang_dir()?;
+    if gdk_dir.exists() {
+        return Ok(gdk_dir);
+    }
+    if uwp_dir.exists() {
+        return Ok(uwp_dir);
+    }
+    if crate::system::detect_installed_package_format_best_effort()
+        == Some(BedrockPackageFormat::GdkMsixvc)
+    {
+        Ok(gdk_dir)
+    } else {
+        Ok(uwp_dir)
+    }
+}
+
+pub(crate) fn installation_has_com_mojang_data(paths: &BedrockPaths, directory_name: &str) -> bool {
+    installation_com_mojang_dir(paths, directory_name)
+        .ok()
+        .is_some_and(|dir| dir.exists())
+}
+
 pub fn default_uwp_com_mojang_dir() -> Result<PathBuf> {
+    default_uwp_com_mojang_dir_for_channel(BedrockChannel::Release)
+}
+
+pub fn default_uwp_com_mojang_dir_for_channel(channel: BedrockChannel) -> Result<PathBuf> {
     #[cfg(windows)]
     {
         let local_app_data = dirs::data_local_dir().ok_or_else(|| {
@@ -125,7 +261,7 @@ pub fn default_uwp_com_mojang_dir() -> Result<PathBuf> {
         })?;
         Ok(local_app_data
             .join("Packages")
-            .join(crate::system::MINECRAFT_RELEASE_PFN)
+            .join(channel.package_family_name())
             .join("LocalState")
             .join("games")
             .join("com.mojang"))
@@ -133,6 +269,7 @@ pub fn default_uwp_com_mojang_dir() -> Result<PathBuf> {
 
     #[cfg(not(windows))]
     {
+        let _ = channel;
         Err(BedrockError::UnsupportedPlatform(
             "Default Minecraft Bedrock com.mojang path is only available on Windows".to_string(),
         ))
@@ -367,7 +504,9 @@ pub async fn maybe_auto_backup_live_com_mojang_with_progress(
     }
 
     let buffer_bytes = clamp_buffer_bytes(settings.download_buffer_bytes);
-    let active_id = get_active_synced_installation_id(pool).await?;
+    let (channel, format) = resolve_installation_target(pool, target_installation).await;
+    let active_id =
+        get_active_synced_installation_id_for_channel_and_format(pool, channel, format).await?;
     let owner_id = match active_id {
         Some(ref id) if id != &target_installation.id => {
             find_installation_optional(pool, id)
@@ -436,7 +575,9 @@ pub async fn sync_com_mojang_for_installation_with_progress(
     on_progress: Option<ProgressCallback>,
 ) -> Result<Option<String>> {
     let buffer_bytes = clamp_buffer_bytes(settings.download_buffer_bytes);
-    let active_id = get_active_synced_installation_id(pool).await?;
+    let (channel, format) = resolve_installation_target(pool, target_installation).await;
+    let active_id =
+        get_active_synced_installation_id_for_channel_and_format(pool, channel, format).await?;
     let target_profile_dir = installation_com_mojang_dir(paths, &target_installation.directory_name)?;
     ensure_live_com_mojang_not_reparse(live_com_mojang_dir)?;
     if let Some(live_parent) = live_com_mojang_dir.parent() {
@@ -475,7 +616,13 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                 on_progress.map(|cb| (cb, 72, 88)),
             )
             .await?;
-            set_active_synced_installation_id(pool, &target_installation.id).await?;
+            set_active_synced_installation_id_for_channel_and_format(
+                pool,
+                channel,
+                format,
+                &target_installation.id,
+            )
+            .await?;
             return Ok(backup_id);
         }
 
@@ -508,11 +655,23 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                 on_progress.map(|cb| (cb, 72, 88)),
             )
             .await?;
-            set_active_synced_installation_id(pool, &target_installation.id).await?;
+            set_active_synced_installation_id_for_channel_and_format(
+                pool,
+                channel,
+                format,
+                &target_installation.id,
+            )
+            .await?;
             return Ok(backup_id);
         }
 
-        set_active_synced_installation_id(pool, &target_installation.id).await?;
+        set_active_synced_installation_id_for_channel_and_format(
+            pool,
+            channel,
+            format,
+            &target_installation.id,
+        )
+        .await?;
         if let Some(cb) = on_progress {
             cb(88);
         }
@@ -588,7 +747,14 @@ pub async fn sync_com_mojang_for_installation_with_progress(
         }
     }
 
-    if let Err(err) = set_active_synced_installation_id(pool, &target_installation.id).await {
+    if let Err(err) = set_active_synced_installation_id_for_channel_and_format(
+        pool,
+        channel,
+        format,
+        &target_installation.id,
+    )
+    .await
+    {
         if let Some(prev_profile_dir) = saved_prev_dir
             && let Err(restore_err) =
                 stage_and_swap_copy(&prev_profile_dir, live_com_mojang_dir, buffer_bytes, None)
@@ -622,7 +788,20 @@ pub async fn create_com_mojang_backup(
     }
 
     let settings = state.get_settings().await?;
-    let live_dir = default_uwp_com_mojang_dir()?;
+    let live_dir = match installation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(inst_id) => {
+            let mut conn = state.db.pool().acquire().await?;
+            let inst = fetch_installation(&mut conn, inst_id).await?;
+            drop(conn);
+            let (channel, format) = resolve_installation_target(state.db.pool(), &inst).await;
+            resolve_active_com_mojang_dir_for_channel(channel, format)?
+        }
+        None => detect_live_com_mojang_dir()?,
+    };
     create_com_mojang_backup_with_live_dir(
         state.db.pool(),
         &state.paths,
@@ -664,7 +843,10 @@ pub async fn create_com_mojang_backup_with_live_dir(
             let inst = fetch_installation(&mut conn, inst_id).await?;
             drop(conn);
 
-            let active_id = get_active_synced_installation_id(pool).await?;
+            let (channel, format) = resolve_installation_target(pool, &inst).await;
+            let active_id =
+                get_active_synced_installation_id_for_channel_and_format(pool, channel, format)
+                    .await?;
             if active_id.as_deref() == Some(inst_id.as_str()) && live_com_mojang_dir.exists() {
                 ensure_live_com_mojang_not_reparse(live_com_mojang_dir)?;
                 live_com_mojang_dir.to_path_buf()
@@ -709,7 +891,17 @@ pub async fn restore_com_mojang_backup(state: &BedrockState, backup_id: &str) ->
     }
 
     let settings = state.get_settings().await?;
-    let live_dir = default_uwp_com_mojang_dir()?;
+    let backup = fetch_backup(state.db.pool(), backup_id).await?;
+    let live_dir = match backup.installation_id.as_deref() {
+        Some(inst_id) => match find_installation_optional(state.db.pool(), inst_id).await? {
+            Some(inst) => {
+                let (channel, format) = resolve_installation_target(state.db.pool(), &inst).await;
+                resolve_active_com_mojang_dir_for_channel(channel, format)?
+            }
+            None => detect_live_com_mojang_dir()?,
+        },
+        None => detect_live_com_mojang_dir()?,
+    };
     restore_com_mojang_backup_with_live_dir(
         state.db.pool(),
         &state.paths,
@@ -750,14 +942,20 @@ pub async fn restore_com_mojang_backup_with_live_dir(
         )));
     }
 
-    let active_id = get_active_synced_installation_id(pool).await?;
     let target_dir = match backup.installation_id {
         None => live_com_mojang_dir.to_path_buf(),
-        Some(ref inst_id) if active_id.as_deref() == Some(inst_id.as_str()) => {
-            live_com_mojang_dir.to_path_buf()
-        }
         Some(ref inst_id) => match find_installation_optional(pool, inst_id).await? {
-            Some(inst) => installation_com_mojang_dir(paths, &inst.directory_name)?,
+            Some(inst) => {
+                let (channel, format) = resolve_installation_target(pool, &inst).await;
+                let active_id =
+                    get_active_synced_installation_id_for_channel_and_format(pool, channel, format)
+                        .await?;
+                if active_id.as_deref() == Some(inst_id.as_str()) {
+                    live_com_mojang_dir.to_path_buf()
+                } else {
+                    installation_com_mojang_dir(paths, &inst.directory_name)?
+                }
+            }
             None => live_com_mojang_dir.to_path_buf(),
         },
     };
@@ -820,7 +1018,7 @@ pub async fn resolve_data_folder_target(
     match trimmed {
         "root" => Ok((paths.root().to_path_buf(), true)),
         "backups" => Ok((paths.com_mojang_backups_dir(), true)),
-        "com_mojang" => Ok((default_uwp_com_mojang_dir()?, false)),
+        "com_mojang" => Ok((detect_live_com_mojang_dir()?, false)),
         other => {
             let Some(inst_id) = other.strip_prefix("installation:") else {
                 return Err(BedrockError::InvalidPathOrTraversal(format!(
@@ -878,6 +1076,13 @@ pub async fn open_data_folder(
             && parent.is_dir()
         {
             parent.to_path_buf()
+        } else if let Some(alt_dir) = [default_gdk_com_mojang_dir().ok(), default_uwp_com_mojang_dir().ok()]
+            .into_iter()
+            .flatten()
+            .find(|candidate| candidate != &resolved && candidate.is_dir())
+        {
+            ensure_live_com_mojang_not_reparse(&alt_dir)?;
+            alt_dir
         } else {
             return Err(BedrockError::DataDirMissing(
                 "Minecraft Bedrock com.mojang folder does not exist yet. Launch the game at least once first."
@@ -1376,11 +1581,24 @@ async fn prune_auto_backups(
     Ok(())
 }
 
-async fn get_active_synced_installation_id(pool: &SqlitePool) -> Result<Option<String>> {
+pub async fn get_active_synced_installation_id_for_format(
+    pool: &SqlitePool,
+    format: BedrockPackageFormat,
+) -> Result<Option<String>> {
+    get_active_synced_installation_id_for_channel_and_format(pool, BedrockChannel::Release, format)
+        .await
+}
+
+pub async fn get_active_synced_installation_id_for_channel_and_format(
+    pool: &SqlitePool,
+    channel: BedrockChannel,
+    format: BedrockPackageFormat,
+) -> Result<Option<String>> {
+    let key = active_synced_key_for_channel_and_format(channel, format);
     let raw: Option<String> = sqlx::query_scalar(
         "SELECT value FROM bedrock_settings WHERE key = ?",
     )
-    .bind(KEY_ACTIVE_SYNCED_INSTALLATION_ID)
+    .bind(key)
     .fetch_optional(pool)
     .await?;
 
@@ -1388,20 +1606,19 @@ async fn get_active_synced_installation_id(pool: &SqlitePool) -> Result<Option<S
         return Ok(None);
     };
     serde_json::from_str(&value).map_err(|err| {
-        BedrockError::DbError(format!(
-            "Failed to decode setting '{KEY_ACTIVE_SYNCED_INSTALLATION_ID}': {err}"
-        ))
+        BedrockError::DbError(format!("Failed to decode setting '{key}': {err}"))
     })
 }
 
-async fn set_active_synced_installation_id(
+async fn set_active_synced_installation_id_for_channel_and_format(
     pool: &SqlitePool,
+    channel: BedrockChannel,
+    format: BedrockPackageFormat,
     installation_id: &str,
 ) -> Result<()> {
+    let key = active_synced_key_for_channel_and_format(channel, format);
     let encoded = serde_json::to_string(installation_id).map_err(|err| {
-        BedrockError::DbError(format!(
-            "Failed to encode setting '{KEY_ACTIVE_SYNCED_INSTALLATION_ID}': {err}"
-        ))
+        BedrockError::DbError(format!("Failed to encode setting '{key}': {err}"))
     })?;
     let now = Utc::now().to_rfc3339();
     sqlx::query(
@@ -1411,7 +1628,7 @@ async fn set_active_synced_installation_id(
             value = excluded.value,
             updated_at = excluded.updated_at",
     )
-    .bind(KEY_ACTIVE_SYNCED_INSTALLATION_ID)
+    .bind(key)
     .bind(encoded)
     .bind(now)
     .execute(pool)

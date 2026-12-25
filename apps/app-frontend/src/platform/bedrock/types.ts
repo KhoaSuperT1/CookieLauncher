@@ -1,8 +1,10 @@
-export type BedrockChannel = 'release'
+export type BedrockChannel = 'release' | 'beta' | 'preview'
 export type BedrockPackageFormat = 'uwp_appx' | 'gdk_msixvc'
 export type BedrockVersionStatus = 'remote' | 'downloading' | 'extracting' | 'installed' | 'failed'
 export type BedrockTaskStatus = 'completed' | 'cancelled' | 'failed'
 export type BedrockPackageStage =
+	| 'downloading'
+	| 'extracting'
 	| 'backing_up'
 	| 'removing_old'
 	| 'registering'
@@ -43,8 +45,12 @@ export interface BedrockSystemStatus {
 	windows_build: number
 	developer_mode_enabled: boolean
 	uwp_package_installed: boolean
+	preview_package_installed?: boolean
+	gaming_services_installed?: boolean
 	installed_package_version: string | null
+	installed_display_version?: string | null
 	installed_package_full_name: string | null
+	installed_package_format?: BedrockPackageFormat | null
 	uwp_query_warning?: string | null
 	bedrock_running: boolean
 	data_root_path: string
@@ -82,6 +88,8 @@ export interface BedrockVersion {
 	status: BedrockVersionStatus
 	install_dir: string | null
 	package_size_bytes: number | null
+	package_full_name?: string | null
+	architecture?: string
 	installed_at: string | null
 	updated_at: string
 }
@@ -173,6 +181,31 @@ export interface BedrockActiveTaskState {
 	processed_entries: number
 	total_entries: number
 	extracted_bytes: number
+}
+
+export interface BedrockGlobalProgress {
+	visible: boolean
+	label: string
+	detail: string | null
+	percent: number
+	indeterminate: boolean
+	cancellable: boolean
+	taskId: string | null
+}
+
+export function formatBedrockVersionDisplayName(
+	version: Pick<BedrockVersion, 'uuid' | 'version_name' | 'channel' | 'package_format'>,
+): string {
+	if (version.uuid === 'latest-release') {
+		return 'Latest Release'
+	}
+	if (version.uuid === 'latest-preview') {
+		return 'Latest Preview'
+	}
+	if (version.uuid === 'latest-beta') {
+		return 'Latest Beta'
+	}
+	return version.version_name
 }
 
 export function isBedrockErrorPayload(err: unknown): err is BedrockErrorPayload {

@@ -13,6 +13,7 @@ const PREFERRED_CDN_HOST: &str = "tlu.dl.delivery.mp.microsoft.com";
 const FALLBACK_CDN_HOST: &str = "dl.delivery.mp.microsoft.com";
 const WU_SOAP_HOST: &str = "fe3.delivery.mp.microsoft.com";
 const VERSION_DB_HOST: &str = "raw.githubusercontent.com";
+const RAYTH_CATALOG_HOST: &str = "www.raythnetwork.co.uk";
 const MAX_SOAP_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SOAP_TIMEOUT_SECS: u64 = 30;
 const DEVICE_ATTRIBUTES: &str = "E:BranchReadinessLevel=CBB&amp;DchuNvidiaGrfxExists=1&amp;ProcessorIdentifier=Intel64%20Family%206%20Model%2063%20Stepping%202&amp;CurrentBranch=rs4_release&amp;DataVer_RS5=1942&amp;FlightRing=Retail&amp;AttrDataVer=57&amp;InstallLanguage=en-US&amp;DchuAmdGrfxExists=1&amp;OSUILocale=en-US&amp;InstallationType=Client&amp;FlightingBranchName=&amp;Version_RS5=10&amp;UpgEx_RS5=Green&amp;GStatus_RS5=2&amp;OSSkuId=48&amp;App=WU&amp;InstallDate=1529700913&amp;ProcessorManufacturer=GenuineIntel&amp;AppVer=10.0.17134.471&amp;OSArchitecture=AMD64&amp;UpdateManagementGroup=2&amp;IsDeviceRetailDemo=0&amp;HidOverGattReg=C%3A%5CWINDOWS%5CSystem32%5CDriverStore%5CFileRepository%5Chidbthle.inf_amd64_467f1817f5360156%5Chidbthle.inf&amp;OEMModel=20HF001UCT&amp;EduN=0&amp;DeviceFamily=Windows.Desktop&amp;WUClientVer=10.0.17134.471&amp;OSVersion=10.0.17134.472&amp;DeviceAttributes=DchuIntelGrfxExists%3D1%3B&amp;BranchReadinessLevel=CB&amp;IsFlightingEnabled=0";
@@ -406,7 +407,7 @@ pub(crate) fn is_allowed_cdn_url(parsed: &Url) -> bool {
 }
 
 pub(crate) fn is_allowed_redirect_url(parsed: &Url) -> bool {
-    if is_allowed_cdn_url(parsed) {
+    if is_allowed_cdn_url(parsed) || crate::gdk_backend::is_allowed_gdk_cdn_url(parsed) {
         return true;
     }
     if parsed.scheme() != "https" {
@@ -418,5 +419,6 @@ pub(crate) fn is_allowed_redirect_url(parsed: &Url) -> bool {
     parsed.host_str().is_some_and(|host| {
         host.eq_ignore_ascii_case(WU_SOAP_HOST)
             || host.eq_ignore_ascii_case(VERSION_DB_HOST)
+            || host.eq_ignore_ascii_case(RAYTH_CATALOG_HOST)
     })
 }

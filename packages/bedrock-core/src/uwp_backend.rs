@@ -1,10 +1,11 @@
 use crate::backend::{BedrockPackageBackend, InstalledPackageInfo};
 use crate::error::{BedrockError, Result};
-use crate::models::BedrockPackageFormat;
+use crate::models::{BedrockChannel, BedrockPackageFormat};
 use std::path::Path;
 use url::Url;
 
 pub const MINECRAFT_RELEASE_AUMID: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe!App";
+pub const MINECRAFT_PREVIEW_AUMID: &str = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe!App";
 
 const HRESULT_DEV_MODE_DISABLED: i32 = 0x8007_3CFF_u32 as i32;
 const HRESULT_DEPENDENCY_MISSING: i32 = 0x8007_3CF3_u32 as i32;
@@ -12,6 +13,9 @@ const HRESULT_PACKAGE_MISSING: i32 = 0x8007_3CF0_u32 as i32;
 pub(crate) const HRESULT_INSTALL_PACKAGE_NOT_FOUND: i32 = 0x8007_3CF1_u32 as i32;
 const HRESULT_REGISTRATION_FAILED: i32 = 0x8007_3CF6_u32 as i32;
 const HRESULT_HIGHER_VERSION_INSTALLED: i32 = 0x8007_3D06_u32 as i32;
+const HRESULT_STORE_LICENSE_MISSING: i32 = 0x803F_8001_u32 as i32;
+const HRESULT_STORE_LICENSE_INVALID: i32 = 0x803F_8003_u32 as i32;
+const HRESULT_APP_LICENSE_REQUIRED: i32 = 0x8007_3D00_u32 as i32;
 const HRESULT_ACCESS_DENIED: i32 = 0x8007_0005_u32 as i32;
 const HRESULT_GAME_RUNNING: i32 = 0x8007_3D02_u32 as i32;
 const HRESULT_CONFLICT_VERSION: i32 = 0x8007_3CFD_u32 as i32;
@@ -51,11 +55,17 @@ pub fn map_winrt_deployment_error(hresult: i32, error_text: &str) -> BedrockErro
 
     match hresult {
         HRESULT_DEV_MODE_DISABLED => BedrockError::DevModeDisabled(detail),
-        HRESULT_DEPENDENCY_MISSING => BedrockError::StoreLicenseOrDependencyMissing(detail),
+        HRESULT_DEPENDENCY_MISSING
+        | HRESULT_STORE_LICENSE_MISSING
+        | HRESULT_STORE_LICENSE_INVALID
+        | HRESULT_APP_LICENSE_REQUIRED => BedrockError::StoreLicenseOrDependencyMissing(detail),
         HRESULT_GAME_RUNNING => BedrockError::GameAlreadyRunning(detail),
-        HRESULT_CONFLICT_VERSION
-        | HRESULT_CONFLICT_EXISTS
-        | HRESULT_HIGHER_VERSION_INSTALLED => BedrockError::UwpPackageConflict(detail),
+        HRESULT_HIGHER_VERSION_INSTALLED => BedrockError::UwpPackageConflict(format!(
+            "ERROR_INSTALL_PACKAGE_DOWNGRADE ({detail}): a newer version of Minecraft Bedrock is already registered in Windows."
+        )),
+        HRESULT_CONFLICT_VERSION | HRESULT_CONFLICT_EXISTS => {
+            BedrockError::UwpPackageConflict(detail)
+        }
         HRESULT_PACKAGE_MISSING
         | HRESULT_INSTALL_PACKAGE_NOT_FOUND
         | HRESULT_REGISTRATION_FAILED
@@ -69,9 +79,28 @@ pub struct UwpAppxBackend;
 
 impl UwpAppxBackend {
     pub fn query_installed_packages() -> Result<Vec<InstalledPackageInfo>> {
+        Self::query_installed_packages_for_family(crate::system::MINECRAFT_RELEASE_PFN)
+    }
+
+    pub fn query_installed_packages_for_family(
+        family_name_arg: &str,
+    ) -> Result<Vec<InstalledPackageInfo>> {
+        let trimmed_family = family_name_arg.trim();
+        let allowed_family = if trimmed_family
+            .eq_ignore_ascii_case(crate::system::MINECRAFT_RELEASE_PFN)
+        {
+            crate::system::MINECRAFT_RELEASE_PFN
+        } else if trimmed_family.eq_ignore_ascii_case(crate::system::MINECRAFT_PREVIEW_PFN) {
+            crate::system::MINECRAFT_PREVIEW_PFN
+        } else {
+            return Err(BedrockError::InvalidPathOrTraversal(format!(
+                "Refusing to query non-Minecraft package family '{trimmed_family}'"
+            )));
+        };
+
         #[cfg(windows)]
         {
-            use crate::system::{MINECRAFT_RELEASE_PFN, WinRtApartmentGuard};
+            use crate::system::WinRtApartmentGuard;
             use windows::Management::Deployment::PackageManager;
             use windows_core::HSTRING;
 
@@ -86,7 +115,7 @@ impl UwpAppxBackend {
             })?;
 
             let user_sid = HSTRING::new();
-            let family_name = HSTRING::from(MINECRAFT_RELEASE_PFN);
+            let family_name = HSTRING::from(allowed_family);
             let packages = manager
                 .FindPackagesByUserSecurityIdPackageFamilyName(&user_sid, &family_name)
                 .map_err(|err| map_winrt_deployment_error(err.code().0, &err.message()))?;
@@ -137,6 +166,7 @@ impl UwpAppxBackend {
 
         #[cfg(not(windows))]
         {
+            let _ = allowed_family;
             Err(BedrockError::UnsupportedPlatform(
                 "UWP package queries are only supported on Windows".to_string(),
             ))
@@ -152,9 +182,12 @@ impl UwpAppxBackend {
         }
 
         let lower = trimmed.to_ascii_lowercase();
-        if !lower.starts_with("microsoft.minecraftuwp_") || !lower.ends_with("_8wekyb3d8bbwe") {
+        let is_minecraft_family = (lower.starts_with("microsoft.minecraftuwp_")
+            || lower.starts_with("microsoft.minecraftwindowsbeta_"))
+            && lower.ends_with("_8wekyb3d8bbwe");
+        if !is_minecraft_family {
             return Err(BedrockError::InvalidPathOrTraversal(format!(
-                "Refusing to remove non-Minecraft Release package '{trimmed}'"
+                "Refusing to remove non-Minecraft package '{trimmed}'"
             )));
         }
 
@@ -343,21 +376,30 @@ impl UwpAppxBackend {
     }
 
     pub fn launch_uwp_release() -> Result<()> {
+        Self::launch_uwp_for_channel(BedrockChannel::Release)
+    }
+
+    pub fn launch_uwp_for_channel(channel: BedrockChannel) -> Result<()> {
         #[cfg(windows)]
         {
-            std::process::Command::new("explorer.exe")
-                .arg(format!("shell:AppsFolder\\{MINECRAFT_RELEASE_AUMID}"))
-                .spawn()
-                .map_err(|err| {
-                    BedrockError::WinRtError(format!(
-                        "Failed to launch Minecraft Bedrock Edition: {err}"
-                    ))
-                })?;
+            let family_name = channel.package_family_name();
+            let app_id = Self::query_installed_packages_for_family(family_name)
+                .ok()
+                .and_then(|packages| {
+                    packages
+                        .into_iter()
+                        .find(|pkg| !crate::gdk_backend::is_gdk_installed_package(pkg))
+                        .and_then(|pkg| pkg.installed_location)
+                })
+                .map(|loc| crate::gdk_backend::read_application_id_with_default(Path::new(&loc), "App"))
+                .unwrap_or_else(|| "App".to_string());
+            crate::gdk_backend::activate_package_com(family_name, &app_id)?;
             Ok(())
         }
 
         #[cfg(not(windows))]
         {
+            let _ = channel;
             Err(BedrockError::UnsupportedPlatform(
                 "Launching Minecraft Bedrock UWP is only supported on Windows".to_string(),
             ))
@@ -366,7 +408,9 @@ impl UwpAppxBackend {
 }
 
 #[cfg(windows)]
-fn check_deployment_result(result: &windows::Management::Deployment::DeploymentResult) -> Result<()> {
+pub(crate) fn check_deployment_result(
+    result: &windows::Management::Deployment::DeploymentResult,
+) -> Result<()> {
     let error_code = result
         .ExtendedErrorCode()
         .map(|hr| hr.0)

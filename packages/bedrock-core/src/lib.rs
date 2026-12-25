@@ -15,12 +15,26 @@ pub mod versions;
 pub mod wu_soap;
 
 pub use backend::{BedrockPackageBackend, InstalledPackageInfo};
-pub use db::{BedrockDb, LATEST_RELEASE_UUID, SCHEMA_VERSION, backup_db_before_migration};
+pub use db::{
+    BedrockDb, LATEST_BETA_UUID, LATEST_PREVIEW_UUID, LATEST_RELEASE_UUID, SCHEMA_VERSION,
+    backup_db_before_migration,
+};
 pub use downloader::{BedrockProgressSink, BedrockTaskManager, build_http_client};
 pub use error::{BedrockError, BedrockErrorPayload, Result};
 pub use gdk_backend::{
-    GDK_TRANSITION_VERSION, GdkMsixvcBackend, backend_for_format, classify_package_format,
-    default_gdk_data_dir, detect_package_format_on_disk,
+    GAMING_SERVICES_PFN, GDK_CDN_HOSTS, GDK_LINKS_URLS, GDK_TRANSITION_VERSION, GdkCatalogEntry,
+    GdkMsixvcBackend, GdkPackageIdentity, activate_package_com, backend_for_format,
+    channel_matches_identity, classify_package_format, decode_gdk_package_version,
+    default_gdk_data_dir, detect_package_format_on_disk, encode_gdk_package_version,
+    install_msixvc_package, is_allowed_gdk_cdn_url, is_gaming_services_installed,
+    is_gdk_installed_package, parse_gdk_links_json, parse_gdk_package_identity_from_full_name,
+    parse_gdk_package_identity_from_url, read_application_id, stable_gdk_uuid,
+    stable_gdk_uuid_for_channel,
+};
+pub use mojang_data::{
+    default_gdk_com_mojang_dir, default_gdk_com_mojang_dir_for_channel,
+    default_uwp_com_mojang_dir_for_channel, resolve_active_com_mojang_dir,
+    resolve_active_com_mojang_dir_for_channel,
 };
 pub use models::{
     BedrockBackup, BedrockChannel, BedrockDownloadPhase, BedrockDownloadProgressEvent,
@@ -30,8 +44,8 @@ pub use models::{
     BedrockVersion, BedrockVersionStatus, CreateInstallationInput, UpdateInstallationInput,
 };
 pub use paths::{BedrockPaths, slugify_directory_name, validate_directory_name};
-pub use system::MINECRAFT_RELEASE_PFN;
-pub use uwp_backend::{MINECRAFT_RELEASE_AUMID, UwpAppxBackend};
+pub use system::{MINECRAFT_PREVIEW_PFN, MINECRAFT_RELEASE_PFN};
+pub use uwp_backend::{MINECRAFT_PREVIEW_AUMID, MINECRAFT_RELEASE_AUMID, UwpAppxBackend};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -120,7 +134,7 @@ impl BedrockState {
 
     pub async fn refresh_version_catalog(&self) -> Result<Vec<BedrockVersion>> {
         let client = self.http_client().await?;
-        versions::refresh_version_catalog(self.db.pool(), &client).await
+        versions::refresh_version_catalog_with_paths(self.db.pool(), &self.paths, &client).await
     }
 
     pub async fn list_versions(
@@ -128,6 +142,11 @@ impl BedrockState {
         query: Option<String>,
         installed_only: Option<bool>,
     ) -> Result<Vec<BedrockVersion>> {
+        if let Err(err) =
+            versions::sync_installed_store_gdk_into_db(self.db.pool(), &self.paths).await
+        {
+            tracing::warn!("Installed GDK store sync failed: {err}");
+        }
         versions::list_versions(self.db.pool(), query, installed_only).await
     }
 
@@ -285,7 +304,7 @@ mod tests {
             .filter_map(std::result::Result::ok)
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect();
-        assert!(entries.iter().any(|name| name.starts_with("bedrock-before-v1-")));
+        assert!(entries.iter().any(|name| name.starts_with("bedrock-before-v3-")));
 
         db.close().await;
         Ok(())
@@ -602,6 +621,7 @@ mod tests {
             ["1.21.60.20", "bbbbbbbb-bbbb-cccc-dddd-222222222222", 1],
             ["1.21.70.21", "cccccccc-bbbb-cccc-dddd-333333333333", 2],
             ["1.21.114.1", "dddddddd-bbbb-cccc-dddd-444444444444", 0],
+            ["1.21.115.1", "ffffffff-bbbb-cccc-dddd-666666666666", 9],
             ["", "eeeeeeee-bbbb-cccc-dddd-555555555555", 0],
             ["1.21.50.1", "bad<xml>id", 0],
             ["1.21.50.2", "aaaaaaaa-bbbb-cccc-dddd-111111111111", 0],
@@ -610,13 +630,19 @@ mod tests {
         ]"#;
 
         let parsed = versions::parse_version_db_json(raw)?;
-        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.len(), 4);
         assert_eq!(parsed[0].version_name, "1.21.51.1");
         assert_eq!(parsed[0].uuid, "aaaaaaaa-bbbb-cccc-dddd-111111111111");
         assert_eq!(parsed[0].update_id, "AAAAAAAA-BBBB-CCCC-DDDD-111111111111");
+        assert_eq!(parsed[0].channel, BedrockChannel::Release);
         assert_eq!(parsed[0].revision_number, 1);
-        assert_eq!(parsed[1].version_name, "1.21.114.1");
-        assert_eq!(parsed[1].uuid, "dddddddd-bbbb-cccc-dddd-444444444444");
+        assert_eq!(parsed[1].version_name, "1.21.60.20");
+        assert_eq!(parsed[1].channel, BedrockChannel::Beta);
+        assert_eq!(parsed[2].version_name, "1.21.70.21");
+        assert_eq!(parsed[2].channel, BedrockChannel::Preview);
+        assert_eq!(parsed[3].version_name, "1.21.114.1");
+        assert_eq!(parsed[3].uuid, "dddddddd-bbbb-cccc-dddd-444444444444");
+        assert_eq!(parsed[3].channel, BedrockChannel::Release);
         Ok(())
     }
 
@@ -631,6 +657,7 @@ mod tests {
                 version_name: "0.13.0.0".to_string(),
                 update_id: "11111111-1111-1111-1111-111111111111".to_string(),
                 revision_number: 1,
+                channel: BedrockChannel::Release,
                 package_format: BedrockPackageFormat::UwpAppx,
             },
             versions::ParsedVersionEntry {
@@ -638,6 +665,7 @@ mod tests {
                 version_name: "1.9.0.15".to_string(),
                 update_id: "22222222-2222-2222-2222-222222222222".to_string(),
                 revision_number: 1,
+                channel: BedrockChannel::Release,
                 package_format: BedrockPackageFormat::UwpAppx,
             },
             versions::ParsedVersionEntry {
@@ -645,6 +673,7 @@ mod tests {
                 version_name: "1.21.51.1".to_string(),
                 update_id: "33333333-3333-3333-3333-333333333333".to_string(),
                 revision_number: 1,
+                channel: BedrockChannel::Release,
                 package_format: BedrockPackageFormat::UwpAppx,
             },
             versions::ParsedVersionEntry {
@@ -652,6 +681,7 @@ mod tests {
                 version_name: "1.21.114.1".to_string(),
                 update_id: "44444444-4444-4444-4444-444444444444".to_string(),
                 revision_number: 1,
+                channel: BedrockChannel::Release,
                 package_format: BedrockPackageFormat::UwpAppx,
             },
         ];
@@ -677,15 +707,24 @@ mod tests {
             version_name: "1.21.51.1".to_string(),
             update_id: "33333333-3333-3333-3333-333333333333".to_string(),
             revision_number: 2,
+            channel: BedrockChannel::Release,
             package_format: BedrockPackageFormat::UwpAppx,
         }];
         versions::upsert_version_entries(state.db.pool(), &refreshed).await?;
 
-        let list = state.list_versions(None, None).await?;
+        let list = versions::list_versions(state.db.pool(), None, None).await?;
         let names: Vec<&str> = list.iter().map(|v| v.version_name.as_str()).collect();
         assert_eq!(
             names,
-            vec!["Latest Release", "1.21.114.1", "1.21.51.1", "1.9.0.15", "0.13.0.0"]
+            vec![
+                "Latest Release",
+                "Latest Preview",
+                "Latest Beta",
+                "1.21.114.1",
+                "1.21.51.1",
+                "1.9.0.15",
+                "0.13.0.0"
+            ]
         );
 
         let preserved = versions::fetch_version(
@@ -699,7 +738,7 @@ mod tests {
         assert_eq!(preserved.installed_at.as_deref(), Some("2026-12-25T00:00:00Z"));
         assert_eq!(preserved.revision_number, 2);
 
-        let installed_only = state.list_versions(None, Some(true)).await?;
+        let installed_only = versions::list_versions(state.db.pool(), None, Some(true)).await?;
         assert_eq!(installed_only.len(), 1);
         assert_eq!(installed_only[0].uuid, "33333333-3333-3333-3333-333333333333");
 
@@ -896,6 +935,7 @@ mod tests {
                 version_name: "1.21.50.7".to_string(),
                 update_id: uuid.to_string(),
                 revision_number: 1,
+                channel: BedrockChannel::Release,
                 package_format: BedrockPackageFormat::UwpAppx,
             }],
         )
@@ -951,6 +991,7 @@ mod tests {
                     version_name: "1.21.40.1".to_string(),
                     update_id: symlink_uuid.to_string(),
                     revision_number: 1,
+                    channel: BedrockChannel::Release,
                     package_format: BedrockPackageFormat::UwpAppx,
                 }],
             )
@@ -993,6 +1034,7 @@ mod tests {
                     version_name: "1.21.50.1".to_string(),
                     update_id: downloading_uuid.to_string(),
                     revision_number: 1,
+                    channel: BedrockChannel::Release,
                     package_format: BedrockPackageFormat::UwpAppx,
                 },
                 versions::ParsedVersionEntry {
@@ -1000,6 +1042,7 @@ mod tests {
                     version_name: "1.21.50.2".to_string(),
                     update_id: extracting_uuid.to_string(),
                     revision_number: 1,
+                    channel: BedrockChannel::Release,
                     package_format: BedrockPackageFormat::UwpAppx,
                 },
             ],
@@ -1490,19 +1533,25 @@ mod tests {
             gdk.manifest_path(sample_dir),
             sample_dir.join("MicrosoftGame.config")
         );
-        assert!(gdk.query_installed()?.is_none());
-        assert!(matches!(
-            gdk.unregister_preserving_data("Microsoft.MinecraftUWP_1.21.120.4_x64__8wekyb3d8bbwe"),
-            Err(BedrockError::GdkFormatPending(_))
-        ));
         assert!(matches!(
             gdk.register_loose_package(sample_dir),
-            Err(BedrockError::GdkFormatPending(_))
+            Err(BedrockError::WinRtError(_))
         ));
-        assert!(matches!(
-            gdk.launch_app(),
-            Err(BedrockError::GdkFormatPending(_))
-        ));
+        #[cfg(not(windows))]
+        {
+            assert!(matches!(
+                gdk.query_installed(),
+                Err(BedrockError::UnsupportedPlatform(_))
+            ));
+            assert!(matches!(
+                gdk.unregister_preserving_data("Microsoft.MinecraftUWP_1.21.12004.0_x64__8wekyb3d8bbwe"),
+                Err(BedrockError::UnsupportedPlatform(_))
+            ));
+            assert!(matches!(
+                gdk.launch_app(),
+                Err(BedrockError::UnsupportedPlatform(_))
+            ));
+        }
 
         Ok(())
     }
@@ -1517,11 +1566,17 @@ mod tests {
         ]"#;
 
         let parsed = versions::parse_version_db_json(raw)?;
-        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.len(), 4);
         assert_eq!(parsed[0].version_name, "1.21.114.1");
+        assert_eq!(parsed[0].channel, BedrockChannel::Release);
         assert_eq!(parsed[0].package_format, BedrockPackageFormat::UwpAppx);
         assert_eq!(parsed[1].version_name, "1.21.120.4");
+        assert_eq!(parsed[1].channel, BedrockChannel::Release);
         assert_eq!(parsed[1].package_format, BedrockPackageFormat::GdkMsixvc);
+        assert_eq!(parsed[2].version_name, "1.21.120.20");
+        assert_eq!(parsed[2].channel, BedrockChannel::Beta);
+        assert_eq!(parsed[3].version_name, "1.21.120.21");
+        assert_eq!(parsed[3].channel, BedrockChannel::Preview);
 
         let tmp = TempDir::new()?;
         let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
@@ -1537,14 +1592,27 @@ mod tests {
             "bbbbbbbb-1111-2222-3333-444444444444",
         )
         .await?;
+        let beta_row = versions::fetch_version(
+            state.db.pool(),
+            "cccccccc-1111-2222-3333-444444444444",
+        )
+        .await?;
+        let preview_row = versions::fetch_version(
+            state.db.pool(),
+            "dddddddd-1111-2222-3333-444444444444",
+        )
+        .await?;
         assert_eq!(uwp_row.package_format, BedrockPackageFormat::UwpAppx);
         assert_eq!(gdk_row.package_format, BedrockPackageFormat::GdkMsixvc);
+        assert_eq!(beta_row.channel, BedrockChannel::Beta);
+        assert_eq!(preview_row.channel, BedrockChannel::Preview);
 
         let downgrade_attempt = vec![versions::ParsedVersionEntry {
             uuid: "bbbbbbbb-1111-2222-3333-444444444444".to_string(),
             version_name: "1.21.120.4".to_string(),
             update_id: "BBBBBBBB-1111-2222-3333-444444444444".to_string(),
             revision_number: 1,
+            channel: BedrockChannel::Preview,
             package_format: BedrockPackageFormat::UwpAppx,
         }];
         versions::upsert_version_entries(state.db.pool(), &downgrade_attempt).await?;
@@ -1554,6 +1622,7 @@ mod tests {
         )
         .await?;
         assert_eq!(preserved_gdk.package_format, BedrockPackageFormat::GdkMsixvc);
+        assert_eq!(preserved_gdk.channel, BedrockChannel::Release);
 
         state.db.close().await;
         Ok(())
@@ -1792,6 +1861,7 @@ mod tests {
                 version_name: "1.21.55.1".to_string(),
                 update_id: uuid.to_string(),
                 revision_number: 1,
+                channel: BedrockChannel::Release,
                 package_format: BedrockPackageFormat::UwpAppx,
             }],
         )
@@ -1821,7 +1891,7 @@ mod tests {
         ]"#;
         let parsed = versions::parse_version_db_json(raw)?;
         let names: Vec<&str> = parsed.iter().map(|entry| entry.version_name.as_str()).collect();
-        assert_eq!(names, vec!["v1.21.51.1", "V1.21.60.2", "1.21.90.5"]);
+        assert_eq!(names, vec!["v1.21.51.1", "V1.21.60.2", "1.21.80.4", "1.21.90.5"]);
 
         assert_eq!(versions::parse_version_sort_key("v1.21.51.1"), vec![1, 21, 51, 1]);
         assert_eq!(versions::parse_version_sort_key("V2.0.1"), vec![2, 0, 1]);
@@ -1953,6 +2023,7 @@ mod tests {
                     version_name: "1.21.40.1".to_string(),
                     update_id: keep_uuid.to_string(),
                     revision_number: 1,
+                    channel: BedrockChannel::Release,
                     package_format: BedrockPackageFormat::UwpAppx,
                 },
                 versions::ParsedVersionEntry {
@@ -1960,6 +2031,7 @@ mod tests {
                     version_name: "1.21.41.1".to_string(),
                     update_id: old_custom_uuid.to_string(),
                     revision_number: 1,
+                    channel: BedrockChannel::Release,
                     package_format: BedrockPackageFormat::UwpAppx,
                 },
             ],
@@ -2100,6 +2172,10 @@ mod tests {
             free_disk_bytes: 1024,
             total_ram_bytes: 8192,
             uwp_query_warning: None,
+            gaming_services_installed: false,
+            installed_package_format: None,
+            installed_display_version: None,
+            preview_package_installed: false,
         };
         let without_warn = serde_json::to_value(&status)?;
         assert!(without_warn.get("uwp_query_warning").is_none());
@@ -2126,6 +2202,7 @@ mod tests {
                     version_name: "1.21.60.1".to_string(),
                     update_id: valid_uuid.to_string(),
                     revision_number: 1,
+                    channel: BedrockChannel::Release,
                     package_format: BedrockPackageFormat::UwpAppx,
                 },
                 versions::ParsedVersionEntry {
@@ -2133,6 +2210,7 @@ mod tests {
                     version_name: "1.21.60.2".to_string(),
                     update_id: broken_uuid.to_string(),
                     revision_number: 1,
+                    channel: BedrockChannel::Release,
                     package_format: BedrockPackageFormat::UwpAppx,
                 },
             ],
@@ -2163,6 +2241,890 @@ mod tests {
         assert_eq!(failed.status, BedrockVersionStatus::Failed);
 
         reopened.db.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn gdk_version_encoding_and_decoding_roundtrip() {
+        assert_eq!(
+            encode_gdk_package_version("1.26.71.1"),
+            Some((1, 26, 7101, 0))
+        );
+        assert_eq!(
+            encode_gdk_package_version("1.21.120.4"),
+            Some((1, 21, 12004, 0))
+        );
+        assert_eq!(
+            encode_gdk_package_version("1.26.40.5"),
+            Some((1, 26, 4005, 0))
+        );
+        assert_eq!(encode_gdk_package_version("1.26.71.100"), None);
+        assert_eq!(encode_gdk_package_version("1.26.71"), None);
+        assert_eq!(encode_gdk_package_version("invalid"), None);
+
+        assert_eq!(
+            decode_gdk_package_version(1, 26, 7101, 0).as_deref(),
+            Some("1.26.71.1")
+        );
+        assert_eq!(
+            decode_gdk_package_version(1, 21, 12004, 0).as_deref(),
+            Some("1.21.120.4")
+        );
+        assert_eq!(decode_gdk_package_version(1, 26, 7101, 1), None);
+    }
+
+    #[test]
+    fn parse_gdk_links_json_handles_array_arch_map_and_security_guards() -> TestResult {
+        let arch = gdk_backend::host_gdk_architecture();
+        let other_arch = if arch == "x64" { "arm64" } else { "x64" };
+        let raw = format!(
+            r#"{{
+                "release": {{
+                    "1.26.71.1": [
+                        "https://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.7101.0_{arch}__8wekyb3d8bbwe.msixvc",
+                        "https://xvcf1.xboxlive.com/2/Microsoft.MinecraftUWP_1.26.7101.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ],
+                    "1.26.70.3": {{
+                        "{arch}": [
+                            "https://d1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.7003.0_{arch}__8wekyb3d8bbwe.msixvc"
+                        ],
+                        "{other_arch}": [
+                            "https://d1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.7003.0_{other_arch}__8wekyb3d8bbwe.msixvc"
+                        ]
+                    }},
+                    "1.26.60.2": [
+                        "https://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.6002.0_{arch}__8wekyb3d8bbwe.msixvc",
+                        "https://assets2.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.6003.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ],
+                    "1.26.50.1": [
+                        "https://evil.example.com/1/Microsoft.MinecraftUWP_1.26.5001.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ],
+                    "1.26.40.1": [
+                        "https://user:pass@assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.4001.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ],
+                    "1.26.30.1": [
+                        "https://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.3099.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ]
+                }}
+            }}"#
+        );
+
+        let entries = parse_gdk_links_json(&raw)?;
+        assert_eq!(entries.len(), 2);
+
+        let e71 = entries
+            .iter()
+            .find(|e| e.version_name == "1.26.71.1")
+            .ok_or("missing 1.26.71.1")?;
+        assert_eq!(
+            e71.package_full_name,
+            format!("Microsoft.MinecraftUWP_1.26.7101.0_{arch}__8wekyb3d8bbwe")
+        );
+        assert_eq!(e71.urls.len(), 2);
+        assert_eq!(e71.uuid, stable_gdk_uuid("1.26.71.1", arch));
+        assert_eq!(e71.uuid, stable_gdk_uuid("1.26.71.1", arch));
+        let parsed_uuid = uuid::Uuid::parse_str(&e71.uuid)?;
+        assert_eq!(parsed_uuid.get_version_num(), 8);
+        assert_eq!(parsed_uuid.get_variant(), uuid::Variant::RFC4122);
+
+        let e70 = entries
+            .iter()
+            .find(|e| e.version_name == "1.26.70.3")
+            .ok_or("missing 1.26.70.3")?;
+        assert_eq!(e70.architecture, arch);
+        assert_eq!(e70.urls.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn db_schema_v1_migrates_to_v2_with_backup() -> TestResult {
+        let tmp = TempDir::new()?;
+        let root = tmp.path().join("bedrock");
+        let paths = BedrockPaths::from_root(root);
+        paths.ensure_layout().await?;
+
+        let db_path = paths.db_path();
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+
+        sqlx::query(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_versions (
+                uuid TEXT PRIMARY KEY,
+                version_name TEXT NOT NULL,
+                update_id TEXT NOT NULL,
+                revision_number INTEGER NOT NULL DEFAULT 1,
+                channel TEXT NOT NULL CHECK(channel = 'release'),
+                package_format TEXT NOT NULL CHECK(package_format IN ('uwp_appx', 'gdk_msixvc')),
+                status TEXT NOT NULL CHECK(status IN ('remote', 'downloading', 'extracting', 'installed', 'failed')),
+                install_dir TEXT,
+                package_size_bytes INTEGER,
+                installed_at TEXT,
+                updated_at TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_installations (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                version_uuid TEXT NOT NULL,
+                icon TEXT,
+                directory_name TEXT NOT NULL UNIQUE,
+                last_played_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(version_uuid) REFERENCES bedrock_versions(uuid)
+            )",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_backups (
+                id TEXT PRIMARY KEY,
+                installation_id TEXT,
+                label TEXT NOT NULL,
+                archive_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-01-01T00:00:00Z')")
+            .execute(&pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO bedrock_versions (uuid, version_name, update_id, revision_number, channel, package_format, status, updated_at)
+             VALUES ('11111111-1111-1111-1111-111111111111', '1.21.114.1', '11111111-1111-1111-1111-111111111111', 1, 'release', 'uwp_appx', 'remote', '2026-01-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await?;
+        pool.close().await;
+
+        let migrated = BedrockDb::open(&paths).await?;
+        assert_eq!(SCHEMA_VERSION, 3);
+
+        let schema_ver: i64 = sqlx::query_scalar("SELECT MAX(version) FROM schema_migrations")
+            .fetch_one(migrated.pool())
+            .await?;
+        assert_eq!(schema_ver, 3);
+
+        let backup_files: Vec<String> = std::fs::read_dir(paths.db_backups_dir())?
+            .filter_map(std::result::Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        assert!(backup_files.iter().any(|name| name.starts_with("bedrock-before-v3-")));
+
+        let row = versions::fetch_version(
+            migrated.pool(),
+            "11111111-1111-1111-1111-111111111111",
+        )
+        .await?;
+        assert_eq!(row.architecture, "x64");
+        assert!(row.package_full_name.is_none());
+
+        assert_eq!(
+            versions::fetch_version(migrated.pool(), LATEST_PREVIEW_UUID)
+                .await?
+                .channel,
+            BedrockChannel::Preview
+        );
+        assert_eq!(
+            versions::fetch_version(migrated.pool(), LATEST_BETA_UUID)
+                .await?
+                .channel,
+            BedrockChannel::Beta
+        );
+
+        migrated.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unified_gdk_and_uwp_sort_and_latest_release_resolution() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+
+        versions::upsert_version_entries(
+            state.db.pool(),
+            &[versions::ParsedVersionEntry {
+                uuid: "11111111-1111-1111-1111-111111111111".to_string(),
+                version_name: "1.21.114.1".to_string(),
+                update_id: "11111111-1111-1111-1111-111111111111".to_string(),
+                revision_number: 1,
+                channel: BedrockChannel::Release,
+                package_format: BedrockPackageFormat::UwpAppx,
+            }],
+        )
+        .await?;
+
+        let gdk_entries = vec![
+            GdkCatalogEntry {
+                uuid: stable_gdk_uuid("1.26.71.1", "x64"),
+                version_name: "1.26.71.1".to_string(),
+                channel: BedrockChannel::Release,
+                package_full_name: "Microsoft.MinecraftUWP_1.26.7101.0_x64__8wekyb3d8bbwe"
+                    .to_string(),
+                architecture: "x64".to_string(),
+                urls: vec![
+                    "https://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.7101.0_x64__8wekyb3d8bbwe.msixvc"
+                        .to_string(),
+                ],
+            },
+            GdkCatalogEntry {
+                uuid: stable_gdk_uuid("1.26.70.3", "x64"),
+                version_name: "1.26.70.3".to_string(),
+                channel: BedrockChannel::Release,
+                package_full_name: "Microsoft.MinecraftUWP_1.26.7003.0_x64__8wekyb3d8bbwe"
+                    .to_string(),
+                architecture: "x64".to_string(),
+                urls: vec![
+                    "https://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.7003.0_x64__8wekyb3d8bbwe.msixvc"
+                        .to_string(),
+                ],
+            },
+        ];
+        versions::upsert_gdk_entries(state.db.pool(), &gdk_entries).await?;
+
+        let all = versions::list_versions(state.db.pool(), None, None).await?;
+        let names: Vec<&str> = all.iter().map(|v| v.version_name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Latest Release",
+                "Latest Preview",
+                "Latest Beta",
+                "1.26.71.1",
+                "1.26.70.3",
+                "1.21.114.1"
+            ]
+        );
+
+        let latest = versions::resolve_concrete_version(state.db.pool(), LATEST_RELEASE_UUID).await?;
+        assert_eq!(latest.version_name, "1.26.71.1");
+        assert_eq!(latest.package_format, BedrockPackageFormat::GdkMsixvc);
+
+        state.db.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn read_application_id_supports_appx_manifest_game_config_and_default() -> TestResult {
+        let tmp = TempDir::new()?;
+
+        let appx_dir = tmp.path().join("appx");
+        std::fs::create_dir_all(&appx_dir)?;
+        std::fs::write(
+            appx_dir.join("AppxManifest.xml"),
+            br#"<Package><Applications><Application Id="Game" /></Applications></Package>"#,
+        )?;
+        assert_eq!(read_application_id(&appx_dir), "Game");
+
+        let config_dir = tmp.path().join("config");
+        std::fs::create_dir_all(&config_dir)?;
+        std::fs::write(
+            config_dir.join("MicrosoftGame.Config"),
+            br#"<Game><ExecutableList><Executable Name="Minecraft.Windows.exe" Id="MinecraftPC" TargetDeviceFamily="PC" /></ExecutableList></Game>"#,
+        )?;
+        assert_eq!(read_application_id(&config_dir), "MinecraftPC");
+
+        let empty_dir = tmp.path().join("empty");
+        std::fs::create_dir_all(&empty_dir)?;
+        assert_eq!(read_application_id(&empty_dir), "Game");
+        Ok(())
+    }
+
+    #[test]
+    fn default_gdk_com_mojang_and_resolve_active_paths() -> TestResult {
+        #[cfg(windows)]
+        {
+            let gdk_dir = default_gdk_com_mojang_dir()?;
+            assert!(gdk_dir.ends_with(
+                std::path::Path::new("Minecraft Bedrock")
+                    .join("Users")
+                    .join("Shared")
+                    .join("games")
+                    .join("com.mojang")
+            ));
+            assert_eq!(
+                resolve_active_com_mojang_dir(BedrockPackageFormat::GdkMsixvc)?,
+                gdk_dir
+            );
+            assert_eq!(
+                resolve_active_com_mojang_dir(BedrockPackageFormat::UwpAppx)?,
+                mojang_data::default_uwp_com_mojang_dir()?
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(matches!(
+                default_gdk_com_mojang_dir(),
+                Err(BedrockError::UnsupportedPlatform(_))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parse_version_db_json_accepts_raythnetwork_string_type_zero() -> TestResult {
+        let raw = r#"[
+            ["1.21.114.1", "AAAAAAAA-1111-2222-3333-444444444444", "0"],
+            ["1.21.120.20", "BBBBBBBB-1111-2222-3333-444444444444", "1"],
+            ["1.21.120.21", "CCCCCCCC-1111-2222-3333-444444444444", "2"],
+            ["1.21.113.1", "DDDDDDDD-1111-2222-3333-444444444444", 0],
+            ["1.21.112.1", "EEEEEEEE-1111-2222-3333-444444444444", "zero"]
+        ]"#;
+        let parsed = versions::parse_version_db_json(raw)?;
+        let names: Vec<&str> = parsed.iter().map(|entry| entry.version_name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["1.21.114.1", "1.21.120.20", "1.21.120.21", "1.21.113.1"]
+        );
+        assert_eq!(parsed[0].channel, BedrockChannel::Release);
+        assert_eq!(parsed[1].channel, BedrockChannel::Beta);
+        assert_eq!(parsed[2].channel, BedrockChannel::Preview);
+        assert_eq!(parsed[3].channel, BedrockChannel::Release);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn per_format_active_synced_keys_isolate_uwp_and_gdk_and_clear_on_delete() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let settings = state.get_settings().await?;
+
+        let uwp_uuid = "11111111-1111-1111-1111-111111111111";
+        let gdk_uuid = stable_gdk_uuid("1.26.71.1", "x64");
+        versions::upsert_version_entries(
+            state.db.pool(),
+            &[versions::ParsedVersionEntry {
+                uuid: uwp_uuid.to_string(),
+                version_name: "1.21.114.1".to_string(),
+                update_id: uwp_uuid.to_string(),
+                revision_number: 1,
+                channel: BedrockChannel::Release,
+                package_format: BedrockPackageFormat::UwpAppx,
+            }],
+        )
+        .await?;
+        versions::upsert_gdk_entries(
+            state.db.pool(),
+            &[GdkCatalogEntry {
+                uuid: gdk_uuid.clone(),
+                version_name: "1.26.71.1".to_string(),
+                channel: BedrockChannel::Release,
+                package_full_name: "Microsoft.MinecraftUWP_1.26.7101.0_x64__8wekyb3d8bbwe"
+                    .to_string(),
+                architecture: "x64".to_string(),
+                urls: vec![
+                    "http://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.7101.0_x64__8wekyb3d8bbwe.msixvc"
+                        .to_string(),
+                ],
+            }],
+        )
+        .await?;
+
+        let uwp_a = state
+            .create_installation(CreateInstallationInput {
+                name: "UWP A".to_string(),
+                version_uuid: uwp_uuid.to_string(),
+                icon: None,
+                directory_name: Some("uwp-a".to_string()),
+            })
+            .await?;
+        let uwp_b = state
+            .create_installation(CreateInstallationInput {
+                name: "UWP B".to_string(),
+                version_uuid: uwp_uuid.to_string(),
+                icon: None,
+                directory_name: Some("uwp-b".to_string()),
+            })
+            .await?;
+        let gdk_a = state
+            .create_installation(CreateInstallationInput {
+                name: "GDK A".to_string(),
+                version_uuid: gdk_uuid.clone(),
+                icon: None,
+                directory_name: Some("gdk-a".to_string()),
+            })
+            .await?;
+
+        let live_uwp = tmp.path().join("live-uwp").join("com.mojang");
+        let live_gdk = tmp.path().join("live-gdk").join("com.mojang");
+        std::fs::create_dir_all(&live_uwp)?;
+        std::fs::create_dir_all(&live_gdk)?;
+        std::fs::write(live_uwp.join("uwp.txt"), b"uwp-a")?;
+        std::fs::write(live_gdk.join("gdk.txt"), b"gdk-a")?;
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.db.pool(),
+            &state.paths,
+            &settings,
+            &gdk_a,
+            &live_gdk,
+            false,
+        )
+        .await?;
+        mojang_data::sync_com_mojang_for_installation(
+            state.db.pool(),
+            &state.paths,
+            &settings,
+            &uwp_a,
+            &live_uwp,
+            false,
+        )
+        .await?;
+        mojang_data::sync_com_mojang_for_installation(
+            state.db.pool(),
+            &state.paths,
+            &settings,
+            &uwp_b,
+            &live_uwp,
+            false,
+        )
+        .await?;
+
+        assert_eq!(
+            mojang_data::get_active_synced_installation_id_for_format(
+                state.db.pool(),
+                BedrockPackageFormat::GdkMsixvc,
+            )
+            .await?,
+            Some(gdk_a.id.clone())
+        );
+        assert_eq!(
+            mojang_data::get_active_synced_installation_id_for_format(
+                state.db.pool(),
+                BedrockPackageFormat::UwpAppx,
+            )
+            .await?,
+            Some(uwp_b.id.clone())
+        );
+        assert_eq!(std::fs::read(live_gdk.join("gdk.txt"))?, b"gdk-a");
+
+        state.delete_installation(gdk_a.id.clone(), false).await?;
+        assert_eq!(
+            mojang_data::get_active_synced_installation_id_for_format(
+                state.db.pool(),
+                BedrockPackageFormat::GdkMsixvc,
+            )
+            .await?,
+            None
+        );
+        assert_eq!(
+            mojang_data::get_active_synced_installation_id_for_format(
+                state.db.pool(),
+                BedrockPackageFormat::UwpAppx,
+            )
+            .await?,
+            Some(uwp_b.id.clone())
+        );
+
+        let search_pfn =
+            versions::list_versions(state.db.pool(), Some("1.26.7101.0_x64".to_string()), None)
+                .await?;
+        assert_eq!(search_pfn.len(), 1);
+        assert_eq!(search_pfn[0].uuid, gdk_uuid);
+
+        let search_literal_underscore =
+            versions::list_versions(state.db.pool(), Some("1.26.7101.0Xx64".to_string()), None)
+                .await?;
+        assert!(search_literal_underscore.is_empty());
+
+        state.db.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn emit_task_finished_reports_completed_cancelled_and_failed() {
+        struct FinishedSink(std::sync::Mutex<Vec<BedrockTaskFinishedEvent>>);
+
+        impl BedrockProgressSink for FinishedSink {
+            fn on_download_progress(&self, _event: BedrockDownloadProgressEvent) {}
+            fn on_extract_progress(&self, _event: BedrockExtractProgressEvent) {}
+            fn on_task_finished(&self, event: BedrockTaskFinishedEvent) {
+                if let Ok(mut list) = self.0.lock() {
+                    list.push(event);
+                }
+            }
+        }
+
+        let sink = FinishedSink(std::sync::Mutex::new(Vec::new()));
+        downloader::emit_task_finished(&sink, "t-ok", &Ok(()));
+        downloader::emit_task_finished::<()>(
+            &sink,
+            "t-cancel",
+            &Err(BedrockError::DownloadCancelled("cancelled".to_string())),
+        );
+        downloader::emit_task_finished::<()>(
+            &sink,
+            "t-fail",
+            &Err(BedrockError::NetworkError("boom".to_string())),
+        );
+
+        let events = sink.0.lock().ok();
+        assert_eq!(events.as_ref().map(|list| list.len()), Some(3));
+        if let Some(list) = events {
+            assert_eq!(list[0].task_id, "t-ok");
+            assert_eq!(list[0].status, BedrockTaskStatus::Completed);
+            assert!(list[0].error.is_none());
+            assert_eq!(list[1].task_id, "t-cancel");
+            assert_eq!(list[1].status, BedrockTaskStatus::Cancelled);
+            assert!(list[1].error.is_none());
+            assert_eq!(list[2].task_id, "t-fail");
+            assert_eq!(list[2].status, BedrockTaskStatus::Failed);
+            assert_eq!(
+                list[2].error.as_ref().map(|e| e.code.as_str()),
+                Some("NETWORK_ERROR")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn remove_version_files_honors_keep_packages_for_unregistered_gdk() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+
+        let keep_settings = state
+            .update_settings(BedrockSettingsPatch {
+                keep_downloaded_packages: Some(true),
+                ..Default::default()
+            })
+            .await?;
+        let unregistered_pfn = "Microsoft.MinecraftUWP_1.26.1.0_x64__8wekyb3d8bbwe";
+        let test_uuid = stable_gdk_uuid("1.26.0.1", "x64");
+        versions::upsert_gdk_entries(
+            state.db.pool(),
+            &[GdkCatalogEntry {
+                uuid: test_uuid.clone(),
+                version_name: "1.26.0.1".to_string(),
+                channel: BedrockChannel::Release,
+                package_full_name: unregistered_pfn.to_string(),
+                architecture: "x64".to_string(),
+                urls: vec![format!("http://assets1.xboxlive.com/1/{unregistered_pfn}.msixvc")],
+            }],
+        )
+        .await?;
+        let test_dir = state.paths.versions_dir().join(&test_uuid);
+        std::fs::create_dir_all(&test_dir)?;
+        let test_file = test_dir.join(format!("{unregistered_pfn}.msixvc"));
+        std::fs::write(&test_file, b"cached-data")?;
+
+        versions::remove_version_files(
+            state.db.pool(),
+            &state.paths,
+            &keep_settings,
+            &state.task_manager,
+            &test_uuid,
+        )
+        .await?;
+        assert!(test_file.is_file());
+
+        let delete_settings = state
+            .update_settings(BedrockSettingsPatch {
+                keep_downloaded_packages: Some(false),
+                ..Default::default()
+            })
+            .await?;
+        versions::remove_version_files(
+            state.db.pool(),
+            &state.paths,
+            &delete_settings,
+            &state.task_manager,
+            &test_uuid,
+        )
+        .await?;
+        assert!(!test_file.exists());
+
+        assert!(is_allowed_gdk_cdn_url(&url::Url::parse(&format!(
+            "http://assets1.xboxlive.com/1/{unregistered_pfn}.msixvc"
+        ))?));
+        assert!(gdk_backend::is_corrupt_or_signature_error(
+            &BedrockError::WinRtError("HRESULT 0x800B0100: signature missing".to_string())
+        ));
+        assert!(gdk_backend::is_corrupt_or_signature_error(
+            &BedrockError::WinRtError("HRESULT 0x80070570: file corrupt".to_string())
+        ));
+        assert!(!gdk_backend::is_corrupt_or_signature_error(
+            &BedrockError::NetworkError("timeout".to_string())
+        ));
+
+        state.db.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn db_schema_v2_migrates_to_v3_preserving_rows_and_seeding_sentinels() -> TestResult {
+        let tmp = TempDir::new()?;
+        let paths = BedrockPaths::from_root(tmp.path().join("bedrock"));
+        paths.ensure_layout().await?;
+
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(paths.db_path())
+            .create_if_missing(true);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+
+        sqlx::query(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_versions (
+                uuid TEXT PRIMARY KEY,
+                version_name TEXT NOT NULL,
+                update_id TEXT NOT NULL,
+                revision_number INTEGER NOT NULL DEFAULT 1,
+                channel TEXT NOT NULL CHECK(channel = 'release'),
+                package_format TEXT NOT NULL CHECK(package_format IN ('uwp_appx', 'gdk_msixvc')),
+                status TEXT NOT NULL CHECK(status IN ('remote', 'downloading', 'extracting', 'installed', 'failed')),
+                install_dir TEXT,
+                package_size_bytes INTEGER,
+                installed_at TEXT,
+                updated_at TEXT NOT NULL,
+                package_full_name TEXT,
+                gdk_urls_json TEXT,
+                architecture TEXT NOT NULL DEFAULT 'x64'
+            )",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_installations (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                version_uuid TEXT NOT NULL,
+                icon TEXT,
+                directory_name TEXT NOT NULL UNIQUE,
+                last_played_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(version_uuid) REFERENCES bedrock_versions(uuid)
+            )",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE bedrock_backups (
+                id TEXT PRIMARY KEY,
+                installation_id TEXT,
+                label TEXT NOT NULL,
+                archive_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-06-01T00:00:00Z')")
+            .execute(&pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO bedrock_versions (uuid, version_name, update_id, revision_number, channel, package_format, status, updated_at, package_full_name, gdk_urls_json, architecture)
+             VALUES ('aaaaaaaa-1111-1111-1111-111111111111', '1.26.71.1', 'Microsoft.MinecraftUWP_1.26.7101.0_x64__8wekyb3d8bbwe', 1, 'release', 'gdk_msixvc', 'installed', '2026-06-01T00:00:00Z', 'Microsoft.MinecraftUWP_1.26.7101.0_x64__8wekyb3d8bbwe', '[]', 'x64')",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO bedrock_installations (id, name, version_uuid, directory_name, created_at, updated_at)
+             VALUES ('inst-v2', 'Main Release', 'aaaaaaaa-1111-1111-1111-111111111111', 'main-release', '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await?;
+        pool.close().await;
+
+        let migrated = BedrockDb::open(&paths).await?;
+        let schema_ver: i64 = sqlx::query_scalar("SELECT MAX(version) FROM schema_migrations")
+            .fetch_one(migrated.pool())
+            .await?;
+        assert_eq!(schema_ver, 3);
+
+        let backup_files: Vec<String> = std::fs::read_dir(paths.db_backups_dir())?
+            .filter_map(std::result::Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        assert!(backup_files.iter().any(|name| name.starts_with("bedrock-before-v3-")));
+
+        let preserved = versions::fetch_version(
+            migrated.pool(),
+            "aaaaaaaa-1111-1111-1111-111111111111",
+        )
+        .await?;
+        assert_eq!(preserved.version_name, "1.26.71.1");
+        assert_eq!(preserved.status, BedrockVersionStatus::Installed);
+        assert_eq!(
+            preserved.package_full_name.as_deref(),
+            Some("Microsoft.MinecraftUWP_1.26.7101.0_x64__8wekyb3d8bbwe")
+        );
+
+        let installations = installations::list_installations(migrated.pool()).await?;
+        assert_eq!(installations.len(), 1);
+        assert_eq!(installations[0].id, "inst-v2");
+
+        for (sentinel, expected_channel) in [
+            (LATEST_RELEASE_UUID, BedrockChannel::Release),
+            (LATEST_PREVIEW_UUID, BedrockChannel::Preview),
+            (LATEST_BETA_UUID, BedrockChannel::Beta),
+        ] {
+            let row = versions::fetch_version(migrated.pool(), sentinel).await?;
+            assert_eq!(row.channel, expected_channel);
+        }
+
+        migrated.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gdk_links_preview_and_multi_channel_latest_resolution_and_display_version() -> TestResult {
+        let arch = gdk_backend::host_gdk_architecture();
+        let raw = format!(
+            r#"{{
+                "release": {{
+                    "1.26.71.1": [
+                        "http://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.26.7101.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ],
+                    "1.26.72.2": [
+                        "http://assets1.xboxlive.com/1/Microsoft.MinecraftWindowsBeta_1.26.7202.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ]
+                }},
+                "preview": {{
+                    "1.27.0.22": [
+                        "http://assets1.xboxlive.com/1/Microsoft.MinecraftWindowsBeta_1.27.22.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ],
+                    "1.27.0.21": [
+                        "http://assets1.xboxlive.com/1/Microsoft.MinecraftUWP_1.27.21.0_{arch}__8wekyb3d8bbwe.msixvc"
+                    ]
+                }},
+                "beta": {{}}
+            }}"#
+        );
+
+        let gdk_entries = parse_gdk_links_json(&raw)?;
+        assert_eq!(gdk_entries.len(), 2);
+
+        let rel = gdk_entries
+            .iter()
+            .find(|e| e.channel == BedrockChannel::Release)
+            .ok_or("missing release entry")?;
+        assert_eq!(rel.version_name, "1.26.71.1");
+        assert_eq!(
+            rel.uuid,
+            stable_gdk_uuid_for_channel(BedrockChannel::Release, "1.26.71.1", arch)
+        );
+
+        let prev = gdk_entries
+            .iter()
+            .find(|e| e.channel == BedrockChannel::Preview)
+            .ok_or("missing preview entry")?;
+        assert_eq!(prev.version_name, "1.27.0.22");
+        assert_eq!(
+            prev.package_full_name,
+            format!("Microsoft.MinecraftWindowsBeta_1.27.22.0_{arch}__8wekyb3d8bbwe")
+        );
+        assert_eq!(
+            prev.uuid,
+            stable_gdk_uuid_for_channel(BedrockChannel::Preview, "1.27.0.22", arch)
+        );
+
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        versions::upsert_gdk_entries(state.db.pool(), &gdk_entries).await?;
+        versions::upsert_version_entries(
+            state.db.pool(),
+            &[
+                versions::ParsedVersionEntry {
+                    uuid: "bbbb1111-1111-1111-1111-111111111111".to_string(),
+                    version_name: "1.20.80.20".to_string(),
+                    update_id: "BBBB1111-1111-1111-1111-111111111111".to_string(),
+                    revision_number: 1,
+                    channel: BedrockChannel::Beta,
+                    package_format: BedrockPackageFormat::UwpAppx,
+                },
+                versions::ParsedVersionEntry {
+                    uuid: "bbbb2222-2222-2222-2222-222222222222".to_string(),
+                    version_name: "1.21.10.20".to_string(),
+                    update_id: "BBBB2222-2222-2222-2222-222222222222".to_string(),
+                    revision_number: 1,
+                    channel: BedrockChannel::Beta,
+                    package_format: BedrockPackageFormat::UwpAppx,
+                },
+            ],
+        )
+        .await?;
+
+        let latest_rel =
+            versions::resolve_concrete_version(state.db.pool(), LATEST_RELEASE_UUID).await?;
+        let latest_prev =
+            versions::resolve_concrete_version(state.db.pool(), LATEST_PREVIEW_UUID).await?;
+        let latest_beta =
+            versions::resolve_concrete_version(state.db.pool(), LATEST_BETA_UUID).await?;
+        assert_eq!(latest_rel.version_name, "1.26.71.1");
+        assert_eq!(latest_prev.version_name, "1.27.0.22");
+        assert_eq!(latest_beta.version_name, "1.21.10.20");
+
+        assert_eq!(
+            system::format_display_version("1.26.7101.0", BedrockPackageFormat::GdkMsixvc),
+            "1.26.71.1"
+        );
+        assert_eq!(
+            system::format_display_version("1.21.114.1", BedrockPackageFormat::UwpAppx),
+            "1.21.114.1"
+        );
+
+        #[cfg(windows)]
+        {
+            let prev_gdk = default_gdk_com_mojang_dir_for_channel(BedrockChannel::Preview)?;
+            assert!(prev_gdk.ends_with(
+                std::path::Path::new("Minecraft Bedrock Preview")
+                    .join("Users")
+                    .join("Shared")
+                    .join("games")
+                    .join("com.mojang")
+            ));
+            let prev_uwp = default_uwp_com_mojang_dir_for_channel(BedrockChannel::Preview)?;
+            assert!(prev_uwp.ends_with(
+                std::path::Path::new("Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe")
+                    .join("LocalState")
+                    .join("games")
+                    .join("com.mojang")
+            ));
+        }
+        assert_ne!(
+            mojang_data::active_synced_key_for_channel_and_format(
+                BedrockChannel::Release,
+                BedrockPackageFormat::GdkMsixvc,
+            ),
+            mojang_data::active_synced_key_for_channel_and_format(
+                BedrockChannel::Preview,
+                BedrockPackageFormat::GdkMsixvc,
+            )
+        );
+
+        state.db.close().await;
         Ok(())
     }
 }
