@@ -1,6 +1,21 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.2`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.3`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.3
+
+### Bedrock Edition (Dual-Mode)
+
+- **Full GDK & UWP Support (`Release`, `Preview`, `Beta`):** Auto-syncs the full ~536-version catalog (`gdk.urls.min.json` + `mc-w10-versiondb`), detects installed Store GDK builds (`1.26.71.1`), adds `Microsoft.MinecraftWindowsBeta` Preview isolation (`Minecraft Bedrock Preview`), supports official Gaming Services `AddPackageAsync` + COM `IApplicationActivationManager` activation, and keeps schema v3 migrations backed up via `VACUUM INTO`.
+- **One-Click Play & Resumable Downloads:** Clicking **Play** automatically downloads/installs missing packages inline with live progress and cancellable task tracking, isolated per-channel/per-format `com.mojang` sync keys, and `keep_downloaded_packages` honored for both `.appx` and `.msixvc`.
+- **Clean Java-Styled UI:** Rebuilt Bedrock views matching CookieLauncher's Java Edition design tokens (`#120f0d`/`#1b1714`/`#27211c`/`#332b24` + Cookie Amber `#f59e0b`), toggle pill filters (`Releases | Previews | Betas | Installed`), accessible toggle switches, single-line version numbers (removed UUIDs, `GDK`/`UWP`/`Remote`/`Size unknown` clutter, and redundant Settings notes), plus a live **Bedrock Edition** preview screenshot.
+
+### Java Edition — Auth & Performance Fixes
+
+- **Modrinth Auth:** Disabled and cleanly decoupled the Modrinth Account login flow (`mr_auth`, related UI/settings) from Minecraft authentication (Microsoft OAuth + Offline profiles).
+- **Backend & Launch Performance:** WebView2 low-memory mode & RAM trimming on minimize/unfocus (`apps/app/src/performance.rs`), automatic G1GC / `UseCompactObjectHeaders` JVM flag tuning (Java 17+/25+), and reduced runtime overhead across `packages/app-lib`.
+- **Frontend Performance:** On-demand live log streaming and lower background listener, skin preview, terminal, and WebView2 memory overhead across `apps/app-frontend` and `packages/ui`.
+- **Version bumped** to `1.3.0` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`).
 
 ## What's New in v1.2
 

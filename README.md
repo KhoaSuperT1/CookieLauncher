@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Dual-Mode Minecraft launcher (Java + Bedrock Edition) forked from Modrinth App — with dual Microsoft Premium + Offline Java auth, pure Rust Bedrock UWP management, and smoother 8 GB RAM performance**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.2"><img src="https://img.shields.io/badge/Release-v1.2-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.2" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3"><img src="https://img.shields.io/badge/Release-v1.3-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.3" /></a>
   <img src="https://img.shields.io/badge/Rust-1.95-DEA584?style=for-the-badge&logo=rust&logoColor=black" alt="Rust 1.95" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3" />
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.2">Download v1.2</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3">Download v1.3</a>
   ·
   <a href="CHANGELOG.md">Changelog vs Modrinth App</a>
   ·
@@ -50,16 +50,20 @@
   <img src="apps/app/assets/discover-preview.png" alt="CookieLauncher Discover Mods" width="100%" />
 </p>
 
+<p align="center">
+  <img src="apps/app/assets/bedrock-preview.png" alt="CookieLauncher Bedrock Edition" width="100%" />
+</p>
+
 ---
 
-## What's Different in v1.2
+## What's Different in v1.3
 
 See [`CHANGELOG.md`](CHANGELOG.md) for the complete comparison against upstream Modrinth App.
 
 | Area                    | Key Change                                                                                                                                                                               |
 | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Dual-Mode (Java + Bedrock)** | Unified Edition Selector (`/`) separating **Java Edition** (`/java/*`, lazy-initialized) and **Bedrock Edition** (`/bedrock/*`, pure Rust `packages/bedrock-core` + isolated `bedrock.db` SQLite WAL + WinRT `PackageManager` + WU SOAP streaming downloader with `<FileDigest>` SHA-1/SHA-256 & HTTP `Range` resume + `com.mojang` backup/restore + GDK `1.21.120+` detection guard). |
-| **Java Auth & Perf (v1.2)** | Disabled and decoupled Modrinth Account login (`mr_auth`) from Minecraft auth (Microsoft OAuth + Offline only); added WebView2 low-memory mode & RAM trimming when minimized/unfocused (`apps/app/src/performance.rs`), automatic G1GC / `UseCompactObjectHeaders` (Java 17+/25+), on-demand live log streaming, and lower background listener/preview/terminal overhead. |
+| **Dual-Mode (Java + Bedrock)** | Unified Edition Selector (`/`) separating **Java Edition** (`/java/*`, lazy-initialized) and **Bedrock Edition** (`/bedrock/*`, pure Rust `packages/bedrock-core` + isolated `bedrock.db` SQLite WAL v3, full **Release / Preview / Beta** ~536-version catalog, GDK `.msixvc` + UWP `.appx`, official Gaming Services `AddPackageAsync` + COM activation, 1-click Play, `com.mojang` backup/restore, and clean Java-styled UI). |
+| **Java Auth & Perf** | Disabled and decoupled Modrinth Account login (`mr_auth`) from Minecraft auth (Microsoft OAuth + Offline only); added WebView2 low-memory mode & RAM trimming (`apps/app/src/performance.rs`), automatic G1GC / `UseCompactObjectHeaders` (Java 17+/25+), on-demand live log streaming, and lower background listener/preview/terminal overhead. |
 | **Executable & Prompt** | Windows release binary named **`CookieLauncher.exe`** with a first-run prompt to create a Desktop shortcut icon (`CookieLauncher.lnk`). |
 | **Dual Auth**           | Keeps default **Minecraft Premium (Microsoft OAuth)** login intact and adds **Offline Profiles** (`3–16` chars, canonical UUID v3 `OfflinePlayer:<username>`, `--userType legacy`).      |
 | **Privacy Cleanup**     | Disables the `ads` plugin / secondary `ads-window`, Hosting promos, Modrinth+, Intercom, SurveyPopup, Sentry, Tally, and analytics (`installation_id` cleared). Tightened CSP allowlist. |
@@ -94,12 +98,12 @@ flowchart LR
 
 ## Quick Start (Pre-built Release)
 
-1. Download the Windows x64 release from [`v1.2`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.2) (or build locally from source below).
+1. Download **`CookieLauncher-v1.3-windows-x64.exe`** from [`v1.3`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3) (or build locally from source below).
 2. Ensure **WebView2 Runtime** is available (pre-installed on Windows 10/11).
 3. Launch **`CookieLauncher.exe`**. On first run, it will ask if you want to create a **CookieLauncher** shortcut icon on your Desktop.
 4. From the Edition Selector (`/`), choose:
    - **Java Edition (`/java/*`):** Sign in with **Minecraft Premium** (Microsoft OAuth) or add an **Offline profile** (`3–16` ASCII letters, numbers, or underscores — ideal for local/LAN `online-mode=false` servers), then create/play instances with Modrinth API v2 content. *(Modrinth Account login is disabled and decoupled from Minecraft auth.)*
-   - **Bedrock Edition (`/bedrock/*`, Windows):** Requires **Windows Developer Mode** enabled and an official **Microsoft Store / Minecraft Bedrock license**. Currently supports **UWP Release** packages up to `1.21.114.1`; newer GDK `.msixvc` (`1.21.120+`) packages are detected with a status guard (`GDK_FORMAT_PENDING`), and full GDK plus Beta/Preview channels are planned next.
+   - **Bedrock Edition (`/bedrock/*`, Windows):** Supports **Release**, **Preview** (`Microsoft.MinecraftWindowsBeta`), and legacy **Beta** builds across GDK `.msixvc` (`1.21.120+`, official Gaming Services) and UWP `.appx` (`<= 1.21.114.1`, Windows Developer Mode). Requires an official **Microsoft Store / Minecraft Bedrock license**.
 
 ---
 
@@ -137,8 +141,8 @@ cargo build --release -p theseus_gui
 
 ## Verification Summary
 
-- **Frontend (`v1.2`, `2026-12-25`):** `pnpm --filter @modrinth/app-frontend tsc:check && pnpm --filter @modrinth/app-frontend build` (`exit 0`, `4345` modules transformed). All Bedrock `@tauri-apps/*` imports are isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`.
-- **Rust Checks & Tests (`v1.2`, `2026-12-25`):** `cargo check -p bedrock-core --all-targets` (`0` warnings), `cargo clippy -p bedrock-core --all-targets` (`0` warnings), `cargo test -p bedrock-core` (`39 passed; 0 failed`), `cargo check -p theseus_gui` (`exit 0`, 1 pre-existing warning in `packages/app-lib/src/state/mr_auth.rs:112`), `cargo test -p theseus_gui --bin CookieLauncher` (`5 passed; 0 failed`), and `0` `.unwrap()` / `.expect()` / `panic!()` calls in `packages/bedrock-core/src`.
+- **Frontend (`v1.3`, `2026-12-26`):** `pnpm --filter @modrinth/app-frontend tsc:check && pnpm --filter @modrinth/app-frontend build` (`exit 0`, `4345` modules transformed). All Bedrock `@tauri-apps/*` imports are isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`.
+- **Rust Checks & Tests (`v1.3`, `2026-12-26`):** `cargo check -p bedrock-core --all-targets` (`0` warnings), `cargo clippy -p bedrock-core --all-targets` (`0` warnings), `cargo test -p bedrock-core` (`51 passed; 0 failed`), `cargo check -p theseus_gui` (`exit 0`, 1 pre-existing warning in `packages/app-lib/src/state/mr_auth.rs:112`), `cargo test -p theseus_gui --bin CookieLauncher` (`5 passed; 0 failed`), and `0` `.unwrap()` / `.expect()` / `panic!()` calls in `packages/bedrock-core/src`.
 - **Historical Isolated Runtime Smoke Test (`v1.1 / M7 build`, `2026-12-24`):**
 
 | Metric                                         | Measured Value (`v1.1 / M7`, `2026-12-24`)                                            |
