@@ -183,7 +183,7 @@ async function refreshAccounts() {
 
 async function refreshEquippedSkin() {
 	const request = ++skinRequest
-	if (!selectedAccount.value || selectedAccount.value.is_offline) {
+	if (!selectedAccount.value) {
 		equippedSkin.value = null
 		void updateHeadUrl(null)
 		return
@@ -267,15 +267,18 @@ const selectedAccount = computed(() =>
 )
 
 const avatarUrl = computed(() => {
-	if (selectedAccount.value?.is_offline) {
-		return STEVE_HEAD
-	}
 	if (equippedSkin.value?.texture_key) {
 		const cachedUrl = equippedHeadUrl.value
 		if (cachedUrl) {
 			return cachedUrl
 		}
+		if (selectedAccount.value?.is_offline) {
+			return STEVE_HEAD
+		}
 		return `https://mc-heads.net/avatar/${equippedSkin.value.texture_key}/128`
+	}
+	if (selectedAccount.value?.is_offline) {
+		return STEVE_HEAD
 	}
 	if (selectedAccount.value?.profile?.id) {
 		return `https://mc-heads.net/avatar/${selectedAccount.value.profile.id}/128`
@@ -324,9 +327,6 @@ const menuOptions = computed<ButtonMenuOption[]>(() => [
 ])
 
 function getAccountAvatarUrl(account: MinecraftCredential) {
-	if (account.is_offline) {
-		return STEVE_HEAD
-	}
 	if (
 		account.profile.id === selectedAccount.value?.profile?.id &&
 		equippedSkin.value?.texture_key
@@ -335,6 +335,9 @@ function getAccountAvatarUrl(account: MinecraftCredential) {
 		if (cachedUrl) {
 			return cachedUrl
 		}
+	}
+	if (account.is_offline) {
+		return STEVE_HEAD
 	}
 	return `https://mc-heads.net/avatar/${account.profile.id}/128`
 }

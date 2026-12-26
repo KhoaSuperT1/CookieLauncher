@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Dual-Mode Minecraft launcher (Java + Bedrock Edition) forked from Modrinth App — with dual Microsoft Premium + Offline Java auth, pure Rust Bedrock UWP management, and smoother 8 GB RAM performance**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.2"><img src="https://img.shields.io/badge/Release-v1.3.2-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.3.2" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.3"><img src="https://img.shields.io/badge/Release-v1.3.3-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.3.3" /></a>
   <img src="https://img.shields.io/badge/Rust-1.95-DEA584?style=for-the-badge&logo=rust&logoColor=black" alt="Rust 1.95" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3" />
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.2">Download v1.3.2</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.3">Download v1.3.3</a>
   ·
   <a href="CHANGELOG.md">Changelog vs Modrinth App</a>
   ·
@@ -60,12 +60,13 @@
 
 ---
 
-## What's Different in v1.3.2
+## What's Different in v1.3.3
 
 See [`CHANGELOG.md`](CHANGELOG.md) for the complete comparison against upstream Modrinth App.
 
 | Area                    | Key Change                                                                                                                                                                               |
 | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Offline Skin Hotfix** | Full offline account skin management (`offline_equipped_skins` SQLite table, bundled default + custom skin CRUD, Classic/Slim switching, 3D preview & sidebar head avatar, no `an online profile ... is not available` error) plus in-game offline skin rendering via an embedded localhost HTTP server and `TheseusAgent` authlib bytecode hooks (preserving SkinsRestorer textures on multiplayer servers). |
 | **Dual-Mode (Java + Bedrock)** | Unified Edition Selector (`/`) separating **Java Edition** (`/java/*`, lazy-initialized) and **Bedrock Edition** (`/bedrock/*`, pure Rust `packages/bedrock-core` + isolated `bedrock.db` SQLite WAL v3, full **Release / Preview / Beta** ~536-version catalog, GDK `.msixvc` + UWP `.appx`, official Gaming Services `AddPackageAsync` + COM activation, 1-click Play, `com.mojang` backup/restore, and clean Java-styled UI). |
 | **Java Auth & Perf** | Disabled and decoupled Modrinth Account login (`mr_auth`) from Minecraft auth (Microsoft OAuth + Offline only); added WebView2 low-memory mode & RAM trimming (`apps/app/src/performance.rs`), automatic G1GC / `UseCompactObjectHeaders` (Java 17+/25+), on-demand live log streaming, and lower background listener/preview/terminal overhead. |
 | **Executable & Prompt** | Windows release binary named **`CookieLauncher.exe`** with a first-run prompt to create a Desktop shortcut icon (`CookieLauncher.lnk`). |
@@ -102,7 +103,7 @@ flowchart LR
 
 ## Quick Start (Pre-built Release)
 
-1. Download **`CookieLauncher-v1.3.2-windows-x64.exe`** from [`v1.3.2`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.2) (or build locally from source below).
+1. Download **`CookieLauncher-v1.3.3-windows-x64.exe`** from [`v1.3.3`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.3) (or build locally from source below).
 2. Ensure **WebView2 Runtime** is available (pre-installed on Windows 10/11).
 3. Launch **`CookieLauncher.exe`**. On first run, it will ask if you want to create a **CookieLauncher** shortcut icon on your Desktop.
 4. From the Edition Selector (`/`), choose:
@@ -145,8 +146,10 @@ cargo build --release -p theseus_gui
 
 ## Verification Summary
 
-- **Frontend (`v1.3.2`, `2026-12-26`):** `pnpm --filter @modrinth/app-frontend tsc:check && pnpm --filter @modrinth/app-frontend build` (`exit 0`, `4345` modules transformed, `22.06s`). All Bedrock `@tauri-apps/*` imports are isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`.
-- **Rust Build (`v1.3.2`, `2026-12-26`):** `cargo build --profile release-with-thin-lto -p theseus_gui -j 2` (`exit 0`, `14m 56s`; 2 pre-existing warnings in `packages/app-lib/src/state/mr_auth.rs:112` and `apps/app/src/api/logs.rs:16`). No Rust source changed since `v1.3` (only `apps/app/Cargo.toml` version bump); previous `v1.3` checks (`cargo check -p bedrock-core --all-targets`, `cargo clippy -p bedrock-core --all-targets`, `cargo test -p bedrock-core` `51 passed; 0 failed`, `cargo test -p theseus_gui --bin CookieLauncher` `5 passed; 0 failed`) remain the latest Rust test baseline.
+- **Java Agent (`v1.3.3`, `2026-12-26`):** `cd packages/app-lib/java; .\gradlew.bat spotlessCheck test build --no-daemon` (`exit 0`, `BUILD SUCCESSFUL in 21s`; `OfflineSkinAgentTest` `3/3` passed: domain whitelist, legacy Authlib, modern Authlib 6 & Authlib 7 record-style mocks including SkinsRestorer preservation).
+- **Rust Tests & Clippy (`v1.3.3`, `2026-12-26`):** `$env:SQLX_OFFLINE="true"; cargo test -p theseus --lib -j 2 -- minecraft_skins offline_skin_server` (`exit 0`, `9 passed; 0 failed`), `cargo clippy -p theseus -p theseus_gui --all-targets -j 2` (`exit 0`, 0 warnings in modified/added files; pre-existing warnings remain in `mr_auth.rs`, `move_app_directory.rs`, `filesystem.rs`, `verified_files.rs`, `migration.rs`, `runtime_cache.rs`, `performance.rs`), and `rustfmt --edition 2024 --check` (`exit 0` on all 4 modified/added Rust files; pre-existing `cargo fmt --all -- --check` diffs remain in `bedrock-core`).
+- **Frontend (`v1.3.3`, `2026-12-26`):** `pnpm --filter @modrinth/app-frontend tsc:check && pnpm --filter @modrinth/app-frontend build` (`exit 0`, `4345` modules transformed, `built in 40.23s`). All Bedrock `@tauri-apps/*` imports are isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`.
+- **Previous Release Binary Baseline (`v1.3.2`, `2026-12-26`):** `cargo build --profile release-with-thin-lto -p theseus_gui -j 2` (`exit 0`, `14m 56s`); `v1.3.3` release binary build has not been re-run locally yet.
 - **Historical Isolated Runtime Smoke Test (`v1.1 / M7 build`, `2026-12-24`):**
 
 | Metric                                         | Measured Value (`v1.1 / M7`, `2026-12-24`)                                            |
@@ -158,7 +161,7 @@ cargo build --release -p theseus_gui
 | SQLite (`app.db` under `THESEUS_CONFIG_DIR`)   | `journal_mode=wal`, `is_offline` column, `mc_memory_max=2560`, `installation_id=None` |
 | Startup log (`session_20261224_064209.log`)    | `Loading CookieLauncher!`, `0` panics, `0` `ads-window`, `0` updater checks           |
 
-> **Honest note:** All `v1.3.2` build checks and the `v1.3` Rust test baseline pass. Live interactive Windows GUI testing for `v1.3.2` (switching real Microsoft Store UWP/GDK packages, live download/resume, and launching `minecraft.windows.exe` / a live Java `online-mode=false` server) is still pending.
+> **Honest note:** All `v1.3.3` automated checks (Java agent Gradle spotless/test/build, Rust unit tests + clippy + rustfmt on touched files, and frontend typecheck/build) pass. Live interactive end-to-end testing in the compiled `CookieLauncher.exe` GUI and inside a running Minecraft client (singleplayer & multiplayer with SkinsRestorer) is still pending.
 
 ---
 

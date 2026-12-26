@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use futures::{Stream, StreamExt, stream};
-use sqlx::SqlitePool;
+use sqlx::{Row, SqlitePool};
 use uuid::{Uuid, fmt::Hyphenated};
 
 use super::MinecraftSkinVariant;
@@ -277,6 +277,71 @@ impl CustomMinecraftSkin {
         }
 
         transaction.commit().await?;
+
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfflineEquippedSkin {
+    pub texture_key: String,
+    pub variant: MinecraftSkinVariant,
+}
+
+impl OfflineEquippedSkin {
+    pub async fn get(
+        minecraft_user_id: Uuid,
+        db: &SqlitePool,
+    ) -> crate::Result<Option<Self>> {
+        let user_id = minecraft_user_id.hyphenated().to_string();
+        let row = sqlx::query(
+            "SELECT texture_key, variant FROM offline_equipped_skins WHERE minecraft_user_uuid = ?",
+        )
+        .bind(user_id)
+        .fetch_optional(db)
+        .await?;
+
+        match row {
+            Some(row) => Ok(Some(Self {
+                texture_key: row.try_get("texture_key")?,
+                variant: row.try_get("variant")?,
+            })),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn set(
+        minecraft_user_id: Uuid,
+        texture_key: &str,
+        variant: MinecraftSkinVariant,
+        db: &SqlitePool,
+    ) -> crate::Result<()> {
+        let user_id = minecraft_user_id.hyphenated().to_string();
+        sqlx::query(
+            "INSERT INTO offline_equipped_skins (minecraft_user_uuid, texture_key, variant) \
+            VALUES (?, ?, ?) \
+            ON CONFLICT(minecraft_user_uuid) DO UPDATE SET texture_key = excluded.texture_key, variant = excluded.variant",
+        )
+        .bind(user_id)
+        .bind(texture_key)
+        .bind(variant)
+        .execute(db)
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn clear(
+        minecraft_user_id: Uuid,
+        db: &SqlitePool,
+    ) -> crate::Result<()> {
+        let user_id = minecraft_user_id.hyphenated().to_string();
+        sqlx::query(
+            "DELETE FROM offline_equipped_skins WHERE minecraft_user_uuid = ?",
+        )
+        .bind(user_id)
+        .execute(db)
+        .await?;
 
         Ok(())
     }

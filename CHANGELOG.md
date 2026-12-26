@@ -1,6 +1,12 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.3.2`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.3.3`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.3.3
+
+- **Offline Account Skin Management Hotfix:** Fixed `Failed to apply pending Minecraft skin change: an online profile for <user> is not available` by adding local SQLite equipped-skin tracking (`offline_equipped_skins`), loading bundled default skins + saved custom skins for offline profiles, saving/editing/deleting/reordering/switching Classic & Slim arm styles completely offline without queuing Mojang API calls, unlocking the Skins page when offline, and rendering the equipped offline skin head in the sidebar account card.
+- **In-Game Offline Skin Rendering:** Added an embedded localhost skin texture HTTP server (`127.0.0.1:<port>/textures/<sha256>.png`) and `TheseusAgent` authlib bytecode hooks (`OfflineSkinHelper` + `AuthlibOfflineSkinTransformer`) supporting legacy Authlib, Authlib 6, and Authlib 7 record-style `GameProfile` (MC 1.7–1.21.11+) while preserving server-provided SkinsRestorer textures on multiplayer servers.
+- **Version bumped** to `1.3.3` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`).
 
 ## What's New in v1.3.2
 

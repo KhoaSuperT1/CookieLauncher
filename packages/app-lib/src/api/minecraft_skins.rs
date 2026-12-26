@@ -67,7 +67,8 @@ use crate::{
     state::{
         MinecraftCharacterExpressionState, MinecraftProfile,
         minecraft_skins::{
-            CustomMinecraftSkin, CustomMinecraftSkinInsertPosition, mojang_api,
+            CustomMinecraftSkin, CustomMinecraftSkinInsertPosition,
+            OfflineEquippedSkin, mojang_api,
         },
     },
 };
@@ -335,7 +336,11 @@ pub async fn get_available_skins() -> crate::Result<Vec<Skin>> {
     };
 
     if selected_credentials.is_offline {
-        return Ok(Vec::new());
+        return get_available_offline_skins(
+            selected_credentials.offline_profile.id,
+            &state.pool,
+        )
+        .await;
     }
 
     let online_profile = selected_credentials.online_profile_fresh().await;
@@ -569,14 +574,24 @@ pub async fn add_and_equip_custom_skin(
     )
     .await?;
 
-    set_pending_skin_change(PendingSkinChange::AddAndEquipCustom {
-        selected_credentials,
-        texture_blob: Bytes::clone(&texture_blob),
-        variant,
-        cape_id,
-        local_texture_key: Arc::clone(&local_texture_key),
-    })
-    .await;
+    if selected_credentials.is_offline {
+        OfflineEquippedSkin::set(
+            selected_credentials.offline_profile.id,
+            &local_texture_key,
+            variant,
+            &state.pool,
+        )
+        .await?;
+    } else {
+        set_pending_skin_change(PendingSkinChange::AddAndEquipCustom {
+            selected_credentials,
+            texture_blob: Bytes::clone(&texture_blob),
+            variant,
+            cape_id,
+            local_texture_key: Arc::clone(&local_texture_key),
+        })
+        .await;
+    }
 
     Ok(Skin {
         texture_key: local_texture_key,
@@ -711,6 +726,17 @@ pub async fn equip_skin(skin: Skin) -> crate::Result<()> {
     let selected_credentials = Credentials::get_default_credential(&state.pool)
         .await?
         .ok_or(ErrorKind::NotLoggedIn)?;
+
+    if selected_credentials.is_offline {
+        OfflineEquippedSkin::set(
+            selected_credentials.offline_profile.id,
+            &skin.texture_key,
+            skin.variant,
+            &state.pool,
+        )
+        .await?;
+        return Ok(());
+    }
 
     set_pending_skin_change(PendingSkinChange::Equip {
         selected_credentials,
@@ -866,6 +892,16 @@ pub async fn remove_custom_skin(skin: Skin) -> crate::Result<()> {
     .remove(selected_credentials.offline_profile.id, &state.pool)
     .await?;
 
+    if selected_credentials.is_offline {
+        let profile_id = selected_credentials.offline_profile.id;
+        if let Some(equipped) =
+            OfflineEquippedSkin::get(profile_id, &state.pool).await?
+            && equipped.texture_key == skin.texture_key.as_ref()
+        {
+            OfflineEquippedSkin::clear(profile_id, &state.pool).await?;
+        }
+    }
+
     cancel_pending_skin_change_for_skin(
         selected_credentials.offline_profile.id,
         &skin,
@@ -971,6 +1007,22 @@ pub async fn save_custom_skin(
         .await?;
     }
 
+    if selected_credentials.is_offline {
+        let profile_id = selected_credentials.offline_profile.id;
+        if let Some(equipped) =
+            OfflineEquippedSkin::get(profile_id, &state.pool).await?
+            && equipped.texture_key == old_texture_key.as_ref()
+        {
+            OfflineEquippedSkin::set(
+                profile_id,
+                &texture_key,
+                variant,
+                &state.pool,
+            )
+            .await?;
+        }
+    }
+
     skin.texture_key = texture_key;
     skin.variant = variant;
     skin.cape_id = cape_id;
@@ -993,6 +1045,15 @@ pub async fn unequip_skin() -> crate::Result<()> {
     let selected_credentials = Credentials::get_default_credential(&state.pool)
         .await?
         .ok_or(ErrorKind::NotLoggedIn)?;
+
+    if selected_credentials.is_offline {
+        OfflineEquippedSkin::clear(
+            selected_credentials.offline_profile.id,
+            &state.pool,
+        )
+        .await?;
+        return Ok(());
+    }
 
     set_pending_skin_change(PendingSkinChange::Unequip {
         selected_credentials,
@@ -1213,6 +1274,16 @@ async fn execute_pending_skin_change(
             cape_id,
             local_texture_key,
         } => {
+            if selected_credentials.is_offline {
+                let state = State::get().await?;
+                return OfflineEquippedSkin::set(
+                    selected_credentials.offline_profile.id,
+                    local_texture_key,
+                    *variant,
+                    &state.pool,
+                )
+                .await;
+            }
             add_and_equip_custom_skin_now(
                 selected_credentials,
                 Bytes::clone(texture_blob),
@@ -1225,10 +1296,32 @@ async fn execute_pending_skin_change(
         PendingSkinChange::Equip {
             selected_credentials,
             skin,
-        } => equip_skin_now(selected_credentials, skin).await,
+        } => {
+            if selected_credentials.is_offline {
+                let state = State::get().await?;
+                return OfflineEquippedSkin::set(
+                    selected_credentials.offline_profile.id,
+                    &skin.texture_key,
+                    skin.variant,
+                    &state.pool,
+                )
+                .await;
+            }
+            equip_skin_now(selected_credentials, skin).await
+        }
         PendingSkinChange::Unequip {
             selected_credentials,
-        } => unequip_skin_now(selected_credentials).await,
+        } => {
+            if selected_credentials.is_offline {
+                let state = State::get().await?;
+                return OfflineEquippedSkin::clear(
+                    selected_credentials.offline_profile.id,
+                    &state.pool,
+                )
+                .await;
+            }
+            unequip_skin_now(selected_credentials).await
+        }
     }
 }
 
@@ -1431,4 +1524,299 @@ async fn sync_cape(
     }
 
     Ok(())
+}
+
+pub struct ResolvedOfflineSkin {
+    pub texture_key: String,
+    pub png_bytes: Vec<u8>,
+    pub variant: MinecraftSkinVariant,
+}
+
+async fn get_available_offline_skins(
+    profile_id: Uuid,
+    pool: &sqlx::SqlitePool,
+) -> crate::Result<Vec<Skin>> {
+    let fallback_default_skin = get_fallback_default_skin()?;
+    let equipped = OfflineEquippedSkin::get(profile_id, pool).await?;
+    let current_skin_texture_key = equipped.as_ref().map_or_else(
+        || Arc::clone(&fallback_default_skin.texture_key),
+        |skin| Arc::from(skin.texture_key.as_str()),
+    );
+    let current_skin_variant = equipped
+        .as_ref()
+        .map_or(fallback_default_skin.variant, |skin| skin.variant);
+
+    let mut found_equipped_skin = false;
+    let mut available_skins = Vec::new();
+
+    for custom_skin in CustomMinecraftSkin::get_all(profile_id, pool)
+        .await?
+        .collect::<Vec<_>>()
+        .await
+    {
+        if is_bundled_skin(&custom_skin.texture_key, custom_skin.variant) {
+            continue;
+        }
+
+        let is_equipped = !found_equipped_skin
+            && custom_skin.texture_key == current_skin_texture_key.as_ref()
+            && custom_skin.variant == current_skin_variant;
+        found_equipped_skin |= is_equipped;
+
+        let texture_blob = custom_skin.texture_blob(pool).await?;
+
+        available_skins.push(Skin {
+            name: None,
+            section: None,
+            variant: custom_skin.variant,
+            cape_id: None,
+            texture: png_util::blob_to_data_url(texture_blob)
+                .or_else(|| {
+                    png_util::blob_to_data_url(include_bytes!(
+                        "minecraft_skins/assets/default/MissingNo.png"
+                    ))
+                })
+                .unwrap(),
+            source: SkinSource::Custom,
+            is_equipped,
+            texture_key: custom_skin.texture_key.into(),
+        });
+    }
+
+    for default_skin in assets::DEFAULT_SKINS.iter() {
+        let is_equipped = !found_equipped_skin
+            && default_skin.texture_key == current_skin_texture_key
+            && default_skin.variant == current_skin_variant;
+        found_equipped_skin |= is_equipped;
+
+        available_skins.push(Skin {
+            texture_key: Arc::clone(&default_skin.texture_key),
+            name: default_skin.name.as_ref().cloned(),
+            section: default_skin.section.as_ref().cloned(),
+            variant: default_skin.variant,
+            cape_id: None,
+            texture: Arc::clone(&default_skin.texture),
+            source: SkinSource::Default,
+            is_equipped,
+        });
+    }
+
+    if !found_equipped_skin
+        && let Some(fallback_skin) = available_skins.iter_mut().find(|skin| {
+            matches!(skin.source, SkinSource::Default)
+                && skin.texture_key == fallback_default_skin.texture_key
+                && skin.variant == fallback_default_skin.variant
+        })
+    {
+        fallback_skin.is_equipped = true;
+    }
+
+    Ok(available_skins)
+}
+
+pub async fn get_equipped_offline_skin(
+    user_id: Uuid,
+    pool: &sqlx::SqlitePool,
+) -> crate::Result<Option<ResolvedOfflineSkin>> {
+    let Some(equipped) = OfflineEquippedSkin::get(user_id, pool).await? else {
+        return Ok(None);
+    };
+
+    if let Some(saved_skin) = CustomMinecraftSkin::get_by_texture(
+        user_id,
+        &equipped.texture_key,
+        pool,
+    )
+    .await?
+    {
+        let png_bytes = saved_skin.texture_blob(pool).await?;
+        return Ok(Some(ResolvedOfflineSkin {
+            texture_key: saved_skin.texture_key,
+            png_bytes,
+            variant: saved_skin.variant,
+        }));
+    }
+
+    let default_skin = assets::DEFAULT_SKINS
+        .iter()
+        .find(|skin| {
+            skin.texture_key.as_ref() == equipped.texture_key.as_str()
+                && skin.variant == equipped.variant
+        })
+        .or_else(|| {
+            assets::DEFAULT_SKINS.iter().find(|skin| {
+                skin.texture_key.as_ref() == equipped.texture_key.as_str()
+            })
+        });
+
+    let Some(default_skin) = default_skin else {
+        return Ok(None);
+    };
+
+    let png_bytes = png_util::url_to_data_stream(&default_skin.texture)
+        .await?
+        .try_fold(Vec::new(), |mut buf, chunk| async move {
+            buf.extend_from_slice(&chunk);
+            Ok(buf)
+        })
+        .await?;
+
+    Ok(Some(ResolvedOfflineSkin {
+        texture_key: equipped.texture_key,
+        png_bytes,
+        variant: equipped.variant,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    async fn setup_test_pool() -> (tempfile::TempDir, sqlx::SqlitePool) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("app.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        (dir, pool)
+    }
+
+    #[tokio::test]
+    async fn offline_equipped_skin_crud_and_resolution() -> crate::Result<()> {
+        let (_dir, pool) = setup_test_pool().await;
+        let offline = Credentials::new_offline("Cookieee")?;
+        offline.upsert(&pool).await?;
+        let user_id = offline.offline_profile.id;
+
+        assert_eq!(OfflineEquippedSkin::get(user_id, &pool).await?, None);
+        assert!(get_equipped_offline_skin(user_id, &pool).await?.is_none());
+
+        let initial_skins = get_available_offline_skins(user_id, &pool).await?;
+        let fallback = get_fallback_default_skin()?;
+        let equipped_initial: Vec<_> =
+            initial_skins.iter().filter(|s| s.is_equipped).collect();
+        assert_eq!(equipped_initial.len(), 1);
+        assert_eq!(equipped_initial[0].texture_key, fallback.texture_key);
+        assert_eq!(equipped_initial[0].variant, fallback.variant);
+
+        let alex = assets::DEFAULT_SKINS
+            .iter()
+            .find(|s| {
+                s.name.as_deref() == Some("Alex")
+                    && s.variant == MinecraftSkinVariant::Slim
+            })
+            .unwrap();
+        OfflineEquippedSkin::set(
+            user_id,
+            &alex.texture_key,
+            alex.variant,
+            &pool,
+        )
+        .await?;
+        let resolved_alex = get_equipped_offline_skin(user_id, &pool)
+            .await?
+            .expect("alex should resolve");
+        assert_eq!(resolved_alex.texture_key, alex.texture_key.as_ref());
+        assert_eq!(resolved_alex.variant, MinecraftSkinVariant::Slim);
+        assert!(png_util::is_png(&resolved_alex.png_bytes));
+
+        let custom_png =
+            include_bytes!("minecraft_skins/assets/test/notch.png");
+        let custom_key = local_skin_texture_key(custom_png);
+        CustomMinecraftSkin::add(
+            user_id,
+            &custom_key,
+            custom_png,
+            MinecraftSkinVariant::Classic,
+            None,
+            CustomMinecraftSkinInsertPosition::Top,
+            &pool,
+        )
+        .await?;
+        OfflineEquippedSkin::set(
+            user_id,
+            &custom_key,
+            MinecraftSkinVariant::Classic,
+            &pool,
+        )
+        .await?;
+
+        let with_custom = get_available_offline_skins(user_id, &pool).await?;
+        let equipped_custom: Vec<_> =
+            with_custom.iter().filter(|s| s.is_equipped).collect();
+        assert_eq!(equipped_custom.len(), 1);
+        assert_eq!(equipped_custom[0].texture_key, custom_key);
+        assert!(matches!(equipped_custom[0].source, SkinSource::Custom));
+
+        let resolved_custom = get_equipped_offline_skin(user_id, &pool)
+            .await?
+            .expect("custom skin should resolve");
+        assert_eq!(resolved_custom.png_bytes, custom_png);
+        assert_eq!(resolved_custom.variant, MinecraftSkinVariant::Classic);
+
+        let updated_png =
+            include_bytes!("minecraft_skins/assets/test/transparent.png");
+        let updated_key = local_skin_texture_key(updated_png);
+        CustomMinecraftSkin::add(
+            user_id,
+            &updated_key,
+            updated_png,
+            MinecraftSkinVariant::Slim,
+            None,
+            CustomMinecraftSkinInsertPosition::Top,
+            &pool,
+        )
+        .await?;
+        CustomMinecraftSkin {
+            texture_key: custom_key.to_string(),
+            variant: MinecraftSkinVariant::Classic,
+            cape_id: None,
+            display_order: 0,
+        }
+        .remove(user_id, &pool)
+        .await?;
+        OfflineEquippedSkin::set(
+            user_id,
+            &updated_key,
+            MinecraftSkinVariant::Slim,
+            &pool,
+        )
+        .await?;
+
+        let after_edit = get_available_offline_skins(user_id, &pool).await?;
+        let equipped_after_edit: Vec<_> =
+            after_edit.iter().filter(|s| s.is_equipped).collect();
+        assert_eq!(equipped_after_edit.len(), 1);
+        assert_eq!(equipped_after_edit[0].texture_key, updated_key);
+        assert_eq!(equipped_after_edit[0].variant, MinecraftSkinVariant::Slim);
+
+        CustomMinecraftSkin {
+            texture_key: updated_key.to_string(),
+            variant: MinecraftSkinVariant::Slim,
+            cape_id: None,
+            display_order: 0,
+        }
+        .remove(user_id, &pool)
+        .await?;
+
+        let after_orphan = get_available_offline_skins(user_id, &pool).await?;
+        let equipped_orphan: Vec<_> =
+            after_orphan.iter().filter(|s| s.is_equipped).collect();
+        assert_eq!(equipped_orphan.len(), 1);
+        assert_eq!(equipped_orphan[0].texture_key, fallback.texture_key);
+        assert_eq!(equipped_orphan[0].variant, fallback.variant);
+
+        OfflineEquippedSkin::clear(user_id, &pool).await?;
+        assert_eq!(OfflineEquippedSkin::get(user_id, &pool).await?, None);
+
+        Ok(())
+    }
 }

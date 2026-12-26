@@ -38,6 +38,7 @@ use tokio::process::Command;
 pub(crate) mod args;
 pub(crate) mod hooks;
 mod library;
+pub(crate) mod offline_skin_server;
 
 mod sandbox;
 
@@ -1336,6 +1337,48 @@ pub async fn launch_minecraft(
     tracing::info!(instance_id = %instance.id, sandboxed, "Resolved sandbox for launch");
 
     let profile = credentials.maybe_online_profile().await;
+    let offline_skin_props = if credentials.is_offline {
+        match crate::api::minecraft_skins::get_equipped_offline_skin(
+            profile.id,
+            &state.pool,
+        )
+        .await
+        {
+            Ok(Some(resolved)) => {
+                match offline_skin_server::register_skin(resolved.png_bytes)
+                    .await
+                {
+                    Ok(skin_url) => {
+                        let skin_model = match resolved.variant {
+                            crate::state::MinecraftSkinVariant::Slim => "slim",
+                            _ => "default",
+                        };
+                        Some((
+                            profile.id.hyphenated().to_string(),
+                            profile.name.clone(),
+                            skin_url,
+                            skin_model,
+                        ))
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "Failed to start offline skin server: {error}"
+                        );
+                        None
+                    }
+                }
+            }
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(
+                    "Failed to resolve equipped offline skin: {error}"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     let sandbox_session = sandbox::prepare_session(
         profile.id,
         credentials.access_token.clone(),
@@ -1448,6 +1491,22 @@ pub async fn launch_minecraft(
                     rpc_server
                         .call_method_2::<()>("set_system_property", key, value)
                         .await?;
+                }
+                if let Some((uuid, name, url, model)) = &offline_skin_props {
+                    for (key, value) in [
+                        ("cookielauncher.offlineSkin.uuid", uuid.as_str()),
+                        ("cookielauncher.offlineSkin.name", name.as_str()),
+                        ("cookielauncher.offlineSkin.url", url.as_str()),
+                        ("cookielauncher.offlineSkin.model", *model),
+                    ] {
+                        rpc_server
+                            .call_method_2::<()>(
+                                "set_system_property",
+                                key,
+                                value,
+                            )
+                            .await?;
+                    }
                 }
                 rpc_server.call_method::<()>("launch").await?;
                 Ok(())

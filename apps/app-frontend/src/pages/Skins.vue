@@ -355,9 +355,11 @@ const skinTexture = computedAsync(async () => {
 const capeTexture = computed(() => currentCape.value?.texture)
 const skinVariant = computed(() => selectedSkin.value?.variant)
 const skinNametag = computed(() => (appSettings.hideNametagSkinsPage ? undefined : username.value))
+const isOfflineAccount = computed(() => !!currentUser.value?.is_offline)
 const isSkinManagementReadOnly = computed(
 	() =>
 		!!currentUser.value &&
+		!isOfflineAccount.value &&
 		(offline.value || (authServerQuery.isError.value && !authServerQuery.isLoading.value)),
 )
 const hasPendingSkinChange = computed(
@@ -387,6 +389,12 @@ async function deleteSkin() {
 	try {
 		await remove_custom_skin(deletedSkin)
 		removeLocalSkin(deletedSkin)
+		if (isOfflineAccount.value && deletedSkin.is_equipped) {
+			await loadSkins()
+			if (selectedSkin.value) {
+				void minecraftAccounts.value?.setEquippedSkin(selectedSkin.value)
+			}
+		}
 	} catch (error) {
 		handleError(error as Error)
 	} finally {
@@ -777,7 +785,9 @@ async function applySelectedSkin() {
 	try {
 		await equip_skin(skinToApply)
 		setLocallyEquippedSkin(skinToApply)
-		schedulePendingSkinRefresh()
+		if (!isOfflineAccount.value) {
+			schedulePendingSkinRefresh()
+		}
 	} catch (error) {
 		if (isMinecraftSkinRateLimitError(error)) {
 			notifications.addNotification({
@@ -803,7 +813,7 @@ async function onSkinSaved(options: { applied: boolean; skin?: Skin; previousSki
 		await loadSkins()
 	}
 
-	if (options.applied) {
+	if (options.applied && !isOfflineAccount.value) {
 		schedulePendingSkinRefresh()
 	}
 }

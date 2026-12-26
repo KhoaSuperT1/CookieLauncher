@@ -1,5 +1,6 @@
 package com.modrinth.theseus.agent;
 
+import com.modrinth.theseus.agent.transformers.AuthlibOfflineSkinTransformer;
 import com.modrinth.theseus.agent.transformers.ClassTransformer;
 import com.modrinth.theseus.agent.transformers.MinecraftTransformer;
 import java.io.IOException;
@@ -49,6 +50,10 @@ public final class TheseusAgent {
 
         final Map<String, ClassTransformer> transformers = new HashMap<>();
         transformers.put("net/minecraft/client/Minecraft", new MinecraftTransformer());
+        final ClassTransformer authlibTransformer = new AuthlibOfflineSkinTransformer();
+        transformers.put("com/mojang/authlib/yggdrasil/YggdrasilMinecraftSessionService", authlibTransformer);
+        transformers.put("com/mojang/authlib/yggdrasil/TextureUrlChecker", authlibTransformer);
+        transformers.put("com/mojang/authlib/minecraft/MinecraftSessionService", authlibTransformer);
 
         instrumentation.addTransformer((loader, className, classBeingRedefined, protectionDomain, classData) -> {
             final ClassTransformer transformer = transformers.get(className);
