@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Dual-Mode Minecraft launcher (Java + Bedrock Edition) forked from Modrinth App — with dual Microsoft Premium + Offline Java auth, pure Rust Bedrock UWP management, and smoother 8 GB RAM performance**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3"><img src="https://img.shields.io/badge/Release-v1.3-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.3" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.2"><img src="https://img.shields.io/badge/Release-v1.3.2-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.3.2" /></a>
   <img src="https://img.shields.io/badge/Rust-1.95-DEA584?style=for-the-badge&logo=rust&logoColor=black" alt="Rust 1.95" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3" />
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3">Download v1.3</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.2">Download v1.3.2</a>
   ·
   <a href="CHANGELOG.md">Changelog vs Modrinth App</a>
   ·
@@ -43,6 +43,10 @@
 ## Previews
 
 <p align="center">
+  <img src="apps/app/assets/edition-selector-preview.png" alt="CookieLauncher Edition Selector" width="100%" />
+</p>
+
+<p align="center">
   <img src="apps/app/assets/welcome-preview.png" alt="CookieLauncher Welcome Screen" width="100%" />
 </p>
 
@@ -56,7 +60,7 @@
 
 ---
 
-## What's Different in v1.3
+## What's Different in v1.3.2
 
 See [`CHANGELOG.md`](CHANGELOG.md) for the complete comparison against upstream Modrinth App.
 
@@ -98,7 +102,7 @@ flowchart LR
 
 ## Quick Start (Pre-built Release)
 
-1. Download **`CookieLauncher-v1.3-windows-x64.exe`** from [`v1.3`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3) (or build locally from source below).
+1. Download **`CookieLauncher-v1.3.2-windows-x64.exe`** from [`v1.3.2`](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.2) (or build locally from source below).
 2. Ensure **WebView2 Runtime** is available (pre-installed on Windows 10/11).
 3. Launch **`CookieLauncher.exe`**. On first run, it will ask if you want to create a **CookieLauncher** shortcut icon on your Desktop.
 4. From the Edition Selector (`/`), choose:
@@ -141,8 +145,8 @@ cargo build --release -p theseus_gui
 
 ## Verification Summary
 
-- **Frontend (`v1.3`, `2026-12-26`):** `pnpm --filter @modrinth/app-frontend tsc:check && pnpm --filter @modrinth/app-frontend build` (`exit 0`, `4345` modules transformed). All Bedrock `@tauri-apps/*` imports are isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`.
-- **Rust Checks & Tests (`v1.3`, `2026-12-26`):** `cargo check -p bedrock-core --all-targets` (`0` warnings), `cargo clippy -p bedrock-core --all-targets` (`0` warnings), `cargo test -p bedrock-core` (`51 passed; 0 failed`), `cargo check -p theseus_gui` (`exit 0`, 1 pre-existing warning in `packages/app-lib/src/state/mr_auth.rs:112`), `cargo test -p theseus_gui --bin CookieLauncher` (`5 passed; 0 failed`), and `0` `.unwrap()` / `.expect()` / `panic!()` calls in `packages/bedrock-core/src`.
+- **Frontend (`v1.3.2`, `2026-12-26`):** `pnpm --filter @modrinth/app-frontend tsc:check && pnpm --filter @modrinth/app-frontend build` (`exit 0`, `4345` modules transformed, `22.06s`). All Bedrock `@tauri-apps/*` imports are isolated to `apps/app-frontend/src/platform/bedrock/ipc.ts`.
+- **Rust Build (`v1.3.2`, `2026-12-26`):** `cargo build --profile release-with-thin-lto -p theseus_gui -j 2` (`exit 0`, `14m 56s`; 2 pre-existing warnings in `packages/app-lib/src/state/mr_auth.rs:112` and `apps/app/src/api/logs.rs:16`). No Rust source changed since `v1.3` (only `apps/app/Cargo.toml` version bump); previous `v1.3` checks (`cargo check -p bedrock-core --all-targets`, `cargo clippy -p bedrock-core --all-targets`, `cargo test -p bedrock-core` `51 passed; 0 failed`, `cargo test -p theseus_gui --bin CookieLauncher` `5 passed; 0 failed`) remain the latest Rust test baseline.
 - **Historical Isolated Runtime Smoke Test (`v1.1 / M7 build`, `2026-12-24`):**
 
 | Metric                                         | Measured Value (`v1.1 / M7`, `2026-12-24`)                                            |
@@ -154,7 +158,7 @@ cargo build --release -p theseus_gui
 | SQLite (`app.db` under `THESEUS_CONFIG_DIR`)   | `journal_mode=wal`, `is_offline` column, `mc_memory_max=2560`, `installation_id=None` |
 | Startup log (`session_20261224_064209.log`)    | `Loading CookieLauncher!`, `0` panics, `0` `ads-window`, `0` updater checks           |
 
-> **Honest note:** All `v1.2` automated checks pass, and static QA audit confirmed `0 P0, 0 P1, 0 P2`. Live interactive Windows GUI testing for `v1.2` (switching real Microsoft Store UWP packages, live FE3 download/resume, and launching `minecraft.windows.exe` / a live Java `online-mode=false` server) is still pending.
+> **Honest note:** All `v1.3.2` build checks and the `v1.3` Rust test baseline pass. Live interactive Windows GUI testing for `v1.3.2` (switching real Microsoft Store UWP/GDK packages, live download/resume, and launching `minecraft.windows.exe` / a live Java `online-mode=false` server) is still pending.
 
 ---
 

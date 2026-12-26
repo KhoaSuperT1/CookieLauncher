@@ -1,6 +1,12 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.3`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.3.2`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.3.2
+
+- **Edition Selector (`/`) Redesign:** Aligned both **Java Edition** and **Bedrock Edition** cards to CookieLauncher's Cookie Espresso + Amber theme (removed green neon glow and outdated `Windows Release Only` / `Release Track` labels) with balanced single-line descriptions.
+- **Refreshed Previews:** Added `edition-selector-preview.png` under `## Previews` alongside the existing `welcome-preview.png`, `discover-preview.png`, and `bedrock-preview.png` screenshots.
+- **Version bumped** to `1.3.2` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`).
 
 ## What's New in v1.3
 
