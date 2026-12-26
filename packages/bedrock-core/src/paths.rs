@@ -183,11 +183,15 @@ pub fn validate_no_parent_traversal(raw: &str) -> Result<()> {
 }
 
 pub fn validate_custom_versions_dir(raw: &str) -> Result<()> {
+    validate_custom_dir_path(raw, "Custom versions directory")
+}
+
+pub fn validate_custom_dir_path(raw: &str, label: &str) -> Result<()> {
     validate_no_parent_traversal(raw)?;
 
     if raw.starts_with("\\\\.\\") || raw.starts_with("\\\\?\\") {
         return Err(BedrockError::InvalidPathOrTraversal(format!(
-            "Custom versions directory '{raw}' must not use a Windows device namespace prefix"
+            "{label} '{raw}' must not use a Windows device namespace prefix"
         )));
     }
 
@@ -201,7 +205,7 @@ pub fn validate_custom_versions_dir(raw: &str) -> Result<()> {
     };
     if !path.is_absolute() && !is_windows_drive_abs {
         return Err(BedrockError::InvalidPathOrTraversal(format!(
-            "Custom versions directory '{raw}' must be an absolute path"
+            "{label} '{raw}' must be an absolute path"
         )));
     }
 
@@ -220,18 +224,18 @@ pub fn validate_custom_versions_dir(raw: &str) -> Result<()> {
             .any(|ch| ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
         {
             return Err(BedrockError::InvalidPathOrTraversal(format!(
-                "Custom versions directory segment '{segment}' contains invalid characters"
+                "{label} segment '{segment}' contains invalid characters"
             )));
         }
         if segment.ends_with('.') || segment.ends_with(' ') {
             return Err(BedrockError::InvalidPathOrTraversal(format!(
-                "Custom versions directory segment '{segment}' must not end with a dot or space"
+                "{label} segment '{segment}' must not end with a dot or space"
             )));
         }
         let stem = segment.split('.').next().unwrap_or(segment);
         if RESERVED_WINDOWS_NAMES.contains(&stem.to_ascii_uppercase().as_str()) {
             return Err(BedrockError::InvalidPathOrTraversal(format!(
-                "Custom versions directory segment '{segment}' is a reserved Windows name"
+                "{label} segment '{segment}' is a reserved Windows name"
             )));
         }
     }

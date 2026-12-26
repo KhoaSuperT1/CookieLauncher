@@ -4,6 +4,7 @@ import {
 	CheckCircleIcon,
 	CpuIcon,
 	DatabaseIcon,
+	DownloadIcon,
 	ExternalIcon,
 	FolderArchiveIcon,
 	FolderIcon,
@@ -22,16 +23,22 @@ import {
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
+import { useGithubUpdater } from '@/features/updater/use-github-updater'
 import { bedrockPickDirectory } from '@/platform/bedrock/ipc'
 import {
 	type BedrockBackup,
+	type BedrockDirectoryKind,
+	type BedrockDirectoryMigrationPlan,
 	type BedrockErrorPayload,
 	formatBedrockError,
 	isBedrockErrorPayload,
 } from '@/platform/bedrock/types'
 import { useBedrockStore } from '@/stores/bedrockStore'
 
+import BedrockDirectoryMigrationModal from './BedrockDirectoryMigrationModal.vue'
+
 const store = useBedrockStore()
+const githubUpdater = useGithubUpdater()
 const route = useRoute()
 
 const activeTab = computed<'general' | 'backups' | 'system'>(() => {
@@ -50,12 +57,36 @@ const form = reactive({
 	max_concurrent_downloads: 2,
 	download_buffer_bytes: 131072,
 	keep_downloaded_packages: false,
-	custom_versions_dir: '',
 })
 
 const validationError = ref<string | null>(null)
 const savedNotice = ref(false)
-const pickingVersionsDir = ref(false)
+const pickingDirKind = ref<BedrockDirectoryKind | null>(null)
+
+const migrationModalOpen = ref(false)
+const migrationLoadingPlan = ref(false)
+const migrationPlan = ref<BedrockDirectoryMigrationPlan | null>(null)
+const migrationTargetPath = ref<string | null>(null)
+const migrationError = ref<BedrockErrorPayload | string | null>(null)
+const migrationNotice = ref<string | null>(null)
+const migrationWarning = ref<string | null>(null)
+const migrationPageError = ref<BedrockErrorPayload | string | null>(null)
+const migrationNoticeKind = ref<BedrockDirectoryKind | null>(null)
+let migrationPreviewGeneration = 0
+
+const versionsDirDisplay = computed(
+	() =>
+		store.settings.value?.custom_versions_dir ??
+		store.systemStatus.value?.default_versions_dir ??
+		'Default versions folder',
+)
+
+const backupsDirDisplay = computed(
+	() =>
+		store.settings.value?.custom_backups_dir ??
+		store.systemStatus.value?.default_backups_dir ??
+		'Default backups folder',
+)
 
 const backupLabel = ref('')
 const backupScope = ref('')
@@ -189,7 +220,16 @@ async function confirmRestore() {
 }
 
 function handleEscapeKey(event: KeyboardEvent) {
-	if (event.key === 'Escape' && restoreTarget.value) {
+	if (event.key !== 'Escape') {
+		return
+	}
+	if (migrationModalOpen.value) {
+		if (!store.migratingDirectory.value) {
+			cancelDirectoryMigration()
+		}
+		return
+	}
+	if (restoreTarget.value) {
 		closeRestoreModal()
 	}
 }
@@ -204,7 +244,6 @@ function syncFromStore() {
 	form.max_concurrent_downloads = current.max_concurrent_downloads
 	form.download_buffer_bytes = current.download_buffer_bytes
 	form.keep_downloaded_packages = current.keep_downloaded_packages
-	form.custom_versions_dir = current.custom_versions_dir ?? ''
 }
 
 function matchesSettings(target: {
@@ -213,17 +252,13 @@ function matchesSettings(target: {
 	max_concurrent_downloads: number
 	download_buffer_bytes: number
 	keep_downloaded_packages: boolean
-	custom_versions_dir: string | null
 }): boolean {
-	const trimmedDir = form.custom_versions_dir.trim()
-	const normalizedDir = trimmedDir.length > 0 ? trimmedDir : null
 	return (
 		form.auto_backup_before_switch === target.auto_backup_before_switch &&
 		Number(form.keep_backups_limit) === target.keep_backups_limit &&
 		Number(form.max_concurrent_downloads) === target.max_concurrent_downloads &&
 		Number(form.download_buffer_bytes) === target.download_buffer_bytes &&
-		form.keep_downloaded_packages === target.keep_downloaded_packages &&
-		normalizedDir === target.custom_versions_dir
+		form.keep_downloaded_packages === target.keep_downloaded_packages
 	)
 }
 
@@ -254,22 +289,99 @@ function resetForm() {
 	savedNotice.value = false
 }
 
-async function handleBrowseVersionsDir() {
-	if (pickingVersionsDir.value) {
+async function openDirectoryMigration(kind: BedrockDirectoryKind, targetPath: string | null) {
+	const generation = ++migrationPreviewGeneration
+	migrationNotice.value = null
+	migrationWarning.value = null
+	migrationPageError.value = null
+	migrationNoticeKind.value = kind
+	migrationError.value = null
+	migrationPlan.value = null
+	migrationTargetPath.value = targetPath
+	migrationModalOpen.value = true
+	migrationLoadingPlan.value = true
+
+	const outcome = await store.previewDirectoryMigration(kind, targetPath)
+	if (generation !== migrationPreviewGeneration) {
 		return
 	}
-	pickingVersionsDir.value = true
-	validationError.value = null
+	migrationLoadingPlan.value = false
+
+	if (outcome.plan) {
+		if (outcome.plan.same_directory) {
+			migrationModalOpen.value = false
+			migrationPlan.value = null
+			migrationTargetPath.value = null
+			migrationNotice.value = 'Selected folder is already the active directory.'
+			return
+		}
+		migrationPlan.value = outcome.plan
+	} else {
+		migrationError.value = outcome.error ?? 'Failed to preview directory migration.'
+	}
+}
+
+function cancelDirectoryMigration() {
+	if (store.migratingDirectory.value) {
+		return
+	}
+	migrationPreviewGeneration += 1
+	migrationModalOpen.value = false
+	migrationLoadingPlan.value = false
+	migrationPlan.value = null
+	migrationTargetPath.value = null
+	migrationError.value = null
+}
+
+async function confirmDirectoryMigration() {
+	const plan = migrationPlan.value
+	if (!plan || store.migratingDirectory.value) {
+		return
+	}
+	migrationError.value = null
+	const outcome = await store.migrateDirectory(plan.kind, migrationTargetPath.value)
+	if (outcome.result) {
+		const { moved_files, moved_bytes, cleanup_warning, kind } = outcome.result
+		migrationModalOpen.value = false
+		migrationPlan.value = null
+		migrationTargetPath.value = null
+		migrationNoticeKind.value = kind
+		if (moved_files > 0) {
+			const fileLabel = moved_files === 1 ? 'file' : 'files'
+			migrationNotice.value = `Moved ${moved_files} ${fileLabel} (${formatBytes(moved_bytes)}) to new directory.`
+		} else {
+			migrationNotice.value = 'Directory updated.'
+		}
+		migrationWarning.value = cleanup_warning ?? null
+	} else {
+		migrationError.value = outcome.error ?? 'Failed to move directory.'
+	}
+}
+
+async function handleBrowseDirectory(kind: BedrockDirectoryKind) {
+	if (pickingDirKind.value !== null || store.migratingDirectory.value) {
+		return
+	}
+	pickingDirKind.value = kind
+	migrationPageError.value = null
+	migrationNoticeKind.value = kind
+	const defaultPath =
+		kind === 'versions'
+			? (store.settings.value?.custom_versions_dir ??
+				store.systemStatus.value?.default_versions_dir ??
+				null)
+			: (store.settings.value?.custom_backups_dir ??
+				store.systemStatus.value?.default_backups_dir ??
+				null)
 	try {
-		const selected = await bedrockPickDirectory(form.custom_versions_dir.trim() || null)
+		const selected = await bedrockPickDirectory(defaultPath)
 		if (selected) {
-			form.custom_versions_dir = selected
-			savedNotice.value = false
+			await openDirectoryMigration(kind, selected)
 		}
 	} catch (err) {
-		validationError.value = formatBedrockError(err)
+		migrationPageError.value = isBedrockErrorPayload(err) ? err : formatBedrockError(err)
 	} finally {
-		pickingVersionsDir.value = false
+		pickingDirKind.value = null
 	}
 }
 
@@ -298,14 +410,12 @@ async function handleSave() {
 		return
 	}
 
-	const customDir = form.custom_versions_dir.trim()
 	const updated = await store.saveSettings({
 		auto_backup_before_switch: form.auto_backup_before_switch,
 		keep_backups_limit: backupsLimit,
 		max_concurrent_downloads: maxDownloads,
 		download_buffer_bytes: bufferBytes,
 		keep_downloaded_packages: form.keep_downloaded_packages,
-		custom_versions_dir: customDir.length > 0 ? customDir : null,
 	})
 
 	if (updated) {
@@ -363,6 +473,65 @@ onUnmounted(() => {
 				<span>{{ validationError }}</span>
 			</div>
 
+			<div
+				v-if="migrationNotice && migrationNoticeKind === 'versions'"
+				class="status-banner status-amber"
+				role="status"
+			>
+				<CheckCircleIcon class="status-icon icon-amber" aria-hidden="true" />
+				<span class="status-message-flex">{{ migrationNotice }}</span>
+				<button
+					type="button"
+					class="inline-dismiss"
+					aria-label="Dismiss directory notice"
+					@click="migrationNotice = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
+			<div
+				v-if="migrationWarning && migrationNoticeKind === 'versions'"
+				class="status-banner status-amber"
+				role="alert"
+			>
+				<TriangleAlertIcon class="status-icon icon-amber" aria-hidden="true" />
+				<span class="status-message-flex">{{ migrationWarning }}</span>
+				<button
+					type="button"
+					class="inline-dismiss"
+					aria-label="Dismiss directory warning"
+					@click="migrationWarning = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
+			<div
+				v-if="migrationPageError && migrationNoticeKind === 'versions'"
+				class="status-banner status-error"
+				role="alert"
+			>
+				<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
+				<div class="inline-error-copy status-message-flex">
+					<strong v-if="getErrorCode(migrationPageError)">{{
+						getErrorCode(migrationPageError)
+					}}</strong>
+					<span>{{ getErrorMessage(migrationPageError) }}</span>
+					<span v-if="getErrorHint(migrationPageError)" class="inline-error-hint">
+						{{ getErrorHint(migrationPageError) }}
+					</span>
+				</div>
+				<button
+					type="button"
+					class="inline-dismiss"
+					aria-label="Dismiss directory error"
+					@click="migrationPageError = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
 			<div v-if="!store.settings.value" class="bedrock-card empty-state">
 				<span>
 					{{ store.loading.value ? 'Loading settings...' : 'Settings unavailable.' }}
@@ -372,23 +541,61 @@ onUnmounted(() => {
 			<form v-else class="settings-stack" @submit.prevent="handleSave">
 				<section class="bedrock-card settings-card">
 					<div class="field-group">
-						<label for="setting-custom-dir" class="field-label">Custom versions directory</label>
+						<div class="field-label-row">
+							<label for="setting-custom-dir" class="field-label">Versions directory</label>
+							<span
+								class="bedrock-badge"
+								:class="
+									store.settings.value.custom_versions_dir != null
+										? 'bedrock-badge-amber'
+										: ''
+								"
+							>
+								{{ store.settings.value.custom_versions_dir != null ? 'Custom' : 'Default' }}
+							</span>
+						</div>
 						<div class="input-with-action">
 							<input
 								id="setting-custom-dir"
-								v-model="form.custom_versions_dir"
+								:value="versionsDirDisplay"
 								type="text"
-								class="bedrock-input mono-input"
-								placeholder="Default versions folder"
+								readonly
+								class="bedrock-input mono-input readonly-input"
 							/>
 							<button
 								type="button"
 								class="bedrock-btn"
-								:disabled="pickingVersionsDir || store.savingSettings.value"
-								@click="handleBrowseVersionsDir"
+								:disabled="
+									pickingDirKind !== null ||
+									store.migratingDirectory.value ||
+									store.savingSettings.value
+								"
+								@click="handleBrowseDirectory('versions')"
 							>
 								<FolderOpenIcon class="btn-icon" aria-hidden="true" />
-								<span>{{ pickingVersionsDir ? 'Opening...' : 'Browse...' }}</span>
+								<span>{{ pickingDirKind === 'versions' ? 'Opening...' : 'Browse...' }}</span>
+							</button>
+							<button
+								type="button"
+								class="bedrock-btn"
+								@click="store.openDataFolder('versions')"
+							>
+								<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+								<span>Open</span>
+							</button>
+							<button
+								v-if="store.settings.value.custom_versions_dir != null"
+								type="button"
+								class="bedrock-btn"
+								:disabled="
+									pickingDirKind !== null ||
+									store.migratingDirectory.value ||
+									store.savingSettings.value
+								"
+								@click="openDirectoryMigration('versions', null)"
+							>
+								<RotateCounterClockwiseIcon class="btn-icon" aria-hidden="true" />
+								<span>Reset</span>
 							</button>
 						</div>
 					</div>
@@ -491,7 +698,114 @@ onUnmounted(() => {
 				</div>
 			</div>
 
+			<div
+				v-if="migrationNotice && migrationNoticeKind === 'backups'"
+				class="status-banner status-amber"
+				role="status"
+			>
+				<CheckCircleIcon class="status-icon icon-amber" aria-hidden="true" />
+				<span class="status-message-flex">{{ migrationNotice }}</span>
+				<button
+					type="button"
+					class="inline-dismiss"
+					aria-label="Dismiss directory notice"
+					@click="migrationNotice = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
+			<div
+				v-if="migrationWarning && migrationNoticeKind === 'backups'"
+				class="status-banner status-amber"
+				role="alert"
+			>
+				<TriangleAlertIcon class="status-icon icon-amber" aria-hidden="true" />
+				<span class="status-message-flex">{{ migrationWarning }}</span>
+				<button
+					type="button"
+					class="inline-dismiss"
+					aria-label="Dismiss directory warning"
+					@click="migrationWarning = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
+			<div
+				v-if="migrationPageError && migrationNoticeKind === 'backups'"
+				class="status-banner status-error"
+				role="alert"
+			>
+				<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
+				<div class="inline-error-copy status-message-flex">
+					<strong v-if="getErrorCode(migrationPageError)">{{
+						getErrorCode(migrationPageError)
+					}}</strong>
+					<span>{{ getErrorMessage(migrationPageError) }}</span>
+					<span v-if="getErrorHint(migrationPageError)" class="inline-error-hint">
+						{{ getErrorHint(migrationPageError) }}
+					</span>
+				</div>
+				<button
+					type="button"
+					class="inline-dismiss"
+					aria-label="Dismiss directory error"
+					@click="migrationPageError = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
 			<section class="bedrock-card settings-card">
+				<div class="field-group">
+					<div class="field-label-row">
+						<label for="setting-backups-dir" class="field-label">Backups directory</label>
+						<span
+							class="bedrock-badge"
+							:class="
+								store.settings.value?.custom_backups_dir != null
+									? 'bedrock-badge-amber'
+									: ''
+							"
+						>
+							{{ store.settings.value?.custom_backups_dir != null ? 'Custom' : 'Default' }}
+						</span>
+					</div>
+					<div class="input-with-action">
+						<input
+							id="setting-backups-dir"
+							:value="backupsDirDisplay"
+							type="text"
+							readonly
+							class="bedrock-input mono-input readonly-input"
+						/>
+						<button
+							type="button"
+							class="bedrock-btn"
+							:disabled="
+								!store.settings.value ||
+								pickingDirKind !== null ||
+								store.migratingDirectory.value
+							"
+							@click="handleBrowseDirectory('backups')"
+						>
+							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+							<span>{{ pickingDirKind === 'backups' ? 'Opening...' : 'Browse...' }}</span>
+						</button>
+						<button
+							v-if="store.settings.value?.custom_backups_dir != null"
+							type="button"
+							class="bedrock-btn"
+							:disabled="pickingDirKind !== null || store.migratingDirectory.value"
+							@click="openDirectoryMigration('backups', null)"
+						>
+							<RotateCounterClockwiseIcon class="btn-icon" aria-hidden="true" />
+							<span>Reset</span>
+						</button>
+					</div>
+				</div>
+
 				<div class="quick-open-row">
 					<button type="button" class="bedrock-btn" @click="store.openDataFolder('root')">
 						<FolderOpenIcon class="btn-icon" aria-hidden="true" />
@@ -631,6 +945,20 @@ onUnmounted(() => {
 					<button
 						type="button"
 						class="bedrock-btn"
+						:disabled="githubUpdater.checking.value || githubUpdater.updating.value"
+						@click="githubUpdater.checkForUpdates({ manual: true })"
+					>
+						<RefreshCwIcon
+							v-if="githubUpdater.checking.value"
+							class="btn-icon bedrock-spin"
+							aria-hidden="true"
+						/>
+						<DownloadIcon v-else class="btn-icon" aria-hidden="true" />
+						<span>{{ githubUpdater.checking.value ? 'Checking...' : 'Check for Updates' }}</span>
+					</button>
+					<button
+						type="button"
+						class="bedrock-btn"
 						:disabled="store.refreshingStatus.value || store.loading.value"
 						@click="store.refreshSystemStatus()"
 					>
@@ -642,6 +970,32 @@ onUnmounted(() => {
 						<span>Refresh</span>
 					</button>
 				</div>
+			</div>
+
+			<div
+				v-if="githubUpdater.statusMessage.value && !githubUpdater.modalOpen.value"
+				class="status-banner"
+				:class="githubUpdater.error.value ? 'status-error' : 'status-amber'"
+				:role="githubUpdater.error.value ? 'alert' : 'status'"
+			>
+				<TriangleAlertIcon
+					v-if="githubUpdater.error.value"
+					class="status-icon icon-danger"
+					aria-hidden="true"
+				/>
+				<CheckCircleIcon v-else class="status-icon icon-amber" aria-hidden="true" />
+				<span class="status-message-flex">{{ githubUpdater.statusMessage.value }}</span>
+				<button
+					type="button"
+					class="inline-dismiss"
+					aria-label="Dismiss update status"
+					@click="
+						githubUpdater.statusMessage.value = null;
+						githubUpdater.error.value = null
+					"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
 			</div>
 
 			<div v-if="store.loading.value && !status" class="bedrock-card empty-state">
@@ -879,6 +1233,16 @@ onUnmounted(() => {
 				</div>
 			</div>
 		</div>
+		<BedrockDirectoryMigrationModal
+			:open="migrationModalOpen"
+			:plan="migrationPlan"
+			:loading-plan="migrationLoadingPlan"
+			:migrating="store.migratingDirectory.value"
+			:progress="store.migrationProgress.value"
+			:error="migrationError"
+			@confirm="confirmDirectoryMigration"
+			@cancel="cancelDirectoryMigration"
+		/>
 	</div>
 </template>
 
@@ -953,6 +1317,12 @@ onUnmounted(() => {
 	gap: 0.38rem;
 }
 
+.field-label-row {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
 .field-label {
 	font-size: 0.78rem;
 	font-weight: 600;
@@ -963,10 +1333,21 @@ onUnmounted(() => {
 	font-family: var(--font-mono, monospace);
 }
 
+.readonly-input {
+	color: var(--bedrock-text-secondary);
+	cursor: default;
+}
+
 .input-with-action {
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
+	flex-wrap: wrap;
+}
+
+.input-with-action .bedrock-input {
+	flex: 1;
+	min-width: 220px;
 }
 
 .toggle-row {

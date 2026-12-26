@@ -4,7 +4,7 @@ use crate::models::{
     MAX_DOWNLOAD_BUFFER_BYTES, MAX_KEEP_BACKUPS_LIMIT, MIN_CONCURRENT_DOWNLOADS,
     MIN_DOWNLOAD_BUFFER_BYTES, MIN_KEEP_BACKUPS_LIMIT,
 };
-use crate::paths::validate_custom_versions_dir;
+use crate::paths::validate_custom_dir_path;
 use chrono::Utc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -16,6 +16,7 @@ const KEY_MAX_CONCURRENT_DOWNLOADS: &str = "max_concurrent_downloads";
 const KEY_DOWNLOAD_BUFFER_BYTES: &str = "download_buffer_bytes";
 const KEY_KEEP_DOWNLOADED_PACKAGES: &str = "keep_downloaded_packages";
 const KEY_CUSTOM_VERSIONS_DIR: &str = "custom_versions_dir";
+const KEY_CUSTOM_BACKUPS_DIR: &str = "custom_backups_dir";
 const KEY_DEFAULT_INSTALLATION_ID: &str = "default_installation_id";
 
 pub async fn get_settings(pool: &SqlitePool) -> Result<BedrockSettings> {
@@ -48,7 +49,12 @@ pub async fn update_settings(
         current.keep_downloaded_packages = value;
     }
     if let Some(value) = patch.custom_versions_dir {
-        current.custom_versions_dir = normalize_custom_versions_dir(value)?;
+        current.custom_versions_dir =
+            normalize_custom_dir_path(value, "Custom versions directory")?;
+    }
+    if let Some(value) = patch.custom_backups_dir {
+        current.custom_backups_dir =
+            normalize_custom_dir_path(value, "Custom backups directory")?;
     }
     if let Some(value) = patch.default_installation_id {
         let normalized = normalize_optional_string(value);
@@ -112,6 +118,13 @@ pub async fn update_settings(
     .await?;
     upsert_setting(
         &mut tx,
+        KEY_CUSTOM_BACKUPS_DIR,
+        &current.custom_backups_dir,
+        &now,
+    )
+    .await?;
+    upsert_setting(
+        &mut tx,
         KEY_DEFAULT_INSTALLATION_ID,
         &current.default_installation_id,
         &now,
@@ -156,6 +169,9 @@ async fn load_settings(conn: &mut SqliteConnection) -> Result<BedrockSettings> {
             }
             KEY_CUSTOM_VERSIONS_DIR => {
                 settings.custom_versions_dir = parse_setting(&key, &raw_value)?;
+            }
+            KEY_CUSTOM_BACKUPS_DIR => {
+                settings.custom_backups_dir = parse_setting(&key, &raw_value)?;
             }
             KEY_DEFAULT_INSTALLATION_ID => {
                 settings.default_installation_id = parse_setting(&key, &raw_value)?;
@@ -206,11 +222,11 @@ fn normalize_optional_string(value: Option<String>) -> Option<String> {
     })
 }
 
-fn normalize_custom_versions_dir(value: Option<String>) -> Result<Option<String>> {
+fn normalize_custom_dir_path(value: Option<String>, label: &str) -> Result<Option<String>> {
     let Some(trimmed) = normalize_optional_string(value) else {
         return Ok(None);
     };
 
-    validate_custom_versions_dir(&trimmed)?;
+    validate_custom_dir_path(&trimmed, label)?;
     Ok(Some(trimmed))
 }

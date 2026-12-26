@@ -18,7 +18,9 @@ const TEMP_DIR_PREFIXES: &[&str] = &[
     ".deleting-",
     ".staging-",
     ".restoring-",
+    ".migrating-",
 ];
+const MIGRATING_DIR_PREFIXES: &[&str] = &[".migrating-"];
 const LIVE_PARENT_TEMP_PREFIXES: &[&str] = &[".staging-", ".restoring-"];
 const ROLLBACK_PREFIX: &str = ".rollback-";
 
@@ -131,10 +133,13 @@ impl BedrockDb {
             .await?;
 
         apply_migrations_and_seed(&pool, paths, current_version).await?;
-        let custom_versions_dir = crate::settings::get_settings(&pool)
-            .await
-            .ok()
-            .and_then(|s| s.custom_versions_dir)
+        let loaded_settings = crate::settings::get_settings(&pool).await.ok();
+        let custom_versions_dir = loaded_settings
+            .as_ref()
+            .and_then(|s| s.custom_versions_dir.clone())
+            .map(PathBuf::from);
+        let custom_backups_dir = loaded_settings
+            .and_then(|s| s.custom_backups_dir)
             .map(PathBuf::from);
         let live_com_mojang_parent = crate::mojang_data::default_uwp_com_mojang_dir()
             .ok()
@@ -144,6 +149,7 @@ impl BedrockDb {
             sweep_orphaned_temp_entries_with_extras(
                 &sweep_paths,
                 custom_versions_dir.as_deref(),
+                custom_backups_dir.as_deref(),
                 live_com_mojang_parent.as_deref(),
             );
         })
@@ -595,12 +601,13 @@ async fn apply_migrations_and_seed(
 
 #[cfg(test)]
 pub(crate) fn sweep_orphaned_temp_entries(paths: &BedrockPaths) {
-    sweep_orphaned_temp_entries_with_extras(paths, None, None);
+    sweep_orphaned_temp_entries_with_extras(paths, None, None, None);
 }
 
 pub(crate) fn sweep_orphaned_temp_entries_with_extras(
     paths: &BedrockPaths,
     custom_versions_dir: Option<&Path>,
+    custom_backups_dir: Option<&Path>,
     live_com_mojang_parent: Option<&Path>,
 ) {
     if crate::system::is_bedrock_running() {
@@ -638,13 +645,23 @@ pub(crate) fn sweep_orphaned_temp_entries_with_extras(
         }
     }
 
-    sweep_backup_zip_parts(&paths.com_mojang_backups_dir());
+    let default_backups_dir = paths.com_mojang_backups_dir();
+    sweep_temp_dir_entries(&default_backups_dir, MIGRATING_DIR_PREFIXES, None, true);
+    sweep_backup_zip_parts(&default_backups_dir);
 
     if let Some(custom_dir) = custom_versions_dir
         && crate::versions::normalize_path_for_compare(custom_dir)
             != crate::versions::normalize_path_for_compare(&default_versions_dir)
     {
         sweep_temp_dir_entries(custom_dir, TEMP_DIR_PREFIXES, None, false);
+    }
+
+    if let Some(custom_backups) = custom_backups_dir
+        && crate::versions::normalize_path_for_compare(custom_backups)
+            != crate::versions::normalize_path_for_compare(&default_backups_dir)
+    {
+        sweep_temp_dir_entries(custom_backups, MIGRATING_DIR_PREFIXES, None, true);
+        sweep_backup_zip_parts(custom_backups);
     }
 
     if let Some(live_parent) = live_com_mojang_parent {

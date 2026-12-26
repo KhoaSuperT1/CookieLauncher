@@ -4,6 +4,10 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 
 import type {
 	BedrockBackup,
+	BedrockDirectoryKind,
+	BedrockDirectoryMigrationPlan,
+	BedrockDirectoryMigrationProgressEvent,
+	BedrockDirectoryMigrationResult,
 	BedrockDownloadProgressEvent,
 	BedrockExtractProgressEvent,
 	BedrockInstallation,
@@ -23,6 +27,7 @@ export interface BedrockTaskEventHandlers {
 	onDownloadProgress: (payload: BedrockDownloadProgressEvent) => void
 	onExtractProgress: (payload: BedrockExtractProgressEvent) => void
 	onPackageProgress?: (payload: BedrockPackageProgressEvent) => void
+	onMigrationProgress?: (payload: BedrockDirectoryMigrationProgressEvent) => void
 	onTaskFinished: (payload: BedrockTaskFinishedEvent) => void
 }
 
@@ -113,6 +118,26 @@ export function bedrockOpenDataFolder(target: string): Promise<void> {
 	return invoke<void>('bedrock_open_data_folder', { target })
 }
 
+export function bedrockPreviewDirectoryMigration(
+	kind: BedrockDirectoryKind,
+	destinationDir: string | null,
+): Promise<BedrockDirectoryMigrationPlan> {
+	return invoke<BedrockDirectoryMigrationPlan>('bedrock_preview_directory_migration', {
+		kind,
+		destinationDir,
+	})
+}
+
+export function bedrockMigrateDirectory(
+	kind: BedrockDirectoryKind,
+	destinationDir: string | null,
+): Promise<BedrockDirectoryMigrationResult> {
+	return invoke<BedrockDirectoryMigrationResult>('bedrock_migrate_directory', {
+		kind,
+		destinationDir,
+	})
+}
+
 export async function bedrockPickDirectory(defaultPath?: string | null): Promise<string | null> {
 	const selected = await openDialog({
 		directory: true,
@@ -149,6 +174,17 @@ export async function bedrockSubscribeTaskEvents(
 				await listen<BedrockPackageProgressEvent>('bedrock://package-progress', (event) => {
 					onPackageProgress(event.payload)
 				}),
+			)
+		}
+		if (handlers.onMigrationProgress) {
+			const onMigrationProgress = handlers.onMigrationProgress
+			unlisteners.push(
+				await listen<BedrockDirectoryMigrationProgressEvent>(
+					'bedrock://migration-progress',
+					(event) => {
+						onMigrationProgress(event.payload)
+					},
+				),
 			)
 		}
 		unlisteners.push(

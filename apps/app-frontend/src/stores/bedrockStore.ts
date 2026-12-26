@@ -12,8 +12,10 @@ import {
 	bedrockListBackups,
 	bedrockListInstallations,
 	bedrockListVersions,
+	bedrockMigrateDirectory,
 	bedrockOpenDataFolder,
 	bedrockOpenDeveloperSettings,
+	bedrockPreviewDirectoryMigration,
 	bedrockRefreshVersionCatalog,
 	bedrockRemoveVersionFiles,
 	bedrockRestoreComMojangBackup,
@@ -25,6 +27,10 @@ import {
 	type BedrockActiveTaskState,
 	type BedrockBackup,
 	type BedrockChannel,
+	type BedrockDirectoryKind,
+	type BedrockDirectoryMigrationPlan,
+	type BedrockDirectoryMigrationProgressEvent,
+	type BedrockDirectoryMigrationResult,
 	type BedrockDownloadProgressEvent,
 	type BedrockErrorPayload,
 	type BedrockExtractProgressEvent,
@@ -104,6 +110,8 @@ const creatingBackup = ref(false)
 const restoringBackupId = ref<string | null>(null)
 const launchingInstallationId = ref<string | null>(null)
 const packageProgress = ref<BedrockPackageProgressEvent | null>(null)
+const migrationProgress = ref<BedrockDirectoryMigrationProgressEvent | null>(null)
+const migratingDirectory = ref(false)
 const lastLaunchResult = ref<BedrockLaunchResult | null>(null)
 const refreshingStatus = ref(false)
 const refreshingVersions = ref(false)
@@ -414,6 +422,9 @@ function attachTaskListeners(): void {
 		onDownloadProgress: upsertDownloadProgress,
 		onExtractProgress: upsertExtractProgress,
 		onPackageProgress: handlePackageProgress,
+		onMigrationProgress: (payload) => {
+			migrationProgress.value = payload
+		},
 		onTaskFinished: handleTaskFinished,
 	})
 		.then((unlisten) => {
@@ -736,6 +747,71 @@ async function openDataFolder(target: string): Promise<boolean> {
 	}
 }
 
+async function previewDirectoryMigration(
+	kind: BedrockDirectoryKind,
+	destinationDir: string | null,
+): Promise<{
+	plan: BedrockDirectoryMigrationPlan | null
+	error: BedrockErrorPayload | string | null
+}> {
+	try {
+		const plan = await bedrockPreviewDirectoryMigration(kind, destinationDir)
+		return { plan, error: null }
+	} catch (err) {
+		return { plan: null, error: toErrorValue(err) }
+	}
+}
+
+async function migrateDirectory(
+	kind: BedrockDirectoryKind,
+	destinationDir: string | null,
+): Promise<{
+	result: BedrockDirectoryMigrationResult | null
+	error: BedrockErrorPayload | string | null
+}> {
+	if (migratingDirectory.value) {
+		return { result: null, error: 'A directory migration is already in progress.' }
+	}
+	migratingDirectory.value = true
+	migrationProgress.value = null
+	try {
+		const result = await bedrockMigrateDirectory(kind, destinationDir)
+		settings.value = result.settings
+		const currentVersionsGeneration =
+			kind === 'versions' ? ++versionsGeneration : versionsGeneration
+		const currentBackupsGeneration =
+			kind === 'backups' ? ++backupsGeneration : backupsGeneration
+		const [statusResult, versionsResult, backupsResult] = await Promise.allSettled([
+			bedrockGetSystemStatus(),
+			kind === 'versions' ? bedrockListVersions() : Promise.resolve(null),
+			kind === 'backups' ? bedrockListBackups() : Promise.resolve(null),
+		])
+		if (statusResult.status === 'fulfilled') {
+			systemStatus.value = statusResult.value
+		}
+		if (
+			versionsResult.status === 'fulfilled' &&
+			versionsResult.value !== null &&
+			currentVersionsGeneration === versionsGeneration
+		) {
+			versions.value = versionsResult.value
+		}
+		if (
+			backupsResult.status === 'fulfilled' &&
+			backupsResult.value !== null &&
+			currentBackupsGeneration === backupsGeneration
+		) {
+			backups.value = backupsResult.value
+		}
+		return { result, error: null }
+	} catch (err) {
+		return { result: null, error: toErrorValue(err) }
+	} finally {
+		migrationProgress.value = null
+		migratingDirectory.value = false
+	}
+}
+
 async function loadAll(): Promise<void> {
 	const generation = ++loadGeneration
 	const currentVersionsGeneration = ++versionsGeneration
@@ -956,6 +1032,8 @@ export function useBedrockStore() {
 		restoringBackupId,
 		launchingInstallationId,
 		packageProgress,
+		migrationProgress,
+		migratingDirectory,
 		lastLaunchResult,
 		refreshingStatus,
 		refreshingVersions,
@@ -979,6 +1057,8 @@ export function useBedrockStore() {
 		createBackup,
 		restoreBackup,
 		openDataFolder,
+		previewDirectoryMigration,
+		migrateDirectory,
 		refreshSystemStatus,
 		openDeveloperSettings,
 		saveSettings,

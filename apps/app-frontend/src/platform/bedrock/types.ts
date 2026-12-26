@@ -54,6 +54,10 @@ export interface BedrockSystemStatus {
 	uwp_query_warning?: string | null
 	bedrock_running: boolean
 	data_root_path: string
+	default_versions_dir?: string
+	default_backups_dir?: string
+	versions_dir_path?: string
+	backups_dir_path?: string
 	free_disk_bytes: number
 	total_ram_bytes: number
 }
@@ -65,6 +69,7 @@ export interface BedrockSettings {
 	download_buffer_bytes: number
 	keep_downloaded_packages: boolean
 	custom_versions_dir: string | null
+	custom_backups_dir: string | null
 	default_installation_id: string | null
 }
 
@@ -75,7 +80,53 @@ export interface BedrockSettingsPatch {
 	download_buffer_bytes?: number
 	keep_downloaded_packages?: boolean
 	custom_versions_dir?: string | null
+	custom_backups_dir?: string | null
 	default_installation_id?: string | null
+}
+
+export type BedrockDirectoryKind = 'versions' | 'backups'
+
+export type BedrockMigrationStage =
+	| 'scanning'
+	| 'copying'
+	| 'verifying'
+	| 'updating_db'
+	| 'cleaning_up'
+	| 'completed'
+
+export interface BedrockDirectoryMigrationPlan {
+	kind: BedrockDirectoryKind
+	source_dir: string
+	target_dir: string
+	is_reset_to_default: boolean
+	same_directory: boolean
+	file_count: number
+	total_bytes: number
+	free_disk_bytes: number
+	has_sufficient_space: boolean
+	bedrock_running: boolean
+	has_active_tasks: boolean
+}
+
+export interface BedrockDirectoryMigrationProgressEvent {
+	kind: BedrockDirectoryKind
+	stage: BedrockMigrationStage
+	processed_files: number
+	total_files: number
+	copied_bytes: number
+	total_bytes: number
+	percent: number
+	current_file: string | null
+}
+
+export interface BedrockDirectoryMigrationResult {
+	kind: BedrockDirectoryKind
+	old_dir: string
+	new_dir: string
+	moved_files: number
+	moved_bytes: number
+	settings: BedrockSettings
+	cleanup_warning: string | null
 }
 
 export interface BedrockVersion {

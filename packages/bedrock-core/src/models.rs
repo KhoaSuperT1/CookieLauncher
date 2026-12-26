@@ -188,6 +188,14 @@ pub struct BedrockSystemStatus {
     pub installed_display_version: Option<String>,
     #[serde(default)]
     pub preview_package_installed: bool,
+    #[serde(default)]
+    pub default_versions_dir: String,
+    #[serde(default)]
+    pub default_backups_dir: String,
+    #[serde(default)]
+    pub versions_dir_path: String,
+    #[serde(default)]
+    pub backups_dir_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -198,6 +206,8 @@ pub struct BedrockSettings {
     pub download_buffer_bytes: u32,
     pub keep_downloaded_packages: bool,
     pub custom_versions_dir: Option<String>,
+    #[serde(default)]
+    pub custom_backups_dir: Option<String>,
     pub default_installation_id: Option<String>,
 }
 
@@ -210,6 +220,7 @@ impl Default for BedrockSettings {
             download_buffer_bytes: DEFAULT_DOWNLOAD_BUFFER_BYTES,
             keep_downloaded_packages: false,
             custom_versions_dir: None,
+            custom_backups_dir: None,
             default_installation_id: None,
         }
     }
@@ -233,6 +244,12 @@ pub struct BedrockSettingsPatch {
         deserialize_with = "deserialize_double_option"
     )]
     pub custom_versions_dir: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
+    pub custom_backups_dir: Option<Option<String>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -387,4 +404,60 @@ pub struct BedrockLaunchResult {
     pub package_full_name: String,
     pub launched: bool,
     pub backup_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BedrockDirectoryKind {
+    Versions,
+    Backups,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BedrockMigrationStage {
+    Scanning,
+    Copying,
+    Verifying,
+    UpdatingDb,
+    CleaningUp,
+    Completed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BedrockDirectoryMigrationPlan {
+    pub kind: BedrockDirectoryKind,
+    pub source_dir: String,
+    pub target_dir: String,
+    pub is_reset_to_default: bool,
+    pub same_directory: bool,
+    pub file_count: u64,
+    pub total_bytes: u64,
+    pub free_disk_bytes: u64,
+    pub has_sufficient_space: bool,
+    pub bedrock_running: bool,
+    pub has_active_tasks: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BedrockDirectoryMigrationProgressEvent {
+    pub kind: BedrockDirectoryKind,
+    pub stage: BedrockMigrationStage,
+    pub processed_files: u64,
+    pub total_files: u64,
+    pub copied_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: u8,
+    pub current_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BedrockDirectoryMigrationResult {
+    pub kind: BedrockDirectoryKind,
+    pub old_dir: String,
+    pub new_dir: String,
+    pub moved_files: u64,
+    pub moved_bytes: u64,
+    pub settings: BedrockSettings,
+    pub cleanup_warning: Option<String>,
 }

@@ -55,6 +55,8 @@ fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
         sys.total_memory()
     });
     let free_disk_bytes = find_free_disk_bytes(paths.root());
+    let default_versions_dir = paths.versions_dir().to_string_lossy().into_owned();
+    let default_backups_dir = paths.com_mojang_backups_dir().to_string_lossy().into_owned();
 
     BedrockSystemStatus {
         windows_version: os_info.windows_version,
@@ -72,6 +74,10 @@ fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
         installed_package_format: os_info.installed_package_format,
         installed_display_version: os_info.installed_display_version,
         preview_package_installed: os_info.preview_package_installed,
+        default_versions_dir: default_versions_dir.clone(),
+        default_backups_dir: default_backups_dir.clone(),
+        versions_dir_path: default_versions_dir,
+        backups_dir_path: default_backups_dir,
     }
 }
 

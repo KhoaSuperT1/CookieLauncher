@@ -93,6 +93,8 @@ import SharedInstanceModals from '@/features/library/shared-instances/SharedInst
 import { provideMinecraftAccounts } from '@/features/minecraft-accounts/context'
 import AppSettingsModal from '@/features/settings/app-settings-modal/index.vue'
 import { provideSettingsActions } from '@/features/settings/settings-actions'
+import GithubUpdateModal from '@/features/updater/GithubUpdateModal.vue'
+import { useGithubUpdater } from '@/features/updater/use-github-updater'
 import { check_reachable } from '@/helpers/auth.js'
 import { get_user, get_version } from '@/helpers/cache.js'
 import { gameSettingsQueryOptions } from '@/helpers/game-options'
@@ -137,6 +139,7 @@ import { AppNotificationManager } from './providers/app-notifications'
 import { AppPopupNotificationManager } from './providers/app-popup-notifications'
 
 debugStartup('App setup entered')
+const githubUpdater = useGithubUpdater()
 const appSettings = useAppSettings()
 const appTheme = useTheme()
 const router = useRouter()
@@ -520,6 +523,7 @@ async function setupShell() {
 
 	shellReady.value = true
 	debugStartup('Shell ready')
+	void githubUpdater.checkForUpdates()
 	await traceStartupStep('Render initialized shell', nextTick)
 
 	const stopResizeListener = await traceStartupStep('Register window resize listener', () =>
@@ -1299,6 +1303,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	/>
 	<PopupNotificationPanel :has-sidebar="sidebarVisible" />
 	<ErrorModal ref="errorModal" />
+	<GithubUpdateModal />
 	<MinecraftAuthErrorModal v-if="javaReady" ref="minecraftAuthErrorModal" />
 	<MinecraftRequiredModal v-if="javaReady" ref="minecraftRequiredModal" />
 	<ContentInstallModal

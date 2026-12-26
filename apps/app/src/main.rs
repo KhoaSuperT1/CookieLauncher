@@ -13,6 +13,7 @@ use theseus::prelude::*;
 
 mod api;
 mod bedrock_core;
+mod github_updater;
 mod performance;
 
 #[cfg(target_os = "windows")]
@@ -338,6 +339,8 @@ fn main() {
                 tracing::warn!("Failed to set window shadow: {e}");
             }
 
+            std::thread::spawn(github_updater::cleanup_stale_update_artifacts);
+
             Ok(())
         });
 
@@ -364,6 +367,7 @@ fn main() {
         .plugin(api::worlds::init())
         .manage(PendingUpdateData::default())
         .manage(RestartAfterPendingUpdate::default())
+        .manage(github_updater::GithubUpdaterManager::default())
         .invoke_handler(tauri::generate_handler![
             initialize_state,
             is_dev,
@@ -393,6 +397,13 @@ fn main() {
             bedrock_core::bedrock_create_com_mojang_backup,
             bedrock_core::bedrock_restore_com_mojang_backup,
             bedrock_core::bedrock_open_data_folder,
+            bedrock_core::bedrock_preview_directory_migration,
+            bedrock_core::bedrock_migrate_directory,
+            github_updater::github_check_for_update,
+            github_updater::github_skip_update_version,
+            github_updater::github_clear_skipped_update,
+            github_updater::github_download_and_install_update,
+            github_updater::github_cancel_update_download,
         ]);
 
     tracing::info!("Initializing app...");

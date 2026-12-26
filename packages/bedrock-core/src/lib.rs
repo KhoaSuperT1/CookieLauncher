@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod db;
+pub mod dir_migration;
 pub mod downloader;
 pub mod error;
 pub mod gdk_backend;
@@ -37,8 +38,10 @@ pub use mojang_data::{
     resolve_active_com_mojang_dir_for_channel,
 };
 pub use models::{
-    BedrockBackup, BedrockChannel, BedrockDownloadPhase, BedrockDownloadProgressEvent,
-    BedrockExtractProgressEvent, BedrockInstallation, BedrockLaunchResult, BedrockPackageFormat,
+    BedrockBackup, BedrockChannel, BedrockDirectoryKind, BedrockDirectoryMigrationPlan,
+    BedrockDirectoryMigrationProgressEvent, BedrockDirectoryMigrationResult,
+    BedrockDownloadPhase, BedrockDownloadProgressEvent, BedrockExtractProgressEvent,
+    BedrockInstallation, BedrockLaunchResult, BedrockMigrationStage, BedrockPackageFormat,
     BedrockPackageProgressEvent, BedrockPackageStage, BedrockSettings, BedrockSettingsPatch,
     BedrockSystemStatus, BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockTaskStatus,
     BedrockVersion, BedrockVersionStatus, CreateInstallationInput, UpdateInstallationInput,
@@ -89,7 +92,16 @@ impl BedrockState {
     }
 
     pub async fn get_system_status(&self) -> Result<BedrockSystemStatus> {
-        system::get_system_status(&self.paths).await
+        let mut status = system::get_system_status(&self.paths).await?;
+        if let Ok(settings) = self.get_settings().await {
+            if let Ok(versions_dir) = downloader::resolve_versions_root(&self.paths, &settings) {
+                status.versions_dir_path = versions_dir.to_string_lossy().into_owned();
+            }
+            if let Ok(backups_dir) = mojang_data::resolve_backups_root(&self.paths, &settings) {
+                status.backups_dir_path = backups_dir.to_string_lossy().into_owned();
+            }
+        }
+        Ok(status)
     }
 
     pub fn open_developer_settings(&self) -> Result<()> {
@@ -210,6 +222,23 @@ impl BedrockState {
     pub async fn open_data_folder(&self, target: String) -> Result<()> {
         mojang_data::open_data_folder(self.db.pool(), &self.paths, &target).await
     }
+
+    pub async fn preview_directory_migration(
+        &self,
+        kind: BedrockDirectoryKind,
+        destination_dir: Option<String>,
+    ) -> Result<BedrockDirectoryMigrationPlan> {
+        dir_migration::preview_directory_migration(self, kind, destination_dir).await
+    }
+
+    pub async fn migrate_directory(
+        &self,
+        kind: BedrockDirectoryKind,
+        destination_dir: Option<String>,
+        sink: Arc<dyn BedrockProgressSink>,
+    ) -> Result<BedrockDirectoryMigrationResult> {
+        dir_migration::migrate_directory(self, kind, destination_dir, sink).await
+    }
 }
 
 #[cfg(test)]
@@ -322,6 +351,7 @@ mod tests {
         assert_eq!(defaults.download_buffer_bytes, 131_072);
         assert!(!defaults.keep_downloaded_packages);
         assert!(defaults.custom_versions_dir.is_none());
+        assert!(defaults.custom_backups_dir.is_none());
         assert!(defaults.default_installation_id.is_none());
 
         let existing_installations = state.list_installations().await?;
@@ -335,6 +365,7 @@ mod tests {
                 download_buffer_bytes: Some(1024),
                 keep_downloaded_packages: Some(true),
                 custom_versions_dir: Some(Some("C:\\BedrockVersions".to_string())),
+                custom_backups_dir: Some(Some("C:\\BedrockBackups".to_string())),
                 default_installation_id: Some(Some(default_inst_id.clone())),
             })
             .await?;
@@ -347,6 +378,10 @@ mod tests {
         assert_eq!(
             updated.custom_versions_dir.as_deref(),
             Some("C:\\BedrockVersions")
+        );
+        assert_eq!(
+            updated.custom_backups_dir.as_deref(),
+            Some("C:\\BedrockBackups")
         );
         assert_eq!(
             updated.default_installation_id.as_deref(),
@@ -396,11 +431,23 @@ mod tests {
         assert_eq!(clamped_upper.download_buffer_bytes, 262_144);
 
         let cleared: BedrockSettingsPatch = serde_json::from_str(
-            r#"{"custom_versions_dir": null, "default_installation_id": null}"#,
+            r#"{"custom_versions_dir": null, "custom_backups_dir": null, "default_installation_id": null}"#,
         )?;
         let after_clear = state.update_settings(cleared).await?;
         assert!(after_clear.custom_versions_dir.is_none());
+        assert!(after_clear.custom_backups_dir.is_none());
         assert!(after_clear.default_installation_id.is_none());
+
+        let backups_traversal_err = state
+            .update_settings(BedrockSettingsPatch {
+                custom_backups_dir: Some(Some("..\\outside".to_string())),
+                ..Default::default()
+            })
+            .await;
+        assert!(matches!(
+            backups_traversal_err,
+            Err(BedrockError::InvalidPathOrTraversal(_))
+        ));
 
         let traversal_err = state
             .update_settings(BedrockSettingsPatch {
@@ -1377,6 +1424,12 @@ mod tests {
         assert_eq!(backups_path, state.paths.com_mojang_backups_dir());
         assert!(backups_create);
 
+        let (versions_path, versions_create) =
+            mojang_data::resolve_data_folder_target(state.db.pool(), &state.paths, "versions")
+                .await?;
+        assert_eq!(versions_path, state.paths.versions_dir());
+        assert!(versions_create);
+
         let (inst_path, inst_create) = mojang_data::resolve_data_folder_target(
             state.db.pool(),
             &state.paths,
@@ -1401,7 +1454,6 @@ mod tests {
         for invalid in [
             "",
             "downloads",
-            "versions",
             "installation:",
             "installation:../etc",
             "installation:a/b",
@@ -1826,7 +1878,7 @@ mod tests {
         std::fs::create_dir_all(live_parent.join(".rollback-live-keep"))?;
         std::fs::write(live_parent.join(".staging-file-keep"), b"keep")?;
 
-        db::sweep_orphaned_temp_entries_with_extras(&paths, Some(&custom_dir), Some(&live_parent));
+        db::sweep_orphaned_temp_entries_with_extras(&paths, Some(&custom_dir), None, Some(&live_parent));
 
         for prefix in [".extracting-c1", ".replacing-c2", ".deleting-c3", ".staging-c4", ".restoring-c5"] {
             assert!(!custom_dir.join(prefix).exists());
@@ -2176,6 +2228,10 @@ mod tests {
             installed_package_format: None,
             installed_display_version: None,
             preview_package_installed: false,
+            default_versions_dir: "C:\\Bedrock\\versions".to_string(),
+            default_backups_dir: "C:\\Bedrock\\backups\\com-mojang".to_string(),
+            versions_dir_path: "C:\\Bedrock\\versions".to_string(),
+            backups_dir_path: "C:\\Bedrock\\backups\\com-mojang".to_string(),
         };
         let without_warn = serde_json::to_value(&status)?;
         assert!(without_warn.get("uwp_query_warning").is_none());

@@ -1,6 +1,12 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.3.3`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.3.4`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.3.4
+
+- **Bedrock Safe Directory Migration (`General` & `Backups & Data`):** Picking a new folder or resetting to default for either **Versions directory** (`custom_versions_dir`) or **Backups directory** (`custom_backups_dir`) opens a confirmation modal showing old -> new path, file count, total size, and free space on the destination drive. Choosing **No** leaves the old directory untouched. Choosing **Yes** performs preflight guards (nested paths, symlink/reparse points, name conflicts, running game/active tasks, disk headroom), streams files with 64–256 KB buffers and SHA-256 verification into staging before promoting, re-registers Windows UWP dev-mode packages when moving `versions`, atomically rewrites SQLite paths (`bedrock_versions.install_dir`, `bedrock_backups.archive_path`) and settings, and cleans up old files only after full verification and DB commit.
+- **GitHub Release Auto-Updater (`KhoaSuperT1/CookieLauncher`):** Checks GitHub Releases on startup across Edition Selector, Java Edition, and Bedrock Edition, plus a manual **Check for Updates** button in Bedrock System settings. Choosing **No** skips that specific version (`github-updater-state.json`) and prompts again only when a newer release ships. Choosing **Yes** downloads from an HTTPS GitHub host allowlist, verifies file size, Windows PE `MZ` header, and optional SHA-256 checksum, and safely replaces only the launcher executable (or runs a `*-setup.exe` installer) without modifying Java/Bedrock worlds, instances, settings, or backups. Upstream Modrinth `tauri-plugin-updater` remains disabled (`are_updates_enabled() -> false`).
+- **Version bumped** to `1.3.4` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`).
 
 ## What's New in v1.3.3
 

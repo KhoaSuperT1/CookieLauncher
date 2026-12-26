@@ -1,9 +1,11 @@
 use bedrock_core::{
-    BedrockBackup, BedrockDownloadProgressEvent, BedrockErrorPayload, BedrockExtractProgressEvent,
-    BedrockInstallation, BedrockLaunchResult, BedrockPackageProgressEvent, BedrockPaths,
-    BedrockProgressSink, BedrockSettings, BedrockSettingsPatch, BedrockState, BedrockSystemStatus,
-    BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockVersion, CreateInstallationInput,
-    UpdateInstallationInput,
+    BedrockBackup, BedrockDirectoryKind, BedrockDirectoryMigrationPlan,
+    BedrockDirectoryMigrationProgressEvent, BedrockDirectoryMigrationResult,
+    BedrockDownloadProgressEvent, BedrockErrorPayload, BedrockExtractProgressEvent,
+    BedrockInstallation, BedrockLaunchResult, BedrockPackageProgressEvent,
+    BedrockProgressSink, BedrockSettings, BedrockSettingsPatch, BedrockState,
+    BedrockSystemStatus, BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockVersion,
+    CreateInstallationInput, UpdateInstallationInput,
 };
 use std::sync::Arc;
 use tauri::Emitter;
@@ -27,6 +29,10 @@ impl BedrockProgressSink for TauriProgressSink {
     fn on_task_finished(&self, event: BedrockTaskFinishedEvent) {
         let _ = self.0.emit("bedrock://task-finished", event);
     }
+
+    fn on_migration_progress(&self, event: BedrockDirectoryMigrationProgressEvent) {
+        let _ = self.0.emit("bedrock://migration-progress", event);
+    }
 }
 
 static BEDROCK_STATE: OnceCell<Arc<BedrockState>> = OnceCell::const_new();
@@ -42,8 +48,9 @@ async fn get_state() -> std::result::Result<Arc<BedrockState>, BedrockErrorPaylo
 #[tauri::command]
 pub async fn bedrock_get_system_status()
 -> std::result::Result<BedrockSystemStatus, BedrockErrorPayload> {
-    let paths = BedrockPaths::default_paths().map_err(BedrockErrorPayload::from)?;
-    bedrock_core::system::get_system_status(&paths)
+    let state = get_state().await?;
+    state
+        .get_system_status()
         .await
         .map_err(BedrockErrorPayload::from)
 }
@@ -235,6 +242,32 @@ pub async fn bedrock_open_data_folder(
     let state = get_state().await?;
     state
         .open_data_folder(target)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_preview_directory_migration(
+    kind: BedrockDirectoryKind,
+    destination_dir: Option<String>,
+) -> std::result::Result<BedrockDirectoryMigrationPlan, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .preview_directory_migration(kind, destination_dir)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_migrate_directory(
+    app: tauri::AppHandle,
+    kind: BedrockDirectoryKind,
+    destination_dir: Option<String>,
+) -> std::result::Result<BedrockDirectoryMigrationResult, BedrockErrorPayload> {
+    let state = get_state().await?;
+    let sink: Arc<dyn BedrockProgressSink> = Arc::new(TauriProgressSink(app));
+    state
+        .migrate_directory(kind, destination_dir, sink)
         .await
         .map_err(BedrockErrorPayload::from)
 }

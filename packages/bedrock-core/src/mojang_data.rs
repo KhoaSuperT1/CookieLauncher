@@ -8,7 +8,8 @@ use crate::models::{
     MIN_KEEP_BACKUPS_LIMIT,
 };
 use crate::paths::{
-    BedrockPaths, to_windows_long_path, validate_directory_name, validate_no_parent_traversal,
+    BedrockPaths, to_windows_long_path, validate_custom_dir_path, validate_directory_name,
+    validate_no_parent_traversal,
 };
 use crate::system::{find_free_disk_bytes, is_bedrock_running};
 use crate::versions::is_strict_child_of;
@@ -220,6 +221,19 @@ pub fn resolve_active_com_mojang_dir_for_channel(
     match format {
         BedrockPackageFormat::UwpAppx => default_uwp_com_mojang_dir_for_channel(channel),
         BedrockPackageFormat::GdkMsixvc => default_gdk_com_mojang_dir_for_channel(channel),
+    }
+}
+
+pub(crate) fn resolve_backups_root(
+    paths: &BedrockPaths,
+    settings: &BedrockSettings,
+) -> Result<PathBuf> {
+    match settings.custom_backups_dir {
+        Some(ref custom) => {
+            validate_custom_dir_path(custom, "Custom backups directory")?;
+            Ok(PathBuf::from(custom))
+        }
+        None => Ok(paths.com_mojang_backups_dir()),
     }
 }
 
@@ -531,9 +545,10 @@ pub async fn maybe_auto_backup_live_com_mojang_with_progress(
     };
 
     let label = format_auto_backup_label(&target_installation.name);
+    let backups_dir = resolve_backups_root(paths, settings)?;
     let backup = create_backup_archive_and_record(
         pool,
-        paths,
+        &backups_dir,
         live_com_mojang_dir,
         owner_id,
         label,
@@ -541,7 +556,7 @@ pub async fn maybe_auto_backup_live_com_mojang_with_progress(
         on_progress.map(|cb| (cb, 10, 30)),
     )
     .await?;
-    prune_auto_backups(pool, paths, settings.keep_backups_limit).await?;
+    prune_auto_backups(pool, &backups_dir, settings.keep_backups_limit).await?;
     Ok(Some(backup.id))
 }
 
@@ -595,9 +610,10 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                 && dir_has_entries(live_com_mojang_dir)?
             {
                 let label = format_auto_backup_label(&target_installation.name);
+                let backups_dir = resolve_backups_root(paths, settings)?;
                 let backup = create_backup_archive_and_record(
                     pool,
-                    paths,
+                    &backups_dir,
                     live_com_mojang_dir,
                     Some(target_installation.id.clone()),
                     label,
@@ -605,7 +621,7 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                     None,
                 )
                 .await?;
-                prune_auto_backups(pool, paths, settings.keep_backups_limit).await?;
+                prune_auto_backups(pool, &backups_dir, settings.keep_backups_limit).await?;
                 backup_id = Some(backup.id);
             }
 
@@ -634,9 +650,10 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                 && dir_has_entries(live_com_mojang_dir)?
             {
                 let label = format_auto_backup_label(&target_installation.name);
+                let backups_dir = resolve_backups_root(paths, settings)?;
                 let backup = create_backup_archive_and_record(
                     pool,
-                    paths,
+                    &backups_dir,
                     live_com_mojang_dir,
                     None,
                     label,
@@ -644,7 +661,7 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                     None,
                 )
                 .await?;
-                prune_auto_backups(pool, paths, settings.keep_backups_limit).await?;
+                prune_auto_backups(pool, &backups_dir, settings.keep_backups_limit).await?;
                 backup_id = Some(backup.id);
             }
 
@@ -703,9 +720,10 @@ pub async fn sync_com_mojang_for_installation_with_progress(
         && dir_has_entries(live_com_mojang_dir)?
     {
         let label = format_auto_backup_label(&target_installation.name);
+        let backups_dir = resolve_backups_root(paths, settings)?;
         let backup = create_backup_archive_and_record(
             pool,
-            paths,
+            &backups_dir,
             live_com_mojang_dir,
             prev_installation.as_ref().map(|inst| inst.id.clone()),
             label,
@@ -713,7 +731,7 @@ pub async fn sync_com_mojang_for_installation_with_progress(
             None,
         )
         .await?;
-        prune_auto_backups(pool, paths, settings.keep_backups_limit).await?;
+        prune_auto_backups(pool, &backups_dir, settings.keep_backups_limit).await?;
         backup_id = Some(backup.id);
     }
 
@@ -864,9 +882,10 @@ pub async fn create_com_mojang_backup_with_live_dir(
     };
 
     let buffer_bytes = clamp_buffer_bytes(settings.download_buffer_bytes);
+    let backups_dir = resolve_backups_root(paths, settings)?;
     create_backup_archive_and_record(
         pool,
-        paths,
+        &backups_dir,
         &source_dir,
         normalized_installation_id,
         normalized_label,
@@ -922,7 +941,7 @@ pub async fn restore_com_mojang_backup_with_live_dir(
     let backup = fetch_backup(pool, backup_id).await?;
     validate_no_parent_traversal(&backup.archive_path)?;
 
-    let backups_dir = paths.com_mojang_backups_dir();
+    let backups_dir = resolve_backups_root(paths, settings)?;
     ensure_not_reparse_if_exists(&backups_dir)?;
     let archive_path = PathBuf::from(&backup.archive_path);
     if !is_strict_child_of(&archive_path, &backups_dir) {
@@ -1017,7 +1036,14 @@ pub async fn resolve_data_folder_target(
     let trimmed = target.trim();
     match trimmed {
         "root" => Ok((paths.root().to_path_buf(), true)),
-        "backups" => Ok((paths.com_mojang_backups_dir(), true)),
+        "backups" => {
+            let settings = crate::settings::get_settings(pool).await?;
+            Ok((resolve_backups_root(paths, &settings)?, true))
+        }
+        "versions" => {
+            let settings = crate::settings::get_settings(pool).await?;
+            Ok((crate::downloader::resolve_versions_root(paths, &settings)?, true))
+        }
         "com_mojang" => Ok((detect_live_com_mojang_dir()?, false)),
         other => {
             let Some(inst_id) = other.strip_prefix("installation:") else {
@@ -1113,22 +1139,21 @@ pub async fn open_data_folder(
 
 async fn create_backup_archive_and_record(
     pool: &SqlitePool,
-    paths: &BedrockPaths,
+    backups_dir: &Path,
     source_dir: &Path,
     installation_id: Option<String>,
     label: String,
     buffer_bytes: usize,
     progress_range: Option<(ProgressCallback, u8, u8)>,
 ) -> Result<BedrockBackup> {
-    let backups_dir = paths.com_mojang_backups_dir();
-    tokio::fs::create_dir_all(&backups_dir)
+    tokio::fs::create_dir_all(backups_dir)
         .await
-        .map_err(|err| map_data_io_error(&backups_dir, err))?;
-    ensure_not_reparse_if_exists(&backups_dir)?;
+        .map_err(|err| map_data_io_error(backups_dir, err))?;
+    ensure_not_reparse_if_exists(backups_dir)?;
 
     let source_estimate = estimate_dir_bytes(source_dir)?;
     let required_bytes = source_estimate.max(MIN_BACKUP_FREE_DISK_BYTES);
-    let free_bytes = find_free_disk_bytes(&backups_dir);
+    let free_bytes = find_free_disk_bytes(backups_dir);
     if free_bytes > 0 && free_bytes < required_bytes {
         return Err(BedrockError::InsufficientDiskSpace(format!(
             "At least {required_bytes} bytes free are required for backup, found {free_bytes}"
@@ -1512,7 +1537,7 @@ async fn swap_empty_directory(dst: &Path) -> Result<()> {
 
 async fn prune_auto_backups(
     pool: &SqlitePool,
-    paths: &BedrockPaths,
+    backups_dir: &Path,
     keep_limit: u32,
 ) -> Result<()> {
     let keep = keep_limit.clamp(MIN_KEEP_BACKUPS_LIMIT, MAX_KEEP_BACKUPS_LIMIT) as usize;
@@ -1527,7 +1552,6 @@ async fn prune_auto_backups(
     .fetch_all(pool)
     .await?;
 
-    let backups_dir = paths.com_mojang_backups_dir();
     let mut seen_auto = 0_usize;
     for row in rows {
         let id: String = row.try_get("id")?;
@@ -1544,7 +1568,7 @@ async fn prune_auto_backups(
         let mut can_delete_row = true;
         if validate_no_parent_traversal(&archive_path_str).is_ok() {
             let archive_path = PathBuf::from(&archive_path_str);
-            if is_strict_child_of(&archive_path, &backups_dir) {
+            if is_strict_child_of(&archive_path, backups_dir) {
                 match tokio::fs::symlink_metadata(&archive_path).await {
                     Ok(meta) => {
                         if !is_reparse_point_or_symlink(&meta)

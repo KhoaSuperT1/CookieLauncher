@@ -2,10 +2,10 @@ use crate::BedrockState;
 use crate::error::{BedrockError, BedrockErrorPayload, Result, is_io_locked_or_access_denied};
 use crate::installations::is_reparse_point_or_symlink;
 use crate::models::{
-    BedrockDownloadPhase, BedrockDownloadProgressEvent, BedrockExtractProgressEvent,
-    BedrockPackageFormat, BedrockPackageProgressEvent, BedrockSettings, BedrockTaskFinishedEvent,
-    BedrockTaskHandle, BedrockTaskStatus, BedrockVersionStatus, MAX_DOWNLOAD_BUFFER_BYTES,
-    MIN_DOWNLOAD_BUFFER_BYTES,
+    BedrockDirectoryMigrationProgressEvent, BedrockDownloadPhase, BedrockDownloadProgressEvent,
+    BedrockExtractProgressEvent, BedrockPackageFormat, BedrockPackageProgressEvent,
+    BedrockSettings, BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockTaskStatus,
+    BedrockVersionStatus, MAX_DOWNLOAD_BUFFER_BYTES, MIN_DOWNLOAD_BUFFER_BYTES,
 };
 use crate::paths::{
     BedrockPaths, RESERVED_WINDOWS_NAMES, to_windows_long_path, validate_custom_versions_dir,
@@ -52,6 +52,7 @@ pub trait BedrockProgressSink: Send + Sync + 'static {
     fn on_download_progress(&self, event: BedrockDownloadProgressEvent);
     fn on_extract_progress(&self, event: BedrockExtractProgressEvent);
     fn on_package_progress(&self, _event: BedrockPackageProgressEvent) {}
+    fn on_migration_progress(&self, _event: BedrockDirectoryMigrationProgressEvent) {}
     fn on_task_finished(&self, event: BedrockTaskFinishedEvent);
 }
 
@@ -98,6 +99,10 @@ impl BedrockTaskManager {
 
     pub fn is_version_active(&self, version_uuid: &str) -> bool {
         self.active_versions.contains_key(version_uuid)
+    }
+
+    pub fn has_active_tasks(&self) -> bool {
+        !self.tasks.is_empty() || !self.active_versions.is_empty()
     }
 
     pub fn cancel_task(&self, task_id: &str) -> Result<()> {
