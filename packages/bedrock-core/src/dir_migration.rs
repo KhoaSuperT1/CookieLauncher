@@ -265,7 +265,7 @@ pub async fn migrate_directory(
         .map_err(|err| BedrockError::WinRtError(format!("Directory copy worker failed: {err}")))??;
 
     let mut reregistered = ReregisteredPackages::default();
-    if kind == BedrockDirectoryKind::Versions {
+    if kind == BedrockDirectoryKind::Versions && moved_files > 0 {
         let src_uwp = dirs.source_dir.clone();
         let dst_uwp = dirs.target_dir.clone();
         let uwp_result = tokio::task::spawn_blocking(move || {
@@ -434,6 +434,9 @@ fn build_migration_plan(
     }
 
     let scan = scan_source_directory(&dirs.source_dir)?;
+    if !dirs.same_directory {
+        check_destination_conflicts(&dirs.target_dir, &scan.top_level_entries)?;
+    }
     let free_disk_bytes = find_free_disk_bytes(&dirs.target_dir);
     let has_sufficient_space =
         dirs.same_directory || has_sufficient_disk_space(scan.total_bytes, free_disk_bytes);
@@ -1188,6 +1191,9 @@ fn reregister_dev_mode_packages(
                 } else {
                     target_dir.join(rel)
                 };
+                if !new_loc.join("AppxManifest.xml").is_file() {
+                    continue;
+                }
                 if let Err(err) = UwpAppxBackend::register_loose_package(&new_loc) {
                     tracked.rollback_best_effort();
                     return Err(err);
@@ -1678,6 +1684,17 @@ mod tests {
         std::fs::create_dir_all(&target_dir)?;
         let existing_target = target_dir.join("dup.zip");
         std::fs::write(&existing_target, b"target-bytes")?;
+
+        let preview_conflict_err = state
+            .preview_directory_migration(
+                BedrockDirectoryKind::Backups,
+                Some(target_dir.to_string_lossy().into_owned()),
+            )
+            .await;
+        assert!(matches!(
+            preview_conflict_err,
+            Err(BedrockError::AlreadyExists(_))
+        ));
 
         let sink = Arc::new(RecordingMigrationSink::new());
         let conflict_err = state

@@ -130,6 +130,13 @@ async function installUpdate(): Promise<void> {
 		})
 		await githubDownloadAndInstallUpdate(target)
 		succeeded = true
+		progress.value = {
+			stage: 'restarting',
+			downloaded_bytes: progress.value?.downloaded_bytes ?? target.asset_size,
+			total_bytes: progress.value?.total_bytes ?? (target.asset_size || null),
+			percent: 100,
+			speed_bps: 0,
+		}
 	} catch (err) {
 		error.value = extractErrorMessage(err)
 		progress.value = null
@@ -138,8 +145,7 @@ async function installUpdate(): Promise<void> {
 			unlisten()
 		}
 		cancelling.value = false
-		const finalStage = progress.value?.stage
-		if (!succeeded || finalStage !== 'restarting') {
+		if (!succeeded) {
 			updating.value = false
 		}
 	}

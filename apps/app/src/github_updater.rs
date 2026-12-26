@@ -37,7 +37,7 @@ const PROGRESS_EVENT_NAME: &str = "github-update://progress";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
-const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 #[derive(Default)]
 pub struct GithubUpdaterManager {
@@ -262,6 +262,13 @@ pub(crate) fn is_newer_version(current: &str, latest: &str) -> bool {
         return lat_core > cur_core;
     }
     cur_pre && !lat_pre
+}
+
+pub(crate) fn is_same_version(a: &str, b: &str) -> bool {
+    match (parse_semver(a), parse_semver(b)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
 }
 
 pub(crate) fn validate_github_https_url(raw: &str) -> Result<Url, String> {
@@ -707,30 +714,37 @@ for ($i = 0; $i -lt 30; $i++) {
 }
 
 if ($swapped) {
-    try {
-        $workDir = Split-Path -Parent $targetExe
-        Start-Process -FilePath $targetExe -WorkingDirectory $workDir
+    $started = $false
+    $workDir = [System.IO.Path]::GetDirectoryName($targetExe)
+    Start-Sleep -Milliseconds 300
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        try {
+            Start-Process -FilePath $targetExe -WorkingDirectory $workDir | Out-Null
+            $started = $true
+            break
+        } catch {
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    if ($started) {
         if (Test-Path -LiteralPath $backupExe) {
             Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue
         }
-    } catch {
-        if ($movedBackup -and (Test-Path -LiteralPath $backupExe)) {
-            try {
-                if (Test-Path -LiteralPath $targetExe) {
-                    Remove-Item -LiteralPath $targetExe -Force -ErrorAction SilentlyContinue
-                }
-                Move-Item -LiteralPath $backupExe -Destination $targetExe -Force
-                $workDir = Split-Path -Parent $targetExe
-                Start-Process -FilePath $targetExe -WorkingDirectory $workDir
-            } catch {}
-        }
+    } elseif ($movedBackup -and (Test-Path -LiteralPath $backupExe)) {
+        try {
+            if (Test-Path -LiteralPath $targetExe) {
+                Remove-Item -LiteralPath $targetExe -Force -ErrorAction SilentlyContinue
+            }
+            Move-Item -LiteralPath $backupExe -Destination $targetExe -Force
+            Start-Process -FilePath $targetExe -WorkingDirectory $workDir | Out-Null
+        } catch {}
     }
 } else {
     if ($movedBackup -and (Test-Path -LiteralPath $backupExe) -and -not (Test-Path -LiteralPath $targetExe)) {
         try {
+            $workDir = [System.IO.Path]::GetDirectoryName($targetExe)
             Move-Item -LiteralPath $backupExe -Destination $targetExe -Force
-            $workDir = Split-Path -Parent $targetExe
-            Start-Process -FilePath $targetExe -WorkingDirectory $workDir
+            Start-Process -FilePath $targetExe -WorkingDirectory $workDir | Out-Null
         } catch {}
     }
     if (Test-Path -LiteralPath $stagedExe) {
@@ -881,7 +895,9 @@ pub async fn github_check_for_update(
     };
 
     let is_skipped = !ignore_skipped.unwrap_or(false)
-        && skipped_version.as_deref() == Some(latest_version.as_str());
+        && skipped_version
+            .as_deref()
+            .is_some_and(|skipped| is_same_version(skipped, &latest_version));
 
     Ok(GithubUpdateCheckResult {
         update_available: !is_skipped,
@@ -953,7 +969,7 @@ pub async fn github_download_and_install_update(
         use sha2::{Digest, Sha256};
         use std::io::BufWriter;
         use std::os::windows::process::CommandExt;
-        use std::process::Command;
+        use std::process::{Command, Stdio};
         use tokio::time::Instant;
 
         let update_id = Uuid::new_v4();
@@ -1144,7 +1160,10 @@ pub async fn github_download_and_install_update(
 
         if update.is_installer {
             Command::new(&staged_path)
-                .creation_flags(DETACHED_PROCESS)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NEW_PROCESS_GROUP)
                 .spawn()
                 .map_err(|err| format!("Failed to launch installer: {err}"))?;
         } else {
@@ -1171,7 +1190,10 @@ pub async fn github_download_and_install_update(
                 .env("CL_STAGED_EXE", &staged_path)
                 .env("CL_BACKUP_EXE", &backup_path)
                 .env("CL_SCRIPT_PATH", &script_path)
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
                 .spawn()
                 .map_err(|err| format!("Failed to launch update helper: {err}"))?;
         }
@@ -1232,6 +1254,35 @@ mod tests {
         assert!(is_newer_version("1.3.3", "v1.3.4"));
         assert!(is_newer_version("1.3.3", "v1.4.0-rc.1"));
         assert!(is_newer_version("1.4.0-rc.1", "1.4.0"));
+        assert!(is_same_version("1.4", "v1.4.0"));
+        assert!(!is_same_version("1.4.0", "1.4.1"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn portable_updater_spawn_flags_and_script_syntax_are_valid() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let script_path = temp_dir.path().join("apply.ps1");
+        write_portable_apply_script(&script_path).unwrap();
+
+        let status = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:CL_TEST_SCRIPT, [ref]$null, [ref]$errors); if ($errors -and $errors.Count -gt 0) { exit 2 }",
+            ])
+            .env("CL_TEST_SCRIPT", &script_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 
     #[test]
