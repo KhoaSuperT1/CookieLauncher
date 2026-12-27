@@ -2,6 +2,7 @@ use crate::util::fetch::{FetchSemaphore, fetch_advanced};
 use chrono::{DateTime, Duration, Utc};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use sqlx::SqlitePool;
 
 static ACTIVE_CREDENTIALS_CACHE: parking_lot::RwLock<
@@ -109,6 +110,7 @@ impl ModrinthCredentials {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) async fn refresh_all(
         _pool: &SqlitePool,
         _fetch_semaphore: &FetchSemaphore,

@@ -11,13 +11,14 @@ use crate::paths::{
     BedrockPaths, to_windows_long_path, validate_custom_dir_path, validate_directory_name,
     validate_no_parent_traversal,
 };
-use crate::system::{find_free_disk_bytes, is_bedrock_running};
+use crate::system::{find_free_disk_bytes_opt, is_bedrock_running_async};
 use crate::versions::is_strict_child_of;
 use chrono::Utc;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -168,14 +169,16 @@ impl CleanupFileGuard {
 
 impl Drop for CleanupFileGuard {
     fn drop(&mut self) {
-        if let Some(ref path) = self.path
-            && path.exists()
-            && let Err(err) = std::fs::remove_file(path)
-        {
-            tracing::warn!(
-                "Failed to clean up partial backup archive '{}': {err}",
-                path.display()
-            );
+        if let Some(ref path) = self.path {
+            let long_path = to_windows_long_path(path);
+            if long_path.exists()
+                && let Err(err) = std::fs::remove_file(&long_path)
+            {
+                tracing::warn!(
+                    "Failed to clean up partial backup archive '{}': {err}",
+                    path.display()
+                );
+            }
         }
     }
 }
@@ -253,6 +256,14 @@ pub(crate) fn detect_live_com_mojang_dir() -> Result<PathBuf> {
     } else {
         Ok(uwp_dir)
     }
+}
+
+async fn detect_live_com_mojang_dir_async() -> Result<PathBuf> {
+    tokio::task::spawn_blocking(detect_live_com_mojang_dir)
+        .await
+        .map_err(|err| {
+            BedrockError::WinRtError(format!("com.mojang detection worker failed: {err}"))
+        })?
 }
 
 pub(crate) fn installation_has_com_mojang_data(paths: &BedrockPaths, directory_name: &str) -> bool {
@@ -391,9 +402,6 @@ fn copy_dir_streaming_with_progress(
                 }
                 writer
                     .flush()
-                    .map_err(|err| map_data_io_error(&target_file, err))?;
-                writer
-                    .sync_data()
                     .map_err(|err| map_data_io_error(&target_file, err))?;
             }
         }
@@ -799,7 +807,7 @@ pub async fn create_com_mojang_backup(
         )
     })?;
 
-    if is_bedrock_running() {
+    if is_bedrock_running_async().await {
         return Err(BedrockError::GameAlreadyRunning(
             "Close Minecraft Bedrock Edition before creating a com.mojang backup".to_string(),
         ));
@@ -818,7 +826,7 @@ pub async fn create_com_mojang_backup(
             let (channel, format) = resolve_installation_target(state.db.pool(), &inst).await;
             resolve_active_com_mojang_dir_for_channel(channel, format)?
         }
-        None => detect_live_com_mojang_dir()?,
+        None => detect_live_com_mojang_dir_async().await?,
     };
     create_com_mojang_backup_with_live_dir(
         state.db.pool(),
@@ -903,7 +911,7 @@ pub async fn restore_com_mojang_backup(state: &BedrockState, backup_id: &str) ->
         )
     })?;
 
-    if is_bedrock_running() {
+    if is_bedrock_running_async().await {
         return Err(BedrockError::GameAlreadyRunning(
             "Close Minecraft Bedrock Edition before restoring a com.mojang backup".to_string(),
         ));
@@ -917,9 +925,9 @@ pub async fn restore_com_mojang_backup(state: &BedrockState, backup_id: &str) ->
                 let (channel, format) = resolve_installation_target(state.db.pool(), &inst).await;
                 resolve_active_com_mojang_dir_for_channel(channel, format)?
             }
-            None => detect_live_com_mojang_dir()?,
+            None => detect_live_com_mojang_dir_async().await?,
         },
-        None => detect_live_com_mojang_dir()?,
+        None => detect_live_com_mojang_dir_async().await?,
     };
     restore_com_mojang_backup_with_live_dir(
         state.db.pool(),
@@ -1044,7 +1052,7 @@ pub async fn resolve_data_folder_target(
             let settings = crate::settings::get_settings(pool).await?;
             Ok((crate::downloader::resolve_versions_root(paths, &settings)?, true))
         }
-        "com_mojang" => Ok((detect_live_com_mojang_dir()?, false)),
+        "com_mojang" => Ok((detect_live_com_mojang_dir_async().await?, false)),
         other => {
             let Some(inst_id) = other.strip_prefix("installation:") else {
                 return Err(BedrockError::InvalidPathOrTraversal(format!(
@@ -1137,6 +1145,57 @@ pub async fn open_data_folder(
     .map_err(|err| BedrockError::WinRtError(format!("Open folder worker failed: {err}")))?
 }
 
+pub(crate) async fn flush_live_com_mojang_to_installation(
+    pool: &SqlitePool,
+    paths: &BedrockPaths,
+    installation: &BedrockInstallation,
+    matched_keys: &[String],
+) -> Result<()> {
+    let mut targets = Vec::new();
+    for key in matched_keys {
+        let target = match key.as_str() {
+            KEY_ACTIVE_SYNCED_UWP_INSTALLATION_ID => {
+                (BedrockChannel::Release, BedrockPackageFormat::UwpAppx)
+            }
+            KEY_ACTIVE_SYNCED_GDK_INSTALLATION_ID => {
+                (BedrockChannel::Release, BedrockPackageFormat::GdkMsixvc)
+            }
+            KEY_ACTIVE_SYNCED_PREVIEW_UWP_INSTALLATION_ID => {
+                (BedrockChannel::Preview, BedrockPackageFormat::UwpAppx)
+            }
+            KEY_ACTIVE_SYNCED_PREVIEW_GDK_INSTALLATION_ID => {
+                (BedrockChannel::Preview, BedrockPackageFormat::GdkMsixvc)
+            }
+            _ => resolve_installation_target(pool, installation).await,
+        };
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+
+    let settings = crate::settings::get_settings(pool).await?;
+    let buffer_bytes = clamp_buffer_bytes(settings.download_buffer_bytes);
+    let profile_dir = installation_com_mojang_dir(paths, &installation.directory_name)?;
+
+    for (channel, format) in targets {
+        let Ok(live_dir) = resolve_active_com_mojang_dir_for_channel(channel, format) else {
+            continue;
+        };
+        let check_dir = live_dir.clone();
+        let has_entries = tokio::task::spawn_blocking(move || -> Result<bool> {
+            ensure_live_com_mojang_not_reparse(&check_dir)?;
+            dir_has_entries(&check_dir)
+        })
+        .await
+        .map_err(|err| BedrockError::WinRtError(format!("Directory inspection worker failed: {err}")))??;
+        if has_entries {
+            stage_and_swap_copy(&live_dir, &profile_dir, buffer_bytes, None).await?;
+        }
+    }
+
+    Ok(())
+}
+
 async fn create_backup_archive_and_record(
     pool: &SqlitePool,
     backups_dir: &Path,
@@ -1146,17 +1205,26 @@ async fn create_backup_archive_and_record(
     buffer_bytes: usize,
     progress_range: Option<(ProgressCallback, u8, u8)>,
 ) -> Result<BedrockBackup> {
-    tokio::fs::create_dir_all(backups_dir)
+    tokio::fs::create_dir_all(to_windows_long_path(backups_dir))
         .await
         .map_err(|err| map_data_io_error(backups_dir, err))?;
     ensure_not_reparse_if_exists(backups_dir)?;
 
-    let source_estimate = estimate_dir_bytes(source_dir)?;
+    let source_for_est = source_dir.to_path_buf();
+    let backups_for_space = backups_dir.to_path_buf();
+    let (source_estimate, free_bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let estimate = estimate_dir_bytes(&source_for_est)?;
+        let free = find_free_disk_bytes_opt(&backups_for_space);
+        Ok((estimate, free))
+    })
+    .await
+    .map_err(|err| BedrockError::WinRtError(format!("Backup preflight worker failed: {err}")))??;
     let required_bytes = source_estimate.max(MIN_BACKUP_FREE_DISK_BYTES);
-    let free_bytes = find_free_disk_bytes(backups_dir);
-    if free_bytes > 0 && free_bytes < required_bytes {
+    if let Some(free) = free_bytes
+        && free < required_bytes
+    {
         return Err(BedrockError::InsufficientDiskSpace(format!(
-            "At least {required_bytes} bytes free are required for backup, found {free_bytes}"
+            "At least {required_bytes} bytes free are required for backup, found {free}"
         )));
     }
 
@@ -1233,10 +1301,10 @@ fn write_zip_streaming(
     let mut file_guard = CleanupFileGuard::new(part_path.to_path_buf());
     let out_file = File::create(to_windows_long_path(part_path))
         .map_err(|err| map_data_io_error(part_path, err))?;
-    let mut writer = ZipWriter::new(out_file);
-
     let clamped = buffer_bytes
         .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
+    let mut writer = ZipWriter::new(BufWriter::with_capacity(clamped, out_file));
+
     let mut buffer = vec![0_u8; clamped];
     let mut stack = vec![source_dir.to_path_buf()];
     let mut archived_bytes: u64 = 0;
@@ -1300,14 +1368,17 @@ fn write_zip_streaming(
     finished
         .flush()
         .map_err(|err| map_data_io_error(part_path, err))?;
-    finished
+    let out_file = finished
+        .into_inner()
+        .map_err(|err| map_data_io_error(part_path, err.into_error()))?;
+    out_file
         .sync_all()
         .map_err(|err| map_data_io_error(part_path, err))?;
-    let size_bytes = finished
+    let size_bytes = out_file
         .metadata()
         .map_err(|err| map_data_io_error(part_path, err))?
         .len();
-    drop(finished);
+    drop(out_file);
 
     std::fs::rename(
         to_windows_long_path(part_path),
@@ -1345,7 +1416,8 @@ fn restore_zip_streaming_to_dir(
 
     let archive_file = File::open(to_windows_long_path(archive_path))
         .map_err(|err| map_data_io_error(archive_path, err))?;
-    let mut archive = ZipArchive::new(archive_file).map_err(|err| {
+    let archive_reader = BufReader::with_capacity(256 * 1024, archive_file);
+    let mut archive = ZipArchive::new(archive_reader).map_err(|err| {
         BedrockError::InvalidPathOrTraversal(format!(
             "Failed to open backup archive '{}': {err}",
             archive_path.display()
@@ -1361,7 +1433,7 @@ fn restore_zip_streaming_to_dir(
 
     let mut declared_bytes: u64 = 0;
     for index in 0..archive.len() {
-        let entry = archive.by_index(index).map_err(|err| {
+        let entry = archive.by_index_raw(index).map_err(|err| {
             BedrockError::InvalidPathOrTraversal(format!(
                 "Failed to inspect backup entry {index}: {err}"
             ))
@@ -1374,17 +1446,20 @@ fn restore_zip_streaming_to_dir(
         }
     }
 
-    let free_bytes = find_free_disk_bytes(target_parent);
+    let free_bytes = find_free_disk_bytes_opt(target_parent);
     let required = declared_bytes.saturating_add(RESTORE_HEADROOM_BYTES);
-    if free_bytes > 0 && free_bytes < required {
+    if let Some(free) = free_bytes
+        && free < required
+    {
         return Err(BedrockError::InsufficientDiskSpace(format!(
-            "Need at least {required} bytes free to restore backup, found {free_bytes}"
+            "Need at least {required} bytes free to restore backup, found {free}"
         )));
     }
 
     let clamped = buffer_bytes
         .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
     let mut buffer = vec![0_u8; clamped];
+    let mut verified_dirs: HashSet<PathBuf> = HashSet::new();
     let mut extracted_bytes: u64 = 0;
 
     for index in 0..archive.len() {
@@ -1426,14 +1501,20 @@ fn restore_zip_streaming_to_dir(
         }
 
         if entry.is_dir() || raw_name.ends_with('/') || raw_name.ends_with('\\') {
-            ensure_safe_dir_inside(&staging_dir, &canonical_staging, &out_path, &raw_name)?;
+            if !verified_dirs.contains(&out_path) {
+                ensure_safe_dir_inside(&staging_dir, &canonical_staging, &out_path, &raw_name)?;
+                verified_dirs.insert(out_path);
+            }
         } else {
             let parent = out_path.parent().ok_or_else(|| {
                 BedrockError::ZipSlipDetected(format!(
                     "Backup entry '{raw_name}' has no parent directory"
                 ))
             })?;
-            ensure_safe_dir_inside(&staging_dir, &canonical_staging, parent, &raw_name)?;
+            if !verified_dirs.contains(parent) {
+                ensure_safe_dir_inside(&staging_dir, &canonical_staging, parent, &raw_name)?;
+                verified_dirs.insert(parent.to_path_buf());
+            }
 
             let long_out_path = to_windows_long_path(&out_path);
             if let Ok(existing_meta) = std::fs::symlink_metadata(&long_out_path)
@@ -1467,9 +1548,6 @@ fn restore_zip_streaming_to_dir(
             }
             out_file
                 .flush()
-                .map_err(|err| map_data_io_error(&out_path, err))?;
-            out_file
-                .sync_data()
                 .map_err(|err| map_data_io_error(&out_path, err))?;
         }
     }
@@ -1525,7 +1603,8 @@ async fn swap_empty_directory(dst: &Path) -> Result<()> {
         })?;
         ensure_dir_ready(parent)?;
         let staged = parent.join(format!(".staging-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&staged).map_err(|err| map_data_io_error(&staged, err))?;
+        std::fs::create_dir_all(to_windows_long_path(&staged))
+            .map_err(|err| map_data_io_error(&staged, err))?;
         let mut guard = CleanupDirGuard::new(staged.clone());
         swap_directory_atomic(&staged, &dst_owned)?;
         guard.disarm();
@@ -1569,11 +1648,12 @@ async fn prune_auto_backups(
         if validate_no_parent_traversal(&archive_path_str).is_ok() {
             let archive_path = PathBuf::from(&archive_path_str);
             if is_strict_child_of(&archive_path, backups_dir) {
-                match tokio::fs::symlink_metadata(&archive_path).await {
+                let long_archive = to_windows_long_path(&archive_path);
+                match tokio::fs::symlink_metadata(&long_archive).await {
                     Ok(meta) => {
                         if !is_reparse_point_or_symlink(&meta)
                             && meta.is_file()
-                            && let Err(err) = tokio::fs::remove_file(&archive_path).await
+                            && let Err(err) = tokio::fs::remove_file(&long_archive).await
                         {
                             can_delete_row = false;
                             tracing::warn!(
@@ -1790,7 +1870,8 @@ pub(crate) fn ensure_live_com_mojang_not_reparse(path: &Path) -> Result<()> {
 }
 
 fn dir_has_entries(dir: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(dir) {
+    let long_dir = to_windows_long_path(dir);
+    match std::fs::symlink_metadata(&long_dir) {
         Ok(meta) => {
             if is_reparse_point_or_symlink(&meta) || !meta.is_dir() {
                 return Err(BedrockError::InvalidPathOrTraversal(format!(
@@ -1798,7 +1879,8 @@ fn dir_has_entries(dir: &Path) -> Result<bool> {
                     dir.display()
                 )));
             }
-            let mut entries = std::fs::read_dir(dir).map_err(|err| map_data_io_error(dir, err))?;
+            let mut entries =
+                std::fs::read_dir(&long_dir).map_err(|err| map_data_io_error(dir, err))?;
             Ok(entries.next().is_some())
         }
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
@@ -1837,7 +1919,7 @@ fn estimate_dir_bytes(dir: &Path) -> Result<u64> {
     let mut stack = vec![dir.to_path_buf()];
 
     while let Some(current) = stack.pop() {
-        let entries = match std::fs::read_dir(&current) {
+        let entries = match std::fs::read_dir(to_windows_long_path(&current)) {
             Ok(entries) => entries,
             Err(err) if err.kind() == ErrorKind::NotFound => continue,
             Err(err) => return Err(map_data_io_error(&current, err)),
@@ -1849,8 +1931,8 @@ fn estimate_dir_bytes(dir: &Path) -> Result<u64> {
                 return Ok(total);
             }
             let entry = entry_result.map_err(|err| map_data_io_error(&current, err))?;
-            let path = entry.path();
-            let meta = std::fs::symlink_metadata(&path)
+            let path = current.join(entry.file_name());
+            let meta = std::fs::symlink_metadata(to_windows_long_path(&path))
                 .map_err(|err| map_data_io_error(&path, err))?;
             if is_reparse_point_or_symlink(&meta) {
                 continue;

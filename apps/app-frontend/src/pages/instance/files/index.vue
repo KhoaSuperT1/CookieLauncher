@@ -85,7 +85,7 @@ function isReadOnly(path: string): boolean {
 }
 
 async function writeBytes(path: string, bytes: Uint8Array, createOnly = false) {
-	await writeInstanceFile(instanceId.value, path, Array.from(bytes), createOnly)
+	await writeInstanceFile(instanceId.value, path, bytes, createOnly)
 }
 
 const queryClient = useQueryClient()

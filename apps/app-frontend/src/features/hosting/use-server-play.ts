@@ -109,7 +109,7 @@ export function useServerPlay(modals: Ref<ServerPlayModals | undefined>) {
 			serverIconImageQueryOptions(serverId, metadata.hash, client),
 		)
 		const bytes = new Uint8Array(await icon.arrayBuffer())
-		return await cacheIconBytes(Array.from(bytes))
+		return await cacheIconBytes(bytes)
 	}
 
 	async function assertAccount(target: LaunchTarget) {

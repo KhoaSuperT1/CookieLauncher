@@ -1,32 +1,87 @@
 use crate::api::Result;
 use anyhow::{Context, anyhow};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::io::{Cursor, Read};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::{Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_fs::FsExt;
 use tauri_plugin_http::reqwest;
 use theseus::ErrorKind;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
+
+const MAX_DROPPED_PATHS: usize = 256;
+const MAX_DRAGGED_FILE_BYTES: u64 = 128 * 1024 * 1024;
+
+#[derive(Default)]
+struct DroppedPathsInner {
+    order: VecDeque<PathBuf>,
+    set: HashSet<PathBuf>,
+}
+
+#[derive(Default)]
+pub struct DroppedPaths(Mutex<DroppedPathsInner>);
+
+impl DroppedPaths {
+    fn record(&self, path: PathBuf) {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner.set.contains(&path) {
+            return;
+        }
+        while inner.order.len() >= MAX_DROPPED_PATHS {
+            if let Some(evicted) = inner.order.pop_front() {
+                inner.set.remove(&evicted);
+            }
+        }
+        inner.order.push_back(path.clone());
+        inner.set.insert(path);
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        let inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.set.contains(path)
+    }
+
+    fn clear(&self) {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.order.clear();
+        inner.set.clear();
+    }
+}
 
 pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("files")
         .setup(|app, _| {
             app.manage(ExternalSaveSessions::default());
             app.manage(LocalUploads::default());
+            app.manage(DroppedPaths::default());
             Ok(())
         })
-        .on_event(|app, event| {
-            if let tauri::RunEvent::WindowEvent {
+        .on_event(|app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                event:
+                    tauri::WindowEvent::DragDrop(
+                        tauri::DragDropEvent::Enter { paths, .. }
+                        | tauri::DragDropEvent::Drop { paths, .. },
+                    ),
+                ..
+            } => {
+                let dropped = app.state::<DroppedPaths>();
+                for path in paths {
+                    if let Ok(canonical) = std::fs::canonicalize(path) {
+                        dropped.record(canonical);
+                    }
+                }
+            }
+            tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::Destroyed,
                 ..
-            } = event
-            {
+            } => {
+                app.state::<DroppedPaths>().clear();
                 app.state::<ExternalSaveSessions>().0.retain(|_, session| {
                     if &session.window_label == label {
                         session.cancel.cancel();
@@ -44,6 +99,7 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     }
                 });
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             file_extract_zip,
@@ -71,14 +127,74 @@ pub struct ExtractDryRunResult {
     conflicting_files: Vec<String>,
 }
 
-#[tauri::command]
-pub async fn file_read_dragged_file(path: String) -> Result<Vec<u8>> {
-    let metadata = tokio::fs::metadata(&path).await?;
-    if !metadata.is_file() {
-        return Err(anyhow!("dropped path is not a file").into());
-    }
+async fn validate_readable_local_path<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &Path,
+) -> Result<(PathBuf, u64)> {
+    let target = path.to_path_buf();
+    let app_roots = theseus::State::get_if_initialized().map(|state| {
+        [
+            state.directories.settings_dir.clone(),
+            state.directories.instances_dir(),
+            state.directories.caches_dir(),
+        ]
+    });
+    let (canonical, file_len, in_app_dir) = tokio::task::spawn_blocking(move || {
+        let canonical = std::fs::canonicalize(&target)?;
+        let metadata = std::fs::metadata(&canonical)?;
+        if !metadata.is_file() {
+            return Err(anyhow!("path is not a file"));
+        }
+        let in_app_dir = app_roots.is_some_and(|roots| {
+            roots.iter().any(|root| {
+                std::fs::canonicalize(root)
+                    .is_ok_and(|canonical_root| canonical.starts_with(canonical_root))
+            })
+        });
+        Ok((canonical, metadata.len(), in_app_dir))
+    })
+    .await
+    .context("failed to validate local path")??;
 
-    Ok(tokio::fs::read(path).await?)
+    if in_app_dir
+        || app.fs_scope().is_allowed(&canonical)
+        || app.state::<DroppedPaths>().contains(&canonical)
+    {
+        Ok((canonical, file_len))
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Path is outside the permitted scope",
+        )
+        .into())
+    }
+}
+
+#[tauri::command]
+pub async fn file_read_dragged_file<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    path: String,
+) -> Result<tauri::ipc::Response> {
+    let (canonical, size) =
+        validate_readable_local_path(&app, Path::new(&path)).await?;
+    if size > MAX_DRAGGED_FILE_BYTES {
+        return Err(anyhow!(
+            "file exceeds maximum size of {MAX_DRAGGED_FILE_BYTES} bytes"
+        )
+        .into());
+    }
+    let file = tokio::fs::File::open(&canonical).await?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(MAX_DRAGGED_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.len() as u64 > MAX_DRAGGED_FILE_BYTES {
+        return Err(anyhow!(
+            "file exceeds maximum size of {MAX_DRAGGED_FILE_BYTES} bytes"
+        )
+        .into());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[derive(Serialize)]
@@ -88,20 +204,17 @@ pub struct LocalFileInfo {
 }
 
 #[tauri::command]
-pub async fn file_local_info(path: String) -> Result<LocalFileInfo> {
-    let metadata = tokio::fs::metadata(&path).await?;
-    if !metadata.is_file() {
-        return Err(anyhow!("path is not a file").into());
-    }
-
-    let name = std::path::Path::new(&path)
+pub async fn file_local_info<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    path: String,
+) -> Result<LocalFileInfo> {
+    let (canonical, size) =
+        validate_readable_local_path(&app, Path::new(&path)).await?;
+    let name = canonical
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string());
-    Ok(LocalFileInfo {
-        name,
-        size: metadata.len(),
-    })
+    Ok(LocalFileInfo { name, size })
 }
 
 #[derive(Default)]
@@ -135,9 +248,19 @@ pub struct LocalUploadResponse {
     body: String,
 }
 
-/// Uploads a local file straight from disk, so large files never pass through the webview.
+fn is_loopback_host(host: Option<&str>) -> bool {
+    let Some(host) = host else {
+        return false;
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host == "[::1]"
+}
+
 #[tauri::command]
 pub async fn file_upload_local<R: Runtime>(
+    app: tauri::AppHandle<R>,
     window: tauri::Window<R>,
     state: tauri::State<'_, LocalUploads>,
     upload_id: String,
@@ -145,6 +268,15 @@ pub async fn file_upload_local<R: Runtime>(
     on_progress: tauri::ipc::Channel<LocalUploadProgress>,
 ) -> Result<LocalUploadResponse> {
     let url = url::Url::parse(&request.url)?;
+    let allowed_scheme = url.scheme() == "https"
+        || (cfg!(debug_assertions)
+            && url.scheme() == "http"
+            && is_loopback_host(url.host_str()));
+    if !allowed_scheme {
+        return Err(anyhow!("Upload URL must use HTTPS").into());
+    }
+    let (canonical_path, _) =
+        validate_readable_local_path(&app, &request.path).await?;
     let cancel = CancellationToken::new();
     state.0.insert(
         upload_id.clone(),
@@ -159,7 +291,7 @@ pub async fn file_upload_local<R: Runtime>(
         theseus::upload::LocalFileUpload {
             url,
             headers: request.headers.into_iter().collect(),
-            path: request.path,
+            path: canonical_path,
             file_name: request.file_name,
             multipart_field: request.multipart_field,
         },
@@ -202,6 +334,42 @@ pub async fn file_cancel_local_upload<R: Runtime>(
     Ok(())
 }
 
+pub(crate) fn extract_raw_body<'a>(
+    request: &'a tauri::ipc::Request<'_>,
+) -> Result<&'a [u8]> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.as_slice()),
+        tauri::ipc::InvokeBody::Json(_) => Err(ErrorKind::InputError(
+            "expected raw binary request body".to_string(),
+        )
+        .into()),
+    }
+}
+
+pub(crate) fn decode_header(
+    request: &tauri::ipc::Request<'_>,
+    name: &str,
+) -> Result<String> {
+    let value = request
+        .headers()
+        .get(name)
+        .ok_or_else(|| {
+            ErrorKind::InputError(format!("missing required header: {name}"))
+        })?
+        .to_str()
+        .map_err(|_| {
+            ErrorKind::InputError(format!("invalid header encoding: {name}"))
+        })?;
+    urlencoding::decode(value)
+        .map(std::borrow::Cow::into_owned)
+        .map_err(|_| {
+            ErrorKind::InputError(format!(
+                "invalid percent-encoding in header: {name}"
+            ))
+            .into()
+        })
+}
+
 #[tauri::command]
 pub async fn file_extract_zip(
     instance_id: &str,
@@ -209,99 +377,17 @@ pub async fn file_extract_zip(
     override_conflicts: bool,
     dry_run: bool,
 ) -> Result<Option<ExtractDryRunResult>> {
-    theseus::instance::validate_instance_file_write(instance_id, file_path)
-        .await?;
-    let parent = file_path
-        .trim_start_matches('/')
-        .rsplit_once('/')
-        .map_or("", |(parent, _)| parent);
-    let file_bytes =
-        theseus::instance::read_instance_file(instance_id, file_path).await?;
-    let (mut zip_reader, names) = tokio::task::spawn_blocking(move || {
-        let mut archive = zip::ZipArchive::new(Cursor::new(file_bytes))
-            .context("failed to read zip file")?;
-        let mut names = Vec::new();
-        for index in 0..archive.len() {
-            let entry = archive
-                .by_index_raw(index)
-                .context("failed to read archive entry")?;
-            let name = entry
-                .name()
-                .context(ErrorKind::InputError(
-                    "invalid archive entry name".to_string(),
-                ))?
-                .into_owned();
-            names.push((index, name));
-        }
-        Ok::<_, anyhow::Error>((archive, names))
-    })
-    .await
-    .context("failed to read zip file")??;
-    let mut entries = Vec::new();
-    for (index, name) in names {
-        if name.ends_with('/') {
-            continue;
-        }
-        if name.starts_with('/') || name.contains('\\') {
-            return Err(ErrorKind::InputError(
-                "invalid archive path".to_string(),
-            )
-            .into());
-        }
-        let target = if parent.is_empty() {
-            name.to_string()
-        } else {
-            format!("{parent}/{name}")
-        };
-        let resolved = theseus::instance::validate_instance_file_write(
-            instance_id,
-            &target,
-        )
-        .await?;
-        entries.push((index, target, resolved));
-    }
-    if dry_run {
-        let conflicting_files = entries
-            .iter()
-            .filter(|(_, _, path)| path.exists())
-            .map(|(_, name, _)| name.clone())
-            .collect();
-        return Ok(Some(ExtractDryRunResult {
-            modpack_name: None,
-            conflicting_files,
-        }));
-    }
-
-    for (index, path, resolved) in entries {
-        if !override_conflicts && resolved.exists() {
-            continue;
-        }
-        let entry_path = path.clone();
-        let (archive, bytes) = tokio::task::spawn_blocking(move || {
-            let mut bytes = Vec::new();
-            {
-                let mut reader =
-                    zip_reader.by_index(index).with_context(|| {
-                        format!("failed to read archive entry {entry_path}")
-                    })?;
-                reader.read_to_end(&mut bytes).with_context(|| {
-                    format!("failed to read archive entry {entry_path}")
-                })?;
-            }
-            Ok::<_, anyhow::Error>((zip_reader, bytes))
-        })
-        .await
-        .with_context(|| format!("failed to read archive entry {path}"))??;
-        zip_reader = archive;
-        theseus::instance::write_instance_file(
-            instance_id,
-            &path,
-            &bytes,
-            !override_conflicts,
-        )
-        .await?;
-    }
-    Ok(None)
+    Ok(theseus::instance::extract_instance_zip(
+        instance_id,
+        file_path,
+        override_conflicts,
+        dry_run,
+    )
+    .await?
+    .map(|conflicting_files| ExtractDryRunResult {
+        modpack_name: None,
+        conflicting_files,
+    }))
 }
 
 #[tauri::command]
@@ -313,21 +399,34 @@ pub async fn file_list(
 }
 
 #[tauri::command]
-pub async fn file_read(instance_id: &str, path: &str) -> Result<Vec<u8>> {
-    Ok(theseus::instance::read_instance_file(instance_id, path).await?)
+pub async fn file_read(
+    instance_id: &str,
+    path: &str,
+) -> Result<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(
+        theseus::instance::read_instance_file(instance_id, path).await?,
+    ))
 }
 
 #[tauri::command]
-pub async fn file_write(
-    instance_id: &str,
-    path: &str,
-    bytes: Vec<u8>,
-    create_only: bool,
-) -> Result<()> {
+pub async fn file_write(request: tauri::ipc::Request<'_>) -> Result<()> {
+    let instance_id = decode_header(&request, "x-instance-id")?;
+    let path = decode_header(&request, "x-path")?;
+    let create_only = match decode_header(&request, "x-create-only")?.as_str() {
+        "1" => true,
+        "0" => false,
+        _ => {
+            return Err(ErrorKind::InputError(
+                "invalid x-create-only header".to_string(),
+            )
+            .into());
+        }
+    };
+    let bytes = extract_raw_body(&request)?;
     Ok(theseus::instance::write_instance_file(
-        instance_id,
-        path,
-        &bytes,
+        &instance_id,
+        &path,
+        bytes,
         create_only,
     )
     .await?)
@@ -519,6 +618,29 @@ pub async fn files_select_external<R: Runtime>(
     Ok(Some(save_id))
 }
 
+struct ExternalSaveCleanupGuard<'a> {
+    sessions: &'a ExternalSaveSessions,
+    save_id: &'a str,
+}
+
+impl Drop for ExternalSaveCleanupGuard<'_> {
+    fn drop(&mut self) {
+        self.sessions.0.remove(self.save_id);
+    }
+}
+
+fn external_save_client() -> std::result::Result<&'static reqwest::Client, reqwest::Error> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let built = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(60))
+        .build()?;
+    Ok(CLIENT.get_or_init(|| built))
+}
+
 #[tauri::command]
 pub async fn files_save_external<R: Runtime>(
     window: tauri::Window<R>,
@@ -528,6 +650,10 @@ pub async fn files_save_external<R: Runtime>(
     on_progress: tauri::ipc::Channel<ExternalSaveProgress>,
 ) -> std::result::Result<String, ExternalSaveError> {
     let session = external_save_session(&window, &state, &save_id)?;
+    let _cleanup_guard = ExternalSaveCleanupGuard {
+        sessions: &state,
+        save_id: &save_id,
+    };
     let url = url::Url::parse(&request.url)
         .map_err(|_| ExternalSaveError::new("Invalid download URL"))?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -542,10 +668,7 @@ pub async fn files_save_external<R: Runtime>(
                 downloaded_bytes: 0,
                 total_bytes: None,
             });
-            let client = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(30))
-                .read_timeout(Duration::from_secs(60))
-                .build()?;
+            let client = external_save_client()?;
             let mut download = client.get(url);
             for (name, value) in request.headers {
                 download = download.header(name, value);
@@ -559,10 +682,16 @@ pub async fn files_save_external<R: Runtime>(
                 downloaded_bytes,
                 total_bytes,
             });
-            let parent = session.path.parent().ok_or_else(|| {
-                ExternalSaveError::new("Invalid save destination")
-            })?;
-            let temporary = tempfile::NamedTempFile::new_in(parent)?;
+            let parent = session
+                .path
+                .parent()
+                .ok_or_else(|| ExternalSaveError::new("Invalid save destination"))?
+                .to_path_buf();
+            let temporary = tokio::task::spawn_blocking(move || {
+                tempfile::NamedTempFile::new_in(parent)
+            })
+            .await
+            .map_err(|error| ExternalSaveError::new(error.to_string()))??;
             let (file, temporary_path) = temporary.into_parts();
             let mut file = tokio::fs::File::from_std(file);
             while let Some(chunk) = response.chunk().await? {
@@ -585,9 +714,14 @@ pub async fn files_save_external<R: Runtime>(
             file.flush().await?;
             file.sync_all().await?;
             drop(file);
-            temporary_path
-                .persist(&session.path)
-                .map_err(|error| error.error)?;
+            let dest_path = session.path.clone();
+            tokio::task::spawn_blocking(move || {
+                temporary_path
+                    .persist(&dest_path)
+                    .map_err(|error| error.error)
+            })
+            .await
+            .map_err(|error| ExternalSaveError::new(error.to_string()))??;
             Ok(session
                 .path
                 .file_name()

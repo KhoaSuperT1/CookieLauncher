@@ -2,7 +2,8 @@ use crate::error::{BedrockError, Result};
 use crate::models::{BedrockPackageFormat, BedrockSystemStatus};
 use crate::paths::BedrockPaths;
 use std::path::Path;
-use sysinfo::{Disks, MemoryRefreshKind, ProcessRefreshKind, RefreshKind, System};
+#[cfg(not(windows))]
+use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, RefreshKind, System};
 
 pub const MINECRAFT_RELEASE_PFN: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
 pub const MINECRAFT_PREVIEW_PFN: &str = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
@@ -48,12 +49,7 @@ fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
     static TOTAL_RAM_BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
     let bedrock_running = is_bedrock_running();
-    let total_ram_bytes = *TOTAL_RAM_BYTES.get_or_init(|| {
-        let sys = System::new_with_specifics(
-            RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
-        );
-        sys.total_memory()
-    });
+    let total_ram_bytes = *TOTAL_RAM_BYTES.get_or_init(query_total_ram_bytes);
     let free_disk_bytes = find_free_disk_bytes(paths.root());
     let default_versions_dir = paths.versions_dir().to_string_lossy().into_owned();
     let default_backups_dir = paths.com_mojang_backups_dir().to_string_lossy().into_owned();
@@ -127,6 +123,95 @@ pub(crate) fn format_display_version(
     raw_version.to_string()
 }
 
+#[cfg(windows)]
+struct HandleGuard(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl HandleGuard {
+    fn new(handle: windows::Win32::Foundation::HANDLE) -> Option<Self> {
+        (!handle.is_invalid()).then_some(Self(handle))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for HandleGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn query_total_ram_bytes() -> u64 {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GlobalMemoryStatusEx(&raw mut status) }.is_ok() {
+        status.ullTotalPhys
+    } else {
+        0
+    }
+}
+
+#[cfg(not(windows))]
+fn query_total_ram_bytes() -> u64 {
+    let sys = System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+    );
+    sys.total_memory()
+}
+
+pub(crate) async fn is_bedrock_running_async() -> bool {
+    tokio::task::spawn_blocking(is_bedrock_running)
+        .await
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+pub(crate) fn is_bedrock_running() -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let Ok(raw_snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return false;
+    };
+    let Some(snapshot) = HandleGuard::new(raw_snapshot) else {
+        return false;
+    };
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snapshot.0, &raw mut entry) }.is_err() {
+        return false;
+    }
+
+    loop {
+        let nul_pos = entry
+            .szExeFile
+            .iter()
+            .position(|&ch| ch == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let exe_name = String::from_utf16_lossy(&entry.szExeFile[..nul_pos]);
+        if exe_name.eq_ignore_ascii_case(MINECRAFT_PROCESS_NAME) {
+            return true;
+        }
+        if unsafe { Process32NextW(snapshot.0, &raw mut entry) }.is_err() {
+            return false;
+        }
+    }
+}
+
+#[cfg(not(windows))]
 pub(crate) fn is_bedrock_running() -> bool {
     let mut sys = System::new_with_specifics(
         RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
@@ -134,6 +219,7 @@ pub(crate) fn is_bedrock_running() -> bool {
     is_bedrock_running_with_system(&mut sys)
 }
 
+#[cfg(not(windows))]
 pub(crate) fn is_bedrock_running_with_system(sys: &mut System) -> bool {
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
@@ -143,6 +229,36 @@ pub(crate) fn is_bedrock_running_with_system(sys: &mut System) -> bool {
     sys.processes()
         .values()
         .any(|proc| proc.name().eq_ignore_ascii_case(MINECRAFT_PROCESS_NAME))
+}
+
+#[cfg(windows)]
+pub(crate) fn is_process_id_running(pid: u32) -> bool {
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    const STILL_ACTIVE_EXIT_CODE: u32 = 259;
+
+    if pid == 0 {
+        return false;
+    }
+
+    let Ok(raw_handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+    else {
+        return false;
+    };
+    let Some(handle) = HandleGuard::new(raw_handle) else {
+        return false;
+    };
+
+    let mut exit_code: u32 = 0;
+    unsafe { GetExitCodeProcess(handle.0, &raw mut exit_code) }.is_ok()
+        && exit_code == STILL_ACTIVE_EXIT_CODE
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_process_id_running(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -430,12 +546,39 @@ pub(crate) fn detect_installed_package_format_best_effort() -> Option<BedrockPac
     }
 }
 
-pub(crate) fn find_free_disk_bytes(target_path: &Path) -> u64 {
-    let probe = target_path
-        .ancestors()
-        .find(|ancestor| ancestor.exists())
-        .unwrap_or(target_path);
+#[cfg(windows)]
+pub(crate) fn find_free_disk_bytes_opt(target_path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows_core::PCWSTR;
 
+    let probe = target_path.ancestors().find(|ancestor| {
+        std::fs::metadata(crate::paths::to_windows_long_path(ancestor)).is_ok()
+    })?;
+    let long_probe = crate::paths::to_windows_long_path(probe);
+    let wide: Vec<u16> = long_probe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free_bytes_available: u64 = 0;
+    unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR::from_raw(wide.as_ptr()),
+            Some(&raw mut free_bytes_available),
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    Some(free_bytes_available)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn find_free_disk_bytes_opt(target_path: &Path) -> Option<u64> {
+    use sysinfo::Disks;
+
+    let probe = target_path.ancestors().find(|ancestor| ancestor.exists())?;
     let normalized_probe = normalize_for_mount_match(probe);
     let disks = Disks::new_with_refreshed_list();
 
@@ -449,9 +592,13 @@ pub(crate) fn find_free_disk_bytes(target_path: &Path) -> u64 {
         })
         .max_by_key(|(prefix_len, _)| *prefix_len)
         .map(|(_, available)| available)
-        .unwrap_or(0)
 }
 
+pub(crate) fn find_free_disk_bytes(target_path: &Path) -> u64 {
+    find_free_disk_bytes_opt(target_path).unwrap_or(0)
+}
+
+#[cfg(not(windows))]
 fn normalize_for_mount_match(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let normalized = if let Some(unc) = raw.strip_prefix("\\\\?\\UNC\\") {
@@ -471,6 +618,7 @@ fn normalize_for_mount_match(path: &Path) -> String {
     }
 }
 
+#[cfg(not(windows))]
 fn mount_matches_prefix(target: &str, mount: &str) -> bool {
     if mount.is_empty() {
         return false;
@@ -488,4 +636,15 @@ fn mount_matches_prefix(target: &str, mount: &str) -> bool {
         .chars()
         .next()
         .is_some_and(|ch| ch == '\\' || ch == '/')
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_process_id_running_detects_current_process() {
+        assert!(is_process_id_running(std::process::id()));
+        assert!(!is_process_id_running(0));
+    }
 }

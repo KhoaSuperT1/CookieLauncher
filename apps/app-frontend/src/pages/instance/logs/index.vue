@@ -12,7 +12,7 @@ import {
 	provideConsoleManager,
 } from '@modrinth/ui'
 import { useQuery } from '@tanstack/vue-query'
-import { computed, ref, shallowRef, triggerRef, watch, watchEffect } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, triggerRef, watch, watchEffect } from 'vue'
 
 import { useAppEvent } from '@/composables/use-app-event'
 import { useInstanceConsole } from '@/composables/useInstanceConsole'
@@ -31,8 +31,13 @@ const {
 	getHistoricalLogs,
 	getHistoricalContent,
 	invalidate,
+	releaseHistorical,
 	clearLive,
 } = useInstanceConsole(instanceId.value)
+
+onUnmounted(() => {
+	releaseHistorical()
+})
 
 const consoleHydrationQuery = useQuery({
 	queryKey: computed(() => instanceKeys.console(instanceId.value)),

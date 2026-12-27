@@ -4,9 +4,10 @@ use crate::state::content_store::{
 };
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::{ErrorKind, State};
-use anyhow::bail;
+use anyhow::{Context, bail};
 use serde::Serialize;
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio::fs;
@@ -469,4 +470,114 @@ pub async fn save_instance_file_as(
     let content = resolve(&state, instance_id, source, false).await?;
     fs::copy(content.path(), destination).await?;
     Ok(())
+}
+
+const MAX_EXTRACT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+pub async fn extract_instance_zip(
+    instance_id: &str,
+    file_path: &str,
+    override_conflicts: bool,
+    dry_run: bool,
+) -> crate::Result<Option<Vec<String>>> {
+    let state = State::get().await?;
+    let _instance = state.instance_locks.lock_content(instance_id).await;
+    let _files = state.content_store.files_lock.lock().await;
+    let zip_path = resolve(&state, instance_id, file_path, true)
+        .await?
+        .path()
+        .to_path_buf();
+    let parent = normalized(file_path)
+        .rsplit_once('/')
+        .map_or("", |(parent, _)| parent);
+    let (mut archive, names) = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(&zip_path)?;
+        let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
+            .context("failed to read zip file")?;
+        let mut names = Vec::with_capacity(archive.len());
+        for index in 0..archive.len() {
+            let entry = archive
+                .by_index_raw(index)
+                .context("failed to read archive entry")?;
+            let name = entry
+                .name()
+                .context(ErrorKind::InputError(
+                    "invalid archive entry name".to_string(),
+                ))?
+                .into_owned();
+            names.push((index, name));
+        }
+        Ok::<_, anyhow::Error>((archive, names))
+    })
+    .await
+    .context("failed to read zip file")??;
+    let mut entries = Vec::new();
+    for (index, name) in names {
+        if name.ends_with('/') {
+            continue;
+        }
+        if name.starts_with('/') || name.contains('\\') {
+            bail!(ErrorKind::InputError("invalid archive path".to_string()));
+        }
+        let target = if parent.is_empty() {
+            name
+        } else {
+            format!("{parent}/{name}")
+        };
+        let resolved = resolve(&state, instance_id, &target, true)
+            .await?
+            .path()
+            .to_path_buf();
+        entries.push((index, target, resolved));
+    }
+    if dry_run {
+        let conflicting_files = tokio::task::spawn_blocking(move || {
+            entries
+                .into_iter()
+                .filter(|(_, _, path)| path.exists())
+                .map(|(_, name, _)| name)
+                .collect::<Vec<_>>()
+        })
+        .await
+        .context("failed to inspect archive conflicts")?;
+        return Ok(Some(conflicting_files));
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut remaining = MAX_EXTRACT_BYTES;
+        for (index, target, resolved) in entries {
+            if !override_conflicts && resolved.exists() {
+                continue;
+            }
+            let parent_dir = resolved.parent().ok_or_else(|| {
+                ErrorKind::InputError("invalid file destination".to_string())
+            })?;
+            std::fs::create_dir_all(parent_dir)?;
+            let mut reader = archive.by_index(index).with_context(|| {
+                format!("failed to read archive entry {target}")
+            })?;
+            let mut temp = tempfile::NamedTempFile::new_in(parent_dir)?;
+            let mut limited = (&mut reader).take(remaining.saturating_add(1));
+            let written = std::io::copy(&mut limited, temp.as_file_mut())
+                .with_context(|| {
+                    format!("failed to extract archive entry {target}")
+                })?;
+            drop(reader);
+            if written > remaining {
+                bail!(ErrorKind::InputError(
+                    "archive exceeds maximum extracted size".to_string()
+                ));
+            }
+            remaining -= written;
+            let result = if override_conflicts {
+                temp.persist(&resolved)
+            } else {
+                temp.persist_noclobber(&resolved)
+            };
+            result.map_err(|error| error.error)?;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .context("failed to extract zip file")??;
+    Ok(None)
 }

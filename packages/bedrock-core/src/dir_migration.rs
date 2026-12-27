@@ -8,7 +8,7 @@ use crate::models::{
     MAX_DOWNLOAD_BUFFER_BYTES, MIN_DOWNLOAD_BUFFER_BYTES,
 };
 use crate::paths::{BedrockPaths, to_windows_long_path, validate_custom_dir_path};
-use crate::system::{find_free_disk_bytes, is_bedrock_running};
+use crate::system::{find_free_disk_bytes_opt, is_bedrock_running, is_bedrock_running_async};
 use crate::versions::normalize_path_for_compare;
 use chrono::Utc;
 use sha2::{Digest, Sha256};
@@ -32,6 +32,7 @@ const TEMP_ENTRY_PREFIXES: &[&str] = &[
     ".migrating-",
 ];
 const MIGRATION_SPACE_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
+const MIGRATION_PROMOTE_MARKER_FILE: &str = ".cookielauncher-migration-in-progress.json";
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 const COPY_START_PCT: u8 = 0;
 const COPY_END_PCT: u8 = 65;
@@ -90,25 +91,42 @@ impl Drop for CreatedTargetGuard {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MigrationPromoteMarker {
+    kind: BedrockDirectoryKind,
+    source_dir: String,
+    entries: Vec<String>,
+}
+
 #[derive(Default)]
 struct ReregisteredPackages {
     #[cfg(windows)]
-    entries: Vec<(PathBuf, PathBuf)>,
+    entries: Vec<(String, PathBuf, PathBuf)>,
 }
 
 impl ReregisteredPackages {
-    fn rollback_best_effort(&self) {
+    fn rollback_best_effort(&self) -> bool {
         #[cfg(windows)]
         {
-            for (old_loc, _new_loc) in self.entries.iter().rev() {
+            let mut all_ok = true;
+            for (full_name, old_loc, _new_loc) in self.entries.iter().rev() {
+                let _ = crate::uwp_backend::UwpAppxBackend::remove_package_preserving_data(
+                    full_name,
+                );
                 if let Err(err) = crate::uwp_backend::UwpAppxBackend::register_loose_package(old_loc)
                 {
+                    all_ok = false;
                     tracing::warn!(
                         "Failed to restore UWP package registration at '{}': {err}",
                         old_loc.display()
                     );
                 }
             }
+            all_ok
+        }
+        #[cfg(not(windows))]
+        {
+            true
         }
     }
 }
@@ -147,7 +165,7 @@ pub async fn migrate_directory(
         ));
     }
 
-    if is_bedrock_running() {
+    if is_bedrock_running_async().await {
         return Err(BedrockError::GameAlreadyRunning(
             "Close Minecraft Bedrock Edition before migrating directories".to_string(),
         ));
@@ -184,22 +202,26 @@ pub async fn migrate_directory(
 
     let source_for_scan = dirs.source_dir.clone();
     let target_for_scan = dirs.target_dir.clone();
-    let (scan, free_disk_bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let (scan, free_disk_bytes, is_same_vol) = tokio::task::spawn_blocking(move || -> Result<_> {
         ensure_dir_not_reparse(&source_for_scan)?;
         ensure_dir_not_reparse(&target_for_scan)?;
         reject_nested_paths(&source_for_scan, &target_for_scan)?;
+        recover_interrupted_promote_if_matching(&target_for_scan, kind, &source_for_scan)?;
         let summary = scan_source_directory(&source_for_scan)?;
         check_destination_conflicts(&target_for_scan, &summary.top_level_entries)?;
-        let free = find_free_disk_bytes(&target_for_scan);
-        Ok((summary, free))
+        let same_vol = same_volume(&source_for_scan, &target_for_scan);
+        let free = find_free_disk_bytes_opt(&target_for_scan);
+        Ok((summary, free, same_vol))
     })
     .await
     .map_err(|err| BedrockError::WinRtError(format!("Directory scan worker failed: {err}")))??;
 
-    if !has_sufficient_disk_space(scan.total_bytes, free_disk_bytes) {
+    let skip_space_check = is_same_vol && scan.file_count > 0;
+    if !skip_space_check && !has_sufficient_disk_space(scan.total_bytes, free_disk_bytes) {
         let required = scan.total_bytes.saturating_add(MIGRATION_SPACE_HEADROOM_BYTES);
+        let found = free_disk_bytes.unwrap_or(0);
         return Err(BedrockError::InsufficientDiskSpace(format!(
-            "Need at least {required} bytes free at '{}', found {free_disk_bytes}",
+            "Need at least {required} bytes free at '{}', found {found}",
             dirs.target_dir.display()
         )));
     }
@@ -215,12 +237,51 @@ pub async fn migrate_directory(
     let total_bytes = scan.total_bytes;
     let stage_sink = Arc::clone(&sink);
 
-    let (created_target_dir, moved_files, moved_bytes) =
-        tokio::task::spawn_blocking(move || -> Result<(bool, u64, u64)> {
+    let (created_target_dir, moved_files, moved_bytes, moved_via_same_volume_rename) =
+        tokio::task::spawn_blocking(move || -> Result<(bool, u64, u64, bool)> {
             let created_target_dir = ensure_target_directory_exists(&copy_target)?;
             let mut created_guard = CreatedTargetGuard::new(copy_target.clone(), created_target_dir);
 
             if !copy_entries.is_empty() {
+                if is_same_vol
+                    && total_files > 0
+                    && try_rename_entries_same_volume(&copy_source, &copy_target, &copy_entries)?
+                {
+                    emit_progress(
+                        stage_sink.as_ref(),
+                        kind,
+                        BedrockMigrationStage::Copying,
+                        total_files,
+                        total_files,
+                        total_bytes,
+                        total_bytes,
+                        COPY_END_PCT,
+                        None,
+                    );
+                    emit_progress(
+                        stage_sink.as_ref(),
+                        kind,
+                        BedrockMigrationStage::Verifying,
+                        total_files,
+                        total_files,
+                        total_bytes,
+                        total_bytes,
+                        VERIFY_END_PCT,
+                        None,
+                    );
+                    created_guard.disarm();
+                    return Ok((created_target_dir, total_files, total_bytes, true));
+                }
+
+                if !has_sufficient_disk_space(total_bytes, free_disk_bytes) {
+                    let required = total_bytes.saturating_add(MIGRATION_SPACE_HEADROOM_BYTES);
+                    let found = free_disk_bytes.unwrap_or(0);
+                    return Err(BedrockError::InsufficientDiskSpace(format!(
+                        "Need at least {required} bytes free at '{}', found {found}",
+                        copy_target.display()
+                    )));
+                }
+
                 let staging_dir = copy_target.join(format!(".migrating-{}", Uuid::new_v4()));
                 let long_staging = to_windows_long_path(&staging_dir);
                 std::fs::create_dir_all(&long_staging)
@@ -247,7 +308,15 @@ pub async fn migrate_directory(
                     stage_sink.as_ref(),
                 )?;
 
-                promote_staged_entries(&staging_dir, &copy_target, &copy_entries)?;
+                write_promote_marker(&copy_target, kind, &copy_source, &copy_entries)?;
+                if let Err((err, rolled_back_all)) =
+                    promote_staged_entries(&staging_dir, &copy_target, &copy_entries)
+                {
+                    if rolled_back_all {
+                        remove_promote_marker(&copy_target);
+                    }
+                    return Err(err);
+                }
                 let _ = std::fs::remove_dir(&long_staging);
                 staging_guard.disarm();
                 created_guard.disarm();
@@ -255,10 +324,11 @@ pub async fn migrate_directory(
                     created_target_dir,
                     copy_output.records.len() as u64,
                     copy_output.total_bytes,
+                    false,
                 ))
             } else {
                 created_guard.disarm();
-                Ok((created_target_dir, 0, 0))
+                Ok((created_target_dir, 0, 0, false))
             }
         })
         .await
@@ -279,10 +349,15 @@ pub async fn migrate_directory(
                 reregistered = tracked;
             }
             Ok(Err(err)) | Err(err) => {
+                let source_rb = dirs.source_dir.clone();
                 let target_rb = dirs.target_dir.clone();
                 let entries_rb = top_level_entries.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    remove_promoted_entries(&target_rb, &entries_rb, created_target_dir);
+                    if moved_via_same_volume_rename {
+                        rename_entries_back(&target_rb, &source_rb, &entries_rb, created_target_dir);
+                    } else {
+                        remove_promoted_entries(&target_rb, &entries_rb, created_target_dir);
+                    }
                 })
                 .await;
                 return Err(err);
@@ -312,14 +387,34 @@ pub async fn migrate_directory(
     .await;
 
     if let Err(err) = db_result {
+        let source_rb = dirs.source_dir.clone();
         let target_rb = dirs.target_dir.clone();
         let entries_rb = top_level_entries.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            reregistered.rollback_best_effort();
-            remove_promoted_entries(&target_rb, &entries_rb, created_target_dir);
+        let rollback_ok = tokio::task::spawn_blocking(move || {
+            let ok = reregistered.rollback_best_effort();
+            if ok {
+                if moved_via_same_volume_rename {
+                    rename_entries_back(&target_rb, &source_rb, &entries_rb, created_target_dir);
+                } else {
+                    remove_promoted_entries(&target_rb, &entries_rb, created_target_dir);
+                }
+            }
+            ok
         })
-        .await;
+        .await
+        .unwrap_or(false);
+        if !rollback_ok {
+            return Err(BedrockError::WinRtError(format!(
+                "{err}. Migrated files were preserved at '{}' to avoid breaking Windows UWP package registration.",
+                dirs.target_dir.display()
+            )));
+        }
         return Err(err);
+    }
+
+    if !moved_via_same_volume_rename {
+        let marker_target = dirs.target_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || remove_promote_marker(&marker_target)).await;
     }
 
     emit_progress(
@@ -338,7 +433,12 @@ pub async fn migrate_directory(
     let cleanup_default = dirs.default_dir.clone();
     let cleanup_entries = top_level_entries;
     let cleanup_warning = tokio::task::spawn_blocking(move || {
-        cleanup_old_source(&cleanup_source, &cleanup_default, &cleanup_entries)
+        cleanup_old_source(
+            &cleanup_source,
+            &cleanup_default,
+            &cleanup_entries,
+            moved_via_same_volume_rename,
+        )
     })
     .await
     .map_err(|err| format!("Cleanup worker failed: {err}"))
@@ -437,9 +537,11 @@ fn build_migration_plan(
     if !dirs.same_directory {
         check_destination_conflicts(&dirs.target_dir, &scan.top_level_entries)?;
     }
-    let free_disk_bytes = find_free_disk_bytes(&dirs.target_dir);
-    let has_sufficient_space =
-        dirs.same_directory || has_sufficient_disk_space(scan.total_bytes, free_disk_bytes);
+    let free_disk_bytes = find_free_disk_bytes_opt(&dirs.target_dir);
+    let is_same_vol = !dirs.same_directory && same_volume(&dirs.source_dir, &dirs.target_dir);
+    let has_sufficient_space = dirs.same_directory
+        || (is_same_vol && scan.file_count > 0)
+        || has_sufficient_disk_space(scan.total_bytes, free_disk_bytes);
 
     Ok(BedrockDirectoryMigrationPlan {
         kind,
@@ -449,17 +551,133 @@ fn build_migration_plan(
         same_directory: dirs.same_directory,
         file_count: scan.file_count,
         total_bytes: scan.total_bytes,
-        free_disk_bytes,
+        free_disk_bytes: free_disk_bytes.unwrap_or(0),
         has_sufficient_space,
         bedrock_running: is_bedrock_running(),
         has_active_tasks,
     })
 }
 
-fn has_sufficient_disk_space(total_bytes: u64, free_disk_bytes: u64) -> bool {
-    total_bytes == 0
-        || free_disk_bytes == 0
-        || free_disk_bytes >= total_bytes.saturating_add(MIGRATION_SPACE_HEADROOM_BYTES)
+#[cfg(windows)]
+fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .find(|ancestor| std::fs::metadata(to_windows_long_path(ancestor)).is_ok())
+        .map(Path::to_path_buf)
+}
+
+#[cfg(windows)]
+fn volume_path_name(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::GetVolumePathNameW;
+    use windows_core::PCWSTR;
+
+    let ancestor = nearest_existing_ancestor(path)?;
+    let long_ancestor = to_windows_long_path(&ancestor);
+    let wide_path: Vec<u16> = long_ancestor
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut buf = vec![0_u16; wide_path.len().max(260) + 1];
+    unsafe { GetVolumePathNameW(PCWSTR::from_raw(wide_path.as_ptr()), &mut buf) }.ok()?;
+    let nul = buf.iter().position(|&ch| ch == 0).unwrap_or(buf.len());
+    if nul == 0 {
+        return None;
+    }
+    let raw = String::from_utf16_lossy(&buf[..nul]);
+    let stripped = raw
+        .strip_prefix("\\\\?\\UNC\\")
+        .map(|unc| format!("\\\\{unc}"))
+        .or_else(|| raw.strip_prefix("\\\\?\\").map(str::to_string))
+        .unwrap_or(raw);
+    Some(stripped.to_lowercase())
+}
+
+#[cfg(windows)]
+fn same_volume(source: &Path, target: &Path) -> bool {
+    match (volume_path_name(source), volume_path_name(target)) {
+        (Some(src_vol), Some(dst_vol)) => src_vol == dst_vol,
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn same_volume(_source: &Path, _target: &Path) -> bool {
+    false
+}
+
+fn try_rename_entries_same_volume(
+    source_dir: &Path,
+    target_dir: &Path,
+    top_level_entries: &[OsString],
+) -> Result<bool> {
+    const ERROR_NOT_SAME_DEVICE: i32 = 17;
+
+    let mut moved_entries: Vec<OsString> = Vec::with_capacity(top_level_entries.len());
+    for entry_name in top_level_entries {
+        let src_entry = source_dir.join(entry_name);
+        let dst_entry = target_dir.join(entry_name);
+        if let Err(err) = std::fs::rename(
+            to_windows_long_path(&src_entry),
+            to_windows_long_path(&dst_entry),
+        ) {
+            for moved in moved_entries.iter().rev() {
+                let from = target_dir.join(moved);
+                let to = source_dir.join(moved);
+                if let Err(rollback_err) =
+                    std::fs::rename(to_windows_long_path(&from), to_windows_long_path(&to))
+                {
+                    tracing::warn!(
+                        "Failed to roll back same-volume renamed entry '{}' to '{}': {rollback_err}",
+                        from.display(),
+                        to.display()
+                    );
+                }
+            }
+            if err.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE) {
+                return Ok(false);
+            }
+            return Err(map_migration_io_error(&dst_entry, err));
+        }
+        moved_entries.push(entry_name.clone());
+    }
+    Ok(true)
+}
+
+fn rename_entries_back(
+    target_dir: &Path,
+    source_dir: &Path,
+    top_level_entries: &[OsString],
+    created_target_dir: bool,
+) {
+    for entry_name in top_level_entries.iter().rev() {
+        let from = target_dir.join(entry_name);
+        let to = source_dir.join(entry_name);
+        let long_from = to_windows_long_path(&from);
+        if std::fs::symlink_metadata(&long_from).is_err() {
+            continue;
+        }
+        if let Err(err) = std::fs::rename(&long_from, to_windows_long_path(&to)) {
+            tracing::warn!(
+                "Failed to roll back same-volume migrated entry '{}' to '{}': {err}",
+                from.display(),
+                to.display()
+            );
+        }
+    }
+    if created_target_dir {
+        let _ = std::fs::remove_dir(to_windows_long_path(target_dir));
+    }
+}
+
+fn has_sufficient_disk_space(total_bytes: u64, free_disk_bytes: Option<u64>) -> bool {
+    if total_bytes == 0 {
+        return true;
+    }
+    match free_disk_bytes {
+        None => true,
+        Some(free) => free >= total_bytes.saturating_add(MIGRATION_SPACE_HEADROOM_BYTES),
+    }
 }
 
 fn is_temp_entry_name(name: &str) -> bool {
@@ -931,7 +1149,6 @@ fn copy_single_file_sha256(
         .map_err(|err| map_migration_io_error(dst_file, err))?;
     let mut hasher = Sha256::new();
     let mut file_size: u64 = 0;
-    let display_name = rel_path.to_string_lossy().into_owned();
 
     loop {
         let read_len = reader
@@ -959,7 +1176,7 @@ fn copy_single_file_sha256(
                 *copied_bytes,
                 total_bytes,
                 pct,
-                Some(display_name.clone()),
+                Some(rel_path.to_string_lossy().into_owned()),
             );
             *last_emit = Instant::now();
         }
@@ -967,9 +1184,6 @@ fn copy_single_file_sha256(
 
     writer
         .flush()
-        .map_err(|err| map_migration_io_error(dst_file, err))?;
-    writer
-        .sync_data()
         .map_err(|err| map_migration_io_error(dst_file, err))?;
 
     let sha256: [u8; 32] = hasher.finalize().into();
@@ -1029,7 +1243,6 @@ fn verify_copied_entries_sha256(
             File::open(&long_staged).map_err(|err| map_migration_io_error(&staged_file, err))?;
         let mut hasher = Sha256::new();
         let mut read_total: u64 = 0;
-        let display_name = record.rel_path.to_string_lossy().into_owned();
 
         loop {
             let read_len = reader
@@ -1055,7 +1268,7 @@ fn verify_copied_entries_sha256(
                     verified_bytes,
                     total_bytes,
                     pct,
-                    Some(display_name.clone()),
+                    Some(record.rel_path.to_string_lossy().into_owned()),
                 );
                 last_emit = Instant::now();
             }
@@ -1093,11 +1306,164 @@ fn verify_copied_entries_sha256(
     Ok(())
 }
 
+fn is_safe_single_segment_name(name: &str) -> bool {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+        || name.eq_ignore_ascii_case(MIGRATION_PROMOTE_MARKER_FILE)
+    {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
+fn write_promote_marker(
+    target_dir: &Path,
+    kind: BedrockDirectoryKind,
+    source_dir: &Path,
+    entries: &[OsString],
+) -> Result<()> {
+    let marker_path = target_dir.join(MIGRATION_PROMOTE_MARKER_FILE);
+    let long_marker = to_windows_long_path(&marker_path);
+    if let Ok(meta) = std::fs::symlink_metadata(&long_marker)
+        && (is_reparse_point_or_symlink(&meta) || !meta.is_file())
+    {
+        return Err(BedrockError::InvalidPathOrTraversal(format!(
+            "Migration marker '{}' is not a regular file",
+            marker_path.display()
+        )));
+    }
+    let entry_names: Vec<String> = entries
+        .iter()
+        .filter_map(|name| name.to_str().map(str::to_string))
+        .filter(|name| is_safe_single_segment_name(name))
+        .collect();
+    let marker = MigrationPromoteMarker {
+        kind,
+        source_dir: source_dir.to_string_lossy().into_owned(),
+        entries: entry_names,
+    };
+    let encoded = serde_json::to_vec(&marker).map_err(|err| {
+        BedrockError::InvalidPathOrTraversal(format!(
+            "Failed to serialize migration marker '{}': {err}",
+            marker_path.display()
+        ))
+    })?;
+    let mut file =
+        File::create(&long_marker).map_err(|err| map_migration_io_error(&marker_path, err))?;
+    file.write_all(&encoded)
+        .map_err(|err| map_migration_io_error(&marker_path, err))?;
+    file.sync_all()
+        .map_err(|err| map_migration_io_error(&marker_path, err))?;
+    Ok(())
+}
+
+fn remove_promote_marker(target_dir: &Path) {
+    let marker_path = target_dir.join(MIGRATION_PROMOTE_MARKER_FILE);
+    let long_marker = to_windows_long_path(&marker_path);
+    match std::fs::symlink_metadata(&long_marker) {
+        Ok(meta) => {
+            if !is_reparse_point_or_symlink(&meta)
+                && meta.is_file()
+                && let Err(err) = std::fs::remove_file(&long_marker)
+            {
+                tracing::warn!(
+                    "Failed to remove migration marker '{}': {err}",
+                    marker_path.display()
+                );
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => {
+            tracing::warn!(
+                "Failed to inspect migration marker '{}': {err}",
+                marker_path.display()
+            );
+        }
+    }
+}
+
+fn recover_interrupted_promote_if_matching(
+    target_dir: &Path,
+    kind: BedrockDirectoryKind,
+    source_dir: &Path,
+) -> Result<()> {
+    let marker_path = target_dir.join(MIGRATION_PROMOTE_MARKER_FILE);
+    let long_marker = to_windows_long_path(&marker_path);
+    let meta = match std::fs::symlink_metadata(&long_marker) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(map_migration_io_error(&marker_path, err)),
+    };
+    if is_reparse_point_or_symlink(&meta) || !meta.is_file() {
+        return Err(BedrockError::InvalidPathOrTraversal(format!(
+            "Migration marker '{}' must be a regular file",
+            marker_path.display()
+        )));
+    }
+    let raw =
+        std::fs::read(&long_marker).map_err(|err| map_migration_io_error(&marker_path, err))?;
+    let marker: MigrationPromoteMarker = serde_json::from_slice(&raw).map_err(|err| {
+        BedrockError::InvalidPathOrTraversal(format!(
+            "Failed to parse migration marker '{}': {err}",
+            marker_path.display()
+        ))
+    })?;
+    if marker.kind != kind
+        || normalize_for_exact_compare(Path::new(&marker.source_dir))
+            != normalize_for_exact_compare(source_dir)
+    {
+        return Ok(());
+    }
+    for name in &marker.entries {
+        if !is_safe_single_segment_name(name) {
+            tracing::warn!(
+                "Skipping unsafe entry name '{name}' in migration marker '{}'",
+                marker_path.display()
+            );
+            continue;
+        }
+        let entry_path = target_dir.join(name);
+        let long_entry = to_windows_long_path(&entry_path);
+        let entry_meta = match std::fs::symlink_metadata(&long_entry) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(map_migration_io_error(&entry_path, err)),
+        };
+        if is_reparse_point_or_symlink(&entry_meta) {
+            tracing::warn!(
+                "Skipping symlink or reparse point '{}' during interrupted migration recovery",
+                entry_path.display()
+            );
+            continue;
+        }
+        let remove_result = if entry_meta.is_dir() {
+            std::fs::remove_dir_all(&long_entry)
+        } else if entry_meta.is_file() {
+            std::fs::remove_file(&long_entry)
+        } else {
+            continue;
+        };
+        if let Err(err) = remove_result {
+            return Err(map_migration_io_error(&entry_path, err));
+        }
+    }
+    std::fs::remove_file(&long_marker).map_err(|err| map_migration_io_error(&marker_path, err))?;
+    Ok(())
+}
+
 fn promote_staged_entries(
     staging_dir: &Path,
     target_dir: &Path,
     top_level_entries: &[OsString],
-) -> Result<()> {
+) -> std::result::Result<(), (BedrockError, bool)> {
     let mut promoted: Vec<&OsString> = Vec::with_capacity(top_level_entries.len());
     for entry_name in top_level_entries {
         let staged_entry = staging_dir.join(entry_name);
@@ -1106,12 +1472,14 @@ fn promote_staged_entries(
             to_windows_long_path(&staged_entry),
             to_windows_long_path(&final_entry),
         ) {
+            let mut rolled_back_all = true;
             for moved_name in promoted.iter().rev() {
                 let from = target_dir.join(moved_name);
                 let to = staging_dir.join(moved_name);
                 if let Err(rollback_err) =
                     std::fs::rename(to_windows_long_path(&from), to_windows_long_path(&to))
                 {
+                    rolled_back_all = false;
                     tracing::warn!(
                         "Failed to roll back promoted migration entry '{}' to '{}': {rollback_err}",
                         from.display(),
@@ -1119,7 +1487,7 @@ fn promote_staged_entries(
                     );
                 }
             }
-            return Err(map_migration_io_error(&final_entry, err));
+            return Err((map_migration_io_error(&final_entry, err), rolled_back_all));
         }
         promoted.push(entry_name);
     }
@@ -1131,13 +1499,24 @@ fn remove_promoted_entries(
     top_level_entries: &[OsString],
     created_target_dir: bool,
 ) {
+    let mut all_removed = true;
     for entry_name in top_level_entries {
         let entry_path = target_dir.join(entry_name);
         let long_path = to_windows_long_path(&entry_path);
-        let Ok(meta) = std::fs::symlink_metadata(&long_path) else {
-            continue;
+        let meta = match std::fs::symlink_metadata(&long_path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => {
+                all_removed = false;
+                tracing::warn!(
+                    "Failed to inspect migrated entry '{}' during rollback: {err}",
+                    entry_path.display()
+                );
+                continue;
+            }
         };
         if is_reparse_point_or_symlink(&meta) {
+            all_removed = false;
             tracing::warn!(
                 "Skipping rollback removal of symlink or reparse point '{}'",
                 entry_path.display()
@@ -1149,14 +1528,19 @@ fn remove_promoted_entries(
         } else if meta.is_file() {
             std::fs::remove_file(&long_path)
         } else {
+            all_removed = false;
             continue;
         };
         if let Err(err) = result {
+            all_removed = false;
             tracing::warn!(
                 "Failed to roll back migrated entry '{}': {err}",
                 entry_path.display()
             );
         }
+    }
+    if all_removed {
+        remove_promote_marker(target_dir);
     }
     if created_target_dir {
         let _ = std::fs::remove_dir(to_windows_long_path(target_dir));
@@ -1174,7 +1558,13 @@ fn reregister_dev_mode_packages(
 
         let mut tracked = ReregisteredPackages::default();
         for family in [MINECRAFT_RELEASE_PFN, MINECRAFT_PREVIEW_PFN] {
-            let packages = UwpAppxBackend::query_installed_packages_for_family(family)?;
+            let packages = match UwpAppxBackend::query_installed_packages_for_family(family) {
+                Ok(packages) => packages,
+                Err(err) => {
+                    tracked.rollback_best_effort();
+                    return Err(err);
+                }
+            };
             for pkg in packages {
                 if !pkg.is_development_mode {
                     continue;
@@ -1194,11 +1584,16 @@ fn reregister_dev_mode_packages(
                 if !new_loc.join("AppxManifest.xml").is_file() {
                     continue;
                 }
-                if let Err(err) = UwpAppxBackend::register_loose_package(&new_loc) {
+                if let Err(err) = UwpAppxBackend::remove_package_preserving_data(&pkg.full_name) {
                     tracked.rollback_best_effort();
                     return Err(err);
                 }
-                tracked.entries.push((old_loc, new_loc));
+                if let Err(err) = UwpAppxBackend::register_loose_package(&new_loc) {
+                    let _ = UwpAppxBackend::register_loose_package(&old_loc);
+                    tracked.rollback_best_effort();
+                    return Err(err);
+                }
+                tracked.entries.push((pkg.full_name, old_loc, new_loc));
             }
         }
         Ok(tracked)
@@ -1299,42 +1694,45 @@ fn cleanup_old_source(
     source_dir: &Path,
     default_dir: &Path,
     top_level_entries: &[OsString],
+    moved_via_same_volume_rename: bool,
 ) -> Option<String> {
     let mut warnings = Vec::new();
 
-    for entry_name in top_level_entries {
-        let old_entry = source_dir.join(entry_name);
-        let long_old = to_windows_long_path(&old_entry);
-        let meta = match std::fs::symlink_metadata(&long_old) {
-            Ok(meta) => meta,
-            Err(err) if err.kind() == ErrorKind::NotFound => continue,
-            Err(err) => {
+    if !moved_via_same_volume_rename {
+        for entry_name in top_level_entries {
+            let old_entry = source_dir.join(entry_name);
+            let long_old = to_windows_long_path(&old_entry);
+            let meta = match std::fs::symlink_metadata(&long_old) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == ErrorKind::NotFound => continue,
+                Err(err) => {
+                    warnings.push(format!(
+                        "Failed to inspect old entry '{}': {err}",
+                        old_entry.display()
+                    ));
+                    continue;
+                }
+            };
+            if is_reparse_point_or_symlink(&meta) {
                 warnings.push(format!(
-                    "Failed to inspect old entry '{}': {err}",
+                    "Skipped symlink or reparse point '{}'",
                     old_entry.display()
                 ));
                 continue;
             }
-        };
-        if is_reparse_point_or_symlink(&meta) {
-            warnings.push(format!(
-                "Skipped symlink or reparse point '{}'",
-                old_entry.display()
-            ));
-            continue;
-        }
-        let remove_result = if meta.is_dir() {
-            std::fs::remove_dir_all(&long_old)
-        } else if meta.is_file() {
-            std::fs::remove_file(&long_old)
-        } else {
-            continue;
-        };
-        if let Err(err) = remove_result {
-            warnings.push(format!(
-                "Failed to remove old entry '{}': {err}",
-                old_entry.display()
-            ));
+            let remove_result = if meta.is_dir() {
+                std::fs::remove_dir_all(&long_old)
+            } else if meta.is_file() {
+                std::fs::remove_file(&long_old)
+            } else {
+                continue;
+            };
+            if let Err(err) = remove_result {
+                warnings.push(format!(
+                    "Failed to remove old entry '{}': {err}",
+                    old_entry.display()
+                ));
+            }
         }
     }
 
@@ -1709,6 +2107,155 @@ mod tests {
         assert_eq!(std::fs::read(&existing_target)?, b"target-bytes");
 
         state.db.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn has_sufficient_disk_space_rejects_zero_and_accepts_unknown() {
+        assert!(!has_sufficient_disk_space(1024, Some(0)));
+        assert!(has_sufficient_disk_space(1024, None));
+        assert!(has_sufficient_disk_space(
+            1024,
+            Some(1024 + MIGRATION_SPACE_HEADROOM_BYTES)
+        ));
+        assert!(!has_sufficient_disk_space(
+            1024,
+            Some(1024 + MIGRATION_SPACE_HEADROOM_BYTES - 1)
+        ));
+        assert!(has_sufficient_disk_space(0, Some(0)));
+    }
+
+    #[tokio::test]
+    async fn same_volume_migration_rolls_back_entries_on_db_error() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let source_dir = state.paths.com_mojang_backups_dir();
+        let file_a = source_dir.join("a.zip");
+        let file_b = source_dir.join("b.zip");
+        std::fs::write(&file_a, b"alpha-data")?;
+        std::fs::write(&file_b, b"beta-data")?;
+
+        let target_dir = tmp.path().join("same-vol-target");
+        #[cfg(windows)]
+        assert!(same_volume(&source_dir, &target_dir));
+
+        sqlx::query(
+            "CREATE TRIGGER fail_settings_update
+             BEFORE UPDATE ON bedrock_settings
+             BEGIN SELECT RAISE(ABORT, 'injected db failure'); END;",
+        )
+        .execute(state.db.pool())
+        .await?;
+        sqlx::query(
+            "CREATE TRIGGER fail_settings_insert
+             BEFORE INSERT ON bedrock_settings
+             BEGIN SELECT RAISE(ABORT, 'injected db failure'); END;",
+        )
+        .execute(state.db.pool())
+        .await?;
+
+        let sink = Arc::new(RecordingMigrationSink::new());
+        let err = state
+            .migrate_directory(
+                BedrockDirectoryKind::Backups,
+                Some(target_dir.to_string_lossy().into_owned()),
+                sink,
+            )
+            .await;
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&file_a)?, b"alpha-data");
+        assert_eq!(std::fs::read(&file_b)?, b"beta-data");
+        assert!(!target_dir.exists());
+
+        state.db.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn recover_interrupted_promote_cleans_matching_marker_only() -> TestResult {
+        let tmp = TempDir::new()?;
+        let source_dir = tmp.path().join("source");
+        let target_dir = tmp.path().join("target");
+        let outside_file = tmp.path().join("outside.txt");
+        std::fs::create_dir_all(&source_dir)?;
+        std::fs::create_dir_all(target_dir.join("partial-dir"))?;
+        std::fs::write(target_dir.join("partial-dir").join("file.bin"), b"partial")?;
+        std::fs::write(target_dir.join("partial.zip"), b"half")?;
+        std::fs::write(target_dir.join("unrelated.txt"), b"keep")?;
+        std::fs::write(&outside_file, b"untouched")?;
+
+        let marker = MigrationPromoteMarker {
+            kind: BedrockDirectoryKind::Backups,
+            source_dir: source_dir.to_string_lossy().into_owned(),
+            entries: vec![
+                "partial-dir".to_string(),
+                "partial.zip".to_string(),
+                "../outside.txt".to_string(),
+            ],
+        };
+        std::fs::write(
+            target_dir.join(MIGRATION_PROMOTE_MARKER_FILE),
+            serde_json::to_vec(&marker)?,
+        )?;
+
+        recover_interrupted_promote_if_matching(
+            &target_dir,
+            BedrockDirectoryKind::Backups,
+            &source_dir,
+        )?;
+
+        assert!(!target_dir.join("partial-dir").exists());
+        assert!(!target_dir.join("partial.zip").exists());
+        assert!(!target_dir.join(MIGRATION_PROMOTE_MARKER_FILE).exists());
+        assert_eq!(std::fs::read(target_dir.join("unrelated.txt"))?, b"keep");
+        assert_eq!(std::fs::read(&outside_file)?, b"untouched");
+        Ok(())
+    }
+
+    #[test]
+    fn recover_interrupted_promote_preserves_target_on_mismatch() -> TestResult {
+        let tmp = TempDir::new()?;
+        let source_a = tmp.path().join("source-a");
+        let source_b = tmp.path().join("source-b");
+        let target_dir = tmp.path().join("target");
+        std::fs::create_dir_all(&source_a)?;
+        std::fs::create_dir_all(&source_b)?;
+        std::fs::create_dir_all(&target_dir)?;
+        std::fs::write(target_dir.join("dup.zip"), b"existing")?;
+
+        let marker = MigrationPromoteMarker {
+            kind: BedrockDirectoryKind::Backups,
+            source_dir: source_a.to_string_lossy().into_owned(),
+            entries: vec!["dup.zip".to_string()],
+        };
+        std::fs::write(
+            target_dir.join(MIGRATION_PROMOTE_MARKER_FILE),
+            serde_json::to_vec(&marker)?,
+        )?;
+
+        recover_interrupted_promote_if_matching(
+            &target_dir,
+            BedrockDirectoryKind::Backups,
+            &source_b,
+        )?;
+        assert!(target_dir.join("dup.zip").exists());
+        assert!(target_dir.join(MIGRATION_PROMOTE_MARKER_FILE).exists());
+        assert!(matches!(
+            check_destination_conflicts(&target_dir, &[OsString::from("dup.zip")]),
+            Err(BedrockError::AlreadyExists(_))
+        ));
+
+        recover_interrupted_promote_if_matching(
+            &target_dir,
+            BedrockDirectoryKind::Versions,
+            &source_a,
+        )?;
+        assert!(target_dir.join("dup.zip").exists());
+        assert!(target_dir.join(MIGRATION_PROMOTE_MARKER_FILE).exists());
+        assert!(matches!(
+            check_destination_conflicts(&target_dir, &[OsString::from("dup.zip")]),
+            Err(BedrockError::AlreadyExists(_))
+        ));
         Ok(())
     }
 }

@@ -143,14 +143,15 @@ pub async fn delete_installation(
     id: &str,
     delete_data: bool,
 ) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    let current = fetch_installation(&mut tx, id).await?;
+    let mut conn = pool.acquire().await?;
+    let current = fetch_installation(&mut conn, id).await?;
+    drop(conn);
 
     let encoded_id = serde_json::to_string(id).map_err(|err| {
         BedrockError::DbError(format!("Failed to encode installation ID '{id}': {err}"))
     })?;
-    let active_synced_matches: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM bedrock_settings
+    let matched_keys: Vec<String> = sqlx::query_scalar(
+        "SELECT key FROM bedrock_settings
          WHERE key IN (
              'active_synced_uwp_installation_id',
              'active_synced_gdk_installation_id',
@@ -160,13 +161,30 @@ pub async fn delete_installation(
          ) AND value = ?",
     )
     .bind(&encoded_id)
-    .fetch_one(&mut *tx)
+    .fetch_all(pool)
     .await?;
 
-    if (delete_data || active_synced_matches > 0) && crate::system::is_bedrock_running() {
-        return Err(BedrockError::GameAlreadyRunning(
-            "Close Minecraft Bedrock Edition before deleting this installation".to_string(),
-        ));
+    if delete_data || !matched_keys.is_empty() {
+        let running = tokio::task::spawn_blocking(crate::system::is_bedrock_running)
+            .await
+            .map_err(|err| {
+                BedrockError::WinRtError(format!("Process check worker failed: {err}"))
+            })?;
+        if running {
+            return Err(BedrockError::GameAlreadyRunning(
+                "Close Minecraft Bedrock Edition before deleting this installation".to_string(),
+            ));
+        }
+    }
+
+    if !matched_keys.is_empty() && !delete_data {
+        crate::mojang_data::flush_live_com_mojang_to_installation(
+            pool,
+            paths,
+            &current,
+            &matched_keys,
+        )
+        .await?;
     }
 
     let mut staged_dir: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
@@ -205,11 +223,17 @@ pub async fn delete_installation(
         }
     }
 
+    let mut tx = pool.begin().await?;
     let db_result: Result<()> = async {
-        sqlx::query("DELETE FROM bedrock_installations WHERE id = ?")
+        let deleted = sqlx::query("DELETE FROM bedrock_installations WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        if deleted.rows_affected() == 0 {
+            return Err(BedrockError::NotFound(format!(
+                "Installation '{id}' was not found"
+            )));
+        }
 
         let now = Utc::now().to_rfc3339();
         sqlx::query(

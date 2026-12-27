@@ -46,9 +46,8 @@ pub async fn get_recent_worlds<R: Runtime>(
         display_statuses.unwrap_or(EnumSet::all()),
     )
     .await?;
-    for world in &mut result {
-        adapt_world_icon(&app_handle, &mut world.world);
-    }
+    adapt_world_icons(&app_handle, result.iter_mut().map(|w| &mut w.world))
+        .await;
     Ok(result)
 }
 
@@ -58,9 +57,7 @@ pub async fn get_instance_worlds<R: Runtime>(
     instance_id: &str,
 ) -> Result<Vec<World>> {
     let mut result = worlds::get_instance_worlds(instance_id).await?;
-    for world in &mut result {
-        adapt_world_icon(&app_handle, world);
-    }
+    adapt_world_icons(&app_handle, result.iter_mut()).await;
     Ok(result)
 }
 
@@ -71,31 +68,65 @@ pub async fn get_singleplayer_world<R: Runtime>(
     world: &str,
 ) -> Result<World> {
     let mut world = worlds::get_singleplayer_world(instance, world).await?;
-    adapt_world_icon(&app_handle, &mut world);
+    adapt_world_icons(&app_handle, std::iter::once(&mut world)).await;
     Ok(world)
 }
 
-fn adapt_world_icon<R: Runtime>(app_handle: &AppHandle<R>, world: &mut World) {
-    if let Some(Either::Left(icon_path)) = &world.icon {
-        let icon_path = icon_path.clone();
-        if let Ok(new_url) = super::utils::tauri_convert_file_src(&icon_path) {
-            world.icon = Some(Either::Right(new_url));
-            if let Err(e) =
-                app_handle.asset_protocol_scope().allow_file(&icon_path)
-            {
-                tracing::warn!(
-                    "Failed to allow file access for icon {}: {}",
-                    icon_path.display(),
-                    e
-                );
+async fn adapt_world_icons<'a, R: Runtime>(
+    app_handle: &AppHandle<R>,
+    worlds: impl IntoIterator<Item = &'a mut World>,
+) {
+    let worlds = worlds.into_iter().collect::<Vec<_>>();
+    let paths = worlds
+        .iter()
+        .map(|world| match &world.icon {
+            Some(Either::Left(icon_path)) => Some(icon_path.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if paths.iter().all(Option::is_none) {
+        return;
+    }
+    let convert_paths = paths.clone();
+    let converted = tokio::task::spawn_blocking(move || {
+        convert_paths
+            .into_iter()
+            .map(|path| path.map(|p| super::utils::tauri_convert_file_src(&p)))
+            .collect::<Vec<_>>()
+    })
+    .await;
+    let Ok(converted) = converted else {
+        tracing::warn!("Failed to resolve world icon paths");
+        return;
+    };
+    let scope = app_handle.asset_protocol_scope();
+    for ((world, icon_path), result) in
+        worlds.into_iter().zip(paths).zip(converted)
+    {
+        let (Some(icon_path), Some(result)) = (icon_path, result) else {
+            continue;
+        };
+        match result {
+            Ok(new_url) => {
+                world.icon = Some(Either::Right(new_url));
+                if !scope.is_allowed(&icon_path)
+                    && let Err(e) = scope.allow_file(&icon_path)
+                {
+                    tracing::warn!(
+                        "Failed to allow file access for icon {}: {}",
+                        icon_path.display(),
+                        e
+                    );
+                }
             }
-        } else {
-            tracing::warn!(
-                "Encountered invalid icon path for world {}: {}",
-                world.name,
-                icon_path.display()
-            );
-            world.icon = None;
+            Err(_) => {
+                tracing::warn!(
+                    "Encountered invalid icon path for world {}: {}",
+                    world.name,
+                    icon_path.display()
+                );
+                world.icon = None;
+            }
         }
     }
 }

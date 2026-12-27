@@ -15,7 +15,7 @@ export function createIconCache(): IconCacheContext {
 				if (existing) return existing
 				const request = source
 					.arrayBuffer()
-					.then((buffer) => cacheIconBytes(Array.from(new Uint8Array(buffer))))
+					.then((buffer) => cacheIconBytes(new Uint8Array(buffer)))
 					.then(convertFileSrc)
 					.then((url) => {
 						resolvedBlobs.set(source, url)

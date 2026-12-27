@@ -3,13 +3,12 @@
 </template>
 
 <script setup lang="ts">
-import '#ui/utils/ace-theme'
-
 import { useResizeObserver } from '@vueuse/core'
 import type { Ace } from 'ace-builds'
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 
 import ace from '#ui/utils/ace-core'
+import { loadAceMode } from '#ui/utils/ace-theme'
 
 const model = defineModel<string>({ required: true })
 
@@ -33,13 +32,26 @@ const emit = defineEmits<{
 const container = useTemplateRef('container')
 let editor: Ace.Editor | null = null
 let isSettingValue = false
+let modeRequestId = 0
+let isUnmounted = false
+
+async function applyMode(lang: string) {
+	const requestId = ++modeRequestId
+	try {
+		const resolved = await loadAceMode(lang)
+		if (isUnmounted || !editor || requestId !== modeRequestId) return
+		editor.setOption('mode', `ace/mode/${resolved}`)
+	} catch (error) {
+		console.error('Failed to load Ace mode:', error)
+	}
+}
 
 onMounted(() => {
 	if (!container.value) return
 
 	const instance = ace.edit(container.value, {
 		value: model.value,
-		mode: `ace/mode/${props.lang}`,
+		mode: 'ace/mode/text',
 		theme: 'ace/theme/modrinth',
 		readOnly: props.readonly,
 		printMargin: false,
@@ -52,9 +64,12 @@ onMounted(() => {
 	})
 	editor = instance
 	emit('init', instance)
+	void applyMode(props.lang)
 })
 
 onBeforeUnmount(() => {
+	isUnmounted = true
+	modeRequestId++
 	editor?.destroy()
 	editor = null
 })
@@ -73,7 +88,9 @@ watch(model, (value) => {
 
 watch(
 	() => props.lang,
-	(lang) => editor?.setOption('mode', `ace/mode/${lang}`),
+	(lang) => {
+		void applyMode(lang)
+	},
 )
 
 watch(

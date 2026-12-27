@@ -11,10 +11,11 @@ use crate::paths::{
     BedrockPaths, RESERVED_WINDOWS_NAMES, to_windows_long_path, validate_custom_versions_dir,
     validate_directory_name,
 };
-use crate::system::find_free_disk_bytes;
+use crate::system::find_free_disk_bytes_opt;
 use crate::versions::resolve_concrete_version;
 use crate::wu_soap::{
-    is_allowed_cdn_url, is_allowed_redirect_url, resolve_release_package_location,
+    is_allowed_cdn_url, is_allowed_redirect_url, package_arch_rank,
+    resolve_release_package_location,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -26,10 +27,12 @@ use reqwest::StatusCode;
 use sha1_smol::Sha1;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -74,8 +77,20 @@ impl Drop for VersionReservation {
 }
 
 #[derive(Debug)]
+pub(crate) struct TaskRegistrationGuard {
+    tasks: Arc<DashMap<String, ActiveTaskEntry>>,
+    task_id: String,
+}
+
+impl Drop for TaskRegistrationGuard {
+    fn drop(&mut self) {
+        self.tasks.remove(&self.task_id);
+    }
+}
+
+#[derive(Debug)]
 pub struct BedrockTaskManager {
-    tasks: DashMap<String, ActiveTaskEntry>,
+    tasks: Arc<DashMap<String, ActiveTaskEntry>>,
     active_versions: Arc<DashMap<String, String>>,
     semaphore: Arc<Semaphore>,
     extract_semaphore: Arc<Semaphore>,
@@ -90,7 +105,7 @@ impl Default for BedrockTaskManager {
 impl BedrockTaskManager {
     pub fn new() -> Self {
         Self {
-            tasks: DashMap::new(),
+            tasks: Arc::new(DashMap::new()),
             active_versions: Arc::new(DashMap::new()),
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_SLOTS)),
             extract_semaphore: Arc::new(Semaphore::new(1)),
@@ -113,6 +128,12 @@ impl BedrockTaskManager {
         Ok(())
     }
 
+    pub fn cancel_all(&self) {
+        for entry in self.tasks.as_ref() {
+            entry.cancel.cancel();
+        }
+    }
+
     pub(crate) fn reserve_version(
         &self,
         version_uuid: &str,
@@ -132,20 +153,20 @@ impl BedrockTaskManager {
         }
     }
 
-    fn register_task(&self, task_id: String, cancel: CancellationToken) {
-        self.tasks.insert(task_id, ActiveTaskEntry { cancel });
+    fn register_task(&self, task_id: String, cancel: CancellationToken) -> TaskRegistrationGuard {
+        self.tasks.insert(task_id.clone(), ActiveTaskEntry { cancel });
+        TaskRegistrationGuard {
+            tasks: Arc::clone(&self.tasks),
+            task_id,
+        }
     }
 
-    fn unregister_task(&self, task_id: &str) {
-        self.tasks.remove(task_id);
-    }
-
-    pub(crate) fn register_inline_task(&self, task_id: String, cancel: CancellationToken) {
-        self.register_task(task_id, cancel);
-    }
-
-    pub(crate) fn unregister_inline_task(&self, task_id: &str) {
-        self.unregister_task(task_id);
+    pub(crate) fn register_inline_task(
+        &self,
+        task_id: String,
+        cancel: CancellationToken,
+    ) -> TaskRegistrationGuard {
+        self.register_task(task_id, cancel)
     }
 
     async fn acquire_download_slot(
@@ -244,7 +265,7 @@ pub async fn start_download_and_extract(
         )));
     }
     if version.package_format == BedrockPackageFormat::GdkMsixvc
-        && crate::system::is_bedrock_running()
+        && crate::system::is_bedrock_running_async().await
     {
         return Err(BedrockError::GameAlreadyRunning(
             "Close Minecraft Bedrock Edition before installing a GDK package".to_string(),
@@ -257,7 +278,7 @@ pub async fn start_download_and_extract(
         .task_manager
         .reserve_version(&version.uuid, &task_id)?;
     let cancel = CancellationToken::new();
-    state
+    let task_guard = state
         .task_manager
         .register_task(task_id.clone(), cancel.clone());
 
@@ -279,7 +300,7 @@ pub async fn start_download_and_extract(
     let (settings, versions_root, http_client) = match setup_result {
         Ok(values) => values,
         Err(err) => {
-            state.task_manager.unregister_task(&task_id);
+            drop(task_guard);
             drop(reservation);
             return Err(err);
         }
@@ -293,15 +314,19 @@ pub async fn start_download_and_extract(
     let db = state.db.clone();
     let paths = state.paths.clone();
     let task_manager = Arc::clone(&state.task_manager);
+    let launch_lock = Arc::clone(&state.launch_lock);
 
     tokio::spawn(async move {
-        let _reservation = reservation;
+        let reservation = reservation;
+        let task_guard = task_guard;
         let run_result = match version.package_format {
             BedrockPackageFormat::GdkMsixvc => {
                 execute_gdk_download_and_install(
                     db.pool(),
                     &http_client,
                     &task_manager,
+                    &launch_lock,
+                    true,
                     &version,
                     &settings,
                     &versions_root,
@@ -387,7 +412,8 @@ pub async fn start_download_and_extract(
             }
         };
 
-        task_manager.unregister_task(&task_id);
+        drop(task_guard);
+        drop(reservation);
         sink.on_task_finished(finished_event);
     });
 
@@ -408,7 +434,7 @@ pub(crate) async fn download_and_extract_uwp_inline(
 
     let task_id = Uuid::new_v4().to_string();
     let cancel = CancellationToken::new();
-    state
+    let task_guard = state
         .task_manager
         .register_task(task_id.clone(), cancel.clone());
     let _ = update_version_status(
@@ -429,6 +455,7 @@ pub(crate) async fn download_and_extract_uwp_inline(
         inner: Arc::clone(&sink),
         installation_id: installation_id.to_string(),
         version_uuid: version.uuid.clone(),
+        last_stage_percent: AtomicU16::new(u16::MAX),
     });
 
     let result = execute_download_and_extract(
@@ -448,7 +475,7 @@ pub(crate) async fn download_and_extract_uwp_inline(
     )
     .await;
 
-    state.task_manager.unregister_task(&task_id);
+    drop(task_guard);
     emit_task_finished(sink.as_ref(), &task_id, &result);
 
     if let Err(err) = result {
@@ -496,6 +523,7 @@ struct InlineStageForwardingSink {
     inner: Arc<dyn BedrockProgressSink>,
     installation_id: String,
     version_uuid: String,
+    last_stage_percent: AtomicU16,
 }
 
 impl BedrockProgressSink for InlineStageForwardingSink {
@@ -506,13 +534,16 @@ impl BedrockProgressSink for InlineStageForwardingSink {
             .map(|total| ((event.downloaded_bytes.min(total) as u128 * 100) / total as u128) as u8)
             .unwrap_or(0)
             .min(99);
+        let packed = (1_u16 << 8) | u16::from(percent);
         self.inner.on_download_progress(event);
-        self.inner.on_package_progress(BedrockPackageProgressEvent {
-            installation_id: self.installation_id.clone(),
-            version_uuid: self.version_uuid.clone(),
-            stage: crate::models::BedrockPackageStage::Downloading,
-            percent,
-        });
+        if self.last_stage_percent.swap(packed, Ordering::AcqRel) != packed {
+            self.inner.on_package_progress(BedrockPackageProgressEvent {
+                installation_id: self.installation_id.clone(),
+                version_uuid: self.version_uuid.clone(),
+                stage: crate::models::BedrockPackageStage::Downloading,
+                percent,
+            });
+        }
     }
 
     fn on_extract_progress(&self, event: BedrockExtractProgressEvent) {
@@ -523,13 +554,16 @@ impl BedrockProgressSink for InlineStageForwardingSink {
             0
         }
         .min(100);
+        let packed = (2_u16 << 8) | u16::from(percent);
         self.inner.on_extract_progress(event);
-        self.inner.on_package_progress(BedrockPackageProgressEvent {
-            installation_id: self.installation_id.clone(),
-            version_uuid: self.version_uuid.clone(),
-            stage: crate::models::BedrockPackageStage::Extracting,
-            percent,
-        });
+        if self.last_stage_percent.swap(packed, Ordering::AcqRel) != packed {
+            self.inner.on_package_progress(BedrockPackageProgressEvent {
+                installation_id: self.installation_id.clone(),
+                version_uuid: self.version_uuid.clone(),
+                stage: crate::models::BedrockPackageStage::Extracting,
+                percent,
+            });
+        }
     }
 
     fn on_package_progress(&self, event: BedrockPackageProgressEvent) {
@@ -560,6 +594,8 @@ async fn execute_gdk_download_and_install(
     pool: &SqlitePool,
     client: &reqwest::Client,
     task_manager: &BedrockTaskManager,
+    launch_lock: &tokio::sync::Mutex<()>,
+    acquire_launch_lock: bool,
     version: &crate::models::BedrockVersion,
     settings: &BedrockSettings,
     versions_root: &Path,
@@ -569,7 +605,19 @@ async fn execute_gdk_download_and_install(
 ) -> Result<()> {
     #[cfg(not(windows))]
     {
-        let _ = (pool, client, task_manager, version, settings, versions_root, task_id, cancel, sink);
+        let _ = (
+            pool,
+            client,
+            task_manager,
+            launch_lock,
+            acquire_launch_lock,
+            version,
+            settings,
+            versions_root,
+            task_id,
+            cancel,
+            sink,
+        );
         Err(BedrockError::UnsupportedPlatform(
             "GDK .msixvc installation is only supported on Windows".to_string(),
         ))
@@ -700,6 +748,17 @@ async fn execute_gdk_download_and_install(
             })?,
         };
 
+        let _launch_guard = if acquire_launch_lock {
+            Some(launch_lock.try_lock().map_err(|_| {
+                BedrockError::IoLocked(
+                    "Another Bedrock launch, backup, restore, or deletion operation is already in progress"
+                        .to_string(),
+                )
+            })?)
+        } else {
+            None
+        };
+
         update_version_status(pool, &version.uuid, BedrockVersionStatus::Extracting).await?;
         sink.on_extract_progress(BedrockExtractProgressEvent {
             task_id: task_id.to_string(),
@@ -709,10 +768,51 @@ async fn execute_gdk_download_and_install(
             extracted_bytes: 0,
         });
 
+        let fresh_family = identity.family_name.clone();
+        let (fresh_packages, bedrock_running) = tokio::task::spawn_blocking(move || {
+            let packages =
+                crate::uwp_backend::UwpAppxBackend::query_installed_packages_for_family(
+                    &fresh_family,
+                )?;
+            let running = crate::system::is_bedrock_running();
+            Ok::<_, BedrockError>((packages, running))
+        })
+        .await
+        .map_err(|err| BedrockError::WinRtError(format!("Package query worker failed: {err}")))??;
+
+        let fresh_eval = crate::gdk_backend::evaluate_gdk_install(&identity, &fresh_packages);
+        if fresh_eval == crate::gdk_backend::GdkInstallStatus::Exact {
+            let exact = &fresh_packages[0];
+            let now = Utc::now().to_rfc3339();
+            sqlx::query(
+                "UPDATE bedrock_versions
+                 SET status = ?,
+                     install_dir = ?,
+                     package_full_name = ?,
+                     installed_at = COALESCE(installed_at, ?),
+                     updated_at = ?
+                 WHERE uuid = ?",
+            )
+            .bind(BedrockVersionStatus::Installed.as_str())
+            .bind(&exact.installed_location)
+            .bind(&identity.full_name)
+            .bind(&now)
+            .bind(&now)
+            .bind(&version.uuid)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        }
+        if bedrock_running {
+            return Err(BedrockError::GameAlreadyRunning(
+                "Close Minecraft Bedrock Edition before installing a GDK package".to_string(),
+            ));
+        }
+
         let deploy_result = crate::gdk_backend::deploy_gdk_package_with_recovery(
             &identity,
-            &installed_packages,
-            eval,
+            &fresh_packages,
+            fresh_eval,
             &msixvc_path,
             settings.keep_downloaded_packages,
             |_stage, _pct| {},
@@ -720,6 +820,7 @@ async fn execute_gdk_download_and_install(
         .await;
 
         drop(extract_permit);
+        drop(_launch_guard);
         let verified = deploy_result?;
 
         sink.on_extract_progress(BedrockExtractProgressEvent {
@@ -750,6 +851,8 @@ async fn execute_gdk_download_and_install(
         .bind(&version.uuid)
         .execute(pool)
         .await?;
+
+        crate::versions::invalidate_store_gdk_sync_cache();
 
         Ok(())
     }
@@ -930,19 +1033,33 @@ async fn execute_download_and_extract(
     let buffer_bytes = (settings.download_buffer_bytes as usize)
         .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
 
-    download_to_part_streaming_with_digest(
-        client,
-        &location.url,
-        location.file_digest_base64.as_deref(),
-        &part_path,
-        &final_path,
-        buffer_bytes,
-        task_id,
-        version_uuid,
-        cancel,
-        Arc::clone(&sink),
-    )
-    .await?;
+    let reused_cached_appx = if settings.keep_downloaded_packages {
+        let check_path = final_path.clone();
+        let expected_digest = location.file_digest_base64.clone();
+        tokio::task::spawn_blocking(move || {
+            verify_cached_appx(&check_path, expected_digest.as_deref(), buffer_bytes)
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        false
+    };
+
+    if !reused_cached_appx {
+        download_to_part_streaming_with_digest(
+            client,
+            &location.url,
+            location.file_digest_base64.as_deref(),
+            &part_path,
+            &final_path,
+            buffer_bytes,
+            task_id,
+            version_uuid,
+            cancel,
+            Arc::clone(&sink),
+        )
+        .await?;
+    }
 
     drop(permit);
 
@@ -1025,7 +1142,46 @@ async fn execute_download_and_extract(
         remove_file_best_effort(&final_path).await;
     }
 
+    crate::versions::invalidate_store_gdk_sync_cache();
+
     Ok(())
+}
+
+fn verify_cached_appx(path: &Path, expected_digest_b64: Option<&str>, buffer_bytes: usize) -> bool {
+    let long_path = to_windows_long_path(path);
+    let Ok(meta) = std::fs::symlink_metadata(&long_path) else {
+        return false;
+    };
+    if is_reparse_point_or_symlink(&meta) || !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    let Ok(mut file) = File::open(&long_path) else {
+        return false;
+    };
+    match expected_digest_b64 {
+        Some(digest_b64) => {
+            let Ok(mut digest) = StreamDigest::from_base64(digest_b64) else {
+                return false;
+            };
+            let clamped = buffer_bytes
+                .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
+            let mut buffer = vec![0_u8; clamped];
+            loop {
+                let Ok(read_len) = file.read(&mut buffer) else {
+                    return false;
+                };
+                if read_len == 0 {
+                    break;
+                }
+                digest.update(&buffer[..read_len]);
+            }
+            digest.verify().is_ok()
+        }
+        None => {
+            let reader = BufReader::with_capacity(256 * 1024, file);
+            ZipArchive::new(reader).is_ok()
+        }
+    }
 }
 
 enum StreamHasher {
@@ -1314,11 +1470,13 @@ async fn download_to_part_streaming_with_validator(
                 Err(err) => return Err((map_download_io_error(part_path, err), false)),
             };
 
-            let free_bytes = find_free_disk_bytes(parent);
-            if free_bytes < MIN_FREE_DISK_FLOOR_BYTES {
+            let free_bytes = find_free_disk_bytes_opt(parent);
+            if let Some(free) = free_bytes
+                && free < MIN_FREE_DISK_FLOOR_BYTES
+            {
                 return Err((
                     BedrockError::InsufficientDiskSpace(format!(
-                        "At least {MIN_FREE_DISK_FLOOR_BYTES} bytes of free space are required, found {free_bytes}"
+                        "At least {MIN_FREE_DISK_FLOOR_BYTES} bytes of free space are required, found {free}"
                     )),
                     true,
                 ));
@@ -1409,10 +1567,12 @@ async fn download_to_part_streaming_with_validator(
                         let required = remaining
                             .saturating_add(expected_len)
                             .saturating_add(EXTRACT_HEADROOM_BYTES);
-                        if free_bytes < required {
+                        if let Some(free) = free_bytes
+                            && free < required
+                        {
                             return Err((
                                 BedrockError::InsufficientDiskSpace(format!(
-                                    "Need at least {required} bytes free to resume and extract, found {free_bytes}"
+                                    "Need at least {required} bytes free to resume and extract, found {free}"
                                 )),
                                 true,
                             ));
@@ -1469,10 +1629,12 @@ async fn download_to_part_streaming_with_validator(
                         let required = expected_len
                             .saturating_mul(2)
                             .saturating_add(EXTRACT_HEADROOM_BYTES);
-                        if free_bytes < required {
+                        if let Some(free) = free_bytes
+                            && free < required
+                        {
                             return Err((
                                 BedrockError::InsufficientDiskSpace(format!(
-                                    "Need at least {required} bytes free for download and extraction, found {free_bytes}"
+                                    "Need at least {required} bytes free for download and extraction, found {free}"
                                 )),
                                 true,
                             ));
@@ -1678,6 +1840,258 @@ impl Drop for CleanupDirGuard {
     }
 }
 
+fn is_resource_or_split_package(lower_file_name: &str) -> bool {
+    lower_file_name.contains("scale-")
+        || lower_file_name.contains("language-")
+        || lower_file_name.contains("split")
+        || lower_file_name.contains(".resource")
+}
+
+fn select_nested_bundle_package(staging_dir: &Path) -> Result<PathBuf> {
+    let long_staging = to_windows_long_path(staging_dir);
+    let entries = std::fs::read_dir(&long_staging)
+        .map_err(|err| map_download_io_error(staging_dir, err))?;
+    let mut saw_encrypted = false;
+    let mut best: Option<((u8, u8), PathBuf)> = None;
+
+    for item in entries {
+        let entry = item.map_err(|err| map_download_io_error(staging_dir, err))?;
+        let candidate_path = staging_dir.join(entry.file_name());
+        let long_candidate = to_windows_long_path(&candidate_path);
+        let meta = std::fs::symlink_metadata(&long_candidate)
+            .map_err(|err| map_download_io_error(&candidate_path, err))?;
+        if is_reparse_point_or_symlink(&meta) || !meta.is_file() {
+            continue;
+        }
+
+        let lower_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if lower_name.ends_with(".eappx") || lower_name.ends_with(".emsix") {
+            saw_encrypted = true;
+            continue;
+        }
+        if !lower_name.ends_with(".appx") && !lower_name.ends_with(".msix") {
+            continue;
+        }
+
+        let is_main = u8::from(!is_resource_or_split_package(&lower_name));
+        let arch_rank = package_arch_rank(&lower_name, false);
+        let rank = (is_main, arch_rank);
+        let should_replace = match best {
+            None => true,
+            Some((existing_rank, _)) => rank > existing_rank,
+        };
+        if should_replace {
+            best = Some((rank, candidate_path));
+        }
+    }
+
+    if let Some((_, selected)) = best {
+        return Ok(selected);
+    }
+
+    if saw_encrypted {
+        return Err(BedrockError::StoreLicenseOrDependencyMissing(
+            "Bundle contains only encrypted nested packages (.eappx/.emsix), which cannot be extracted loosely."
+                .to_string(),
+        ));
+    }
+
+    Err(BedrockError::NetworkError(
+        "Bundle does not contain an extractable nested .appx or .msix package".to_string(),
+    ))
+}
+
+fn extract_single_zip_to_dir(
+    archive_path: &Path,
+    staging_dir: &Path,
+    canonical_staging: &Path,
+    task_id: &str,
+    version_uuid: &str,
+    buffer_bytes: usize,
+    prior_extracted_bytes: u64,
+    cancel: &CancellationToken,
+    sink: &dyn BedrockProgressSink,
+) -> Result<u64> {
+    let archive_file = File::open(to_windows_long_path(archive_path))
+        .map_err(|err| map_download_io_error(archive_path, err))?;
+    let archive_reader = BufReader::with_capacity(256 * 1024, archive_file);
+    let mut archive = ZipArchive::new(archive_reader).map_err(|err| {
+        BedrockError::NetworkError(format!("Failed to open downloaded package archive: {err}"))
+    })?;
+
+    let total_entries = archive.len() as u64;
+    let mut declared_uncompressed: u64 = 0;
+    for index in 0..archive.len() {
+        let entry = archive.by_index_raw(index).map_err(|err| {
+            BedrockError::NetworkError(format!("Failed to inspect archive entry {index}: {err}"))
+        })?;
+        declared_uncompressed = declared_uncompressed.saturating_add(entry.size());
+        if prior_extracted_bytes.saturating_add(declared_uncompressed)
+            > MAX_UNCOMPRESSED_EXTRACT_BYTES
+        {
+            return Err(BedrockError::InsufficientDiskSpace(format!(
+                "Archive exceeds maximum allowed extracted size of {MAX_UNCOMPRESSED_EXTRACT_BYTES} bytes"
+            )));
+        }
+    }
+    let versions_free_bytes = find_free_disk_bytes_opt(staging_dir);
+    let extract_required = declared_uncompressed.saturating_add(EXTRACT_HEADROOM_BYTES);
+    if let Some(free) = versions_free_bytes
+        && free < extract_required
+    {
+        return Err(BedrockError::InsufficientDiskSpace(format!(
+            "Need at least {extract_required} bytes free on versions drive, found {free}"
+        )));
+    }
+
+    let clamped_buffer = buffer_bytes
+        .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
+    let mut buffer = vec![0_u8; clamped_buffer];
+    let mut verified_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut processed_entries: u64 = 0;
+    let mut extracted_bytes: u64 = 0;
+    let mut last_emit = Instant::now();
+
+    for index in 0..archive.len() {
+        if cancel.is_cancelled() {
+            return Err(BedrockError::DownloadCancelled(
+                "Extraction cancelled by user".to_string(),
+            ));
+        }
+
+        let mut entry = archive.by_index(index).map_err(|err| {
+            BedrockError::NetworkError(format!("Failed to read archive entry {index}: {err}"))
+        })?;
+        let raw_name = entry
+            .name()
+            .map_err(|err| {
+                BedrockError::ZipSlipDetected(format!(
+                    "Archive entry {index} has invalid filename encoding: {err}"
+                ))
+            })?
+            .into_owned();
+
+        validate_zip_entry_name(&raw_name)?;
+        if entry.is_symlink() {
+            return Err(BedrockError::ZipSlipDetected(format!(
+                "Archive entry '{raw_name}' is a symbolic link"
+            )));
+        }
+
+        let relative = entry.enclosed_name().ok_or_else(|| {
+            BedrockError::ZipSlipDetected(format!(
+                "Archive entry '{raw_name}' attempts to escape destination root"
+            ))
+        })?;
+
+        if relative.as_os_str().is_empty() {
+            processed_entries = processed_entries.saturating_add(1);
+            continue;
+        }
+
+        if !entry.is_dir() && is_top_level_appx_signature(&relative) {
+            processed_entries = processed_entries.saturating_add(1);
+            continue;
+        }
+
+        let out_path = staging_dir.join(&relative);
+        if !out_path.starts_with(staging_dir) {
+            return Err(BedrockError::ZipSlipDetected(format!(
+                "Archive entry '{raw_name}' escaped staging directory"
+            )));
+        }
+
+        if entry.is_dir() || raw_name.ends_with('/') || raw_name.ends_with('\\') {
+            if !verified_dirs.contains(&out_path) {
+                ensure_safe_dir_inside(staging_dir, canonical_staging, &out_path, &raw_name)?;
+                verified_dirs.insert(out_path);
+            }
+        } else {
+            let parent = out_path.parent().ok_or_else(|| {
+                BedrockError::ZipSlipDetected(format!(
+                    "Archive entry '{raw_name}' has no parent directory"
+                ))
+            })?;
+            if !verified_dirs.contains(parent) {
+                ensure_safe_dir_inside(staging_dir, canonical_staging, parent, &raw_name)?;
+                verified_dirs.insert(parent.to_path_buf());
+            }
+
+            let long_out_path = to_windows_long_path(&out_path);
+            if let Ok(existing_meta) = std::fs::symlink_metadata(&long_out_path)
+                && is_reparse_point_or_symlink(&existing_meta)
+            {
+                return Err(BedrockError::ZipSlipDetected(format!(
+                    "Target output path for '{raw_name}' is a symlink or reparse point"
+                )));
+            }
+
+            let mut out_file = File::create(&long_out_path)
+                .map_err(|err| map_download_io_error(&out_path, err))?;
+
+            loop {
+                if cancel.is_cancelled() {
+                    return Err(BedrockError::DownloadCancelled(
+                        "Extraction cancelled by user".to_string(),
+                    ));
+                }
+                let bytes_read = entry.read(&mut buffer).map_err(|err| {
+                    BedrockError::NetworkError(format!(
+                        "Failed while extracting archive entry '{raw_name}': {err}"
+                    ))
+                })?;
+                if bytes_read == 0 {
+                    break;
+                }
+                out_file
+                    .write_all(&buffer[..bytes_read])
+                    .map_err(|err| map_download_io_error(&out_path, err))?;
+                extracted_bytes = extracted_bytes.saturating_add(bytes_read as u64);
+                if prior_extracted_bytes.saturating_add(extracted_bytes)
+                    > MAX_UNCOMPRESSED_EXTRACT_BYTES
+                {
+                    return Err(BedrockError::InsufficientDiskSpace(format!(
+                        "Archive exceeded maximum allowed extracted size of {MAX_UNCOMPRESSED_EXTRACT_BYTES} bytes"
+                    )));
+                }
+
+                if last_emit.elapsed() >= PROGRESS_THROTTLE {
+                    sink.on_extract_progress(BedrockExtractProgressEvent {
+                        task_id: task_id.to_string(),
+                        version_uuid: version_uuid.to_string(),
+                        processed_entries,
+                        total_entries,
+                        extracted_bytes,
+                    });
+                    last_emit = Instant::now();
+                }
+            }
+        }
+
+        processed_entries = processed_entries.saturating_add(1);
+        if last_emit.elapsed() >= PROGRESS_THROTTLE {
+            sink.on_extract_progress(BedrockExtractProgressEvent {
+                task_id: task_id.to_string(),
+                version_uuid: version_uuid.to_string(),
+                processed_entries,
+                total_entries,
+                extracted_bytes,
+            });
+            last_emit = Instant::now();
+        }
+    }
+
+    sink.on_extract_progress(BedrockExtractProgressEvent {
+        task_id: task_id.to_string(),
+        version_uuid: version_uuid.to_string(),
+        processed_entries,
+        total_entries,
+        extracted_bytes,
+    });
+
+    Ok(extracted_bytes)
+}
+
 pub fn extract_appx_streaming(
     archive_path: &Path,
     versions_root: &Path,
@@ -1730,168 +2144,76 @@ pub fn extract_appx_streaming(
     let canonical_staging = std::fs::canonicalize(&long_staging_dir)
         .map_err(|err| map_download_io_error(&staging_dir, err))?;
 
-    let archive_file = File::open(to_windows_long_path(archive_path))
-        .map_err(|err| map_download_io_error(archive_path, err))?;
-    let mut archive = ZipArchive::new(archive_file).map_err(|err| {
-        BedrockError::NetworkError(format!("Failed to open downloaded package archive: {err}"))
-    })?;
+    let mut extracted_bytes = extract_single_zip_to_dir(
+        archive_path,
+        &staging_dir,
+        &canonical_staging,
+        task_id,
+        version_uuid,
+        buffer_bytes,
+        0,
+        cancel,
+        sink,
+    )?;
 
-    let total_entries = archive.len() as u64;
-    let mut declared_uncompressed: u64 = 0;
-    for index in 0..archive.len() {
-        let entry = archive.by_index(index).map_err(|err| {
-            BedrockError::NetworkError(format!("Failed to inspect archive entry {index}: {err}"))
-        })?;
-        declared_uncompressed = declared_uncompressed.saturating_add(entry.size());
-        if declared_uncompressed > MAX_UNCOMPRESSED_EXTRACT_BYTES {
-            return Err(BedrockError::InsufficientDiskSpace(format!(
-                "Archive exceeds maximum allowed extracted size of {MAX_UNCOMPRESSED_EXTRACT_BYTES} bytes"
-            )));
-        }
-    }
-    let versions_free_bytes = find_free_disk_bytes(versions_root);
-    let extract_required = declared_uncompressed.saturating_add(EXTRACT_HEADROOM_BYTES);
-    if versions_free_bytes > 0 && versions_free_bytes < extract_required {
-        return Err(BedrockError::InsufficientDiskSpace(format!(
-            "Need at least {extract_required} bytes free on versions drive, found {versions_free_bytes}"
-        )));
-    }
+    let has_appx_manifest = to_windows_long_path(&staging_dir.join("AppxManifest.xml")).is_file();
+    let has_bundle_manifest = to_windows_long_path(
+        &staging_dir
+            .join("AppxMetadata")
+            .join("AppxBundleManifest.xml"),
+    )
+    .is_file();
 
-    let clamped_buffer = buffer_bytes
-        .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
-    let mut buffer = vec![0_u8; clamped_buffer];
-    let mut processed_entries: u64 = 0;
-    let mut extracted_bytes: u64 = 0;
-    let mut last_emit = Instant::now();
+    if !has_appx_manifest && has_bundle_manifest {
+        let nested_package = select_nested_bundle_package(&staging_dir)?;
+        let inner_id = Uuid::new_v4();
+        let inner_staging = versions_root.join(format!(".inner-extract-{inner_id}"));
+        let long_inner_staging = to_windows_long_path(&inner_staging);
+        std::fs::create_dir_all(&long_inner_staging)
+            .map_err(|err| map_download_io_error(&inner_staging, err))?;
+        let mut inner_guard = CleanupDirGuard::new(inner_staging.clone());
+        let canonical_inner = std::fs::canonicalize(&long_inner_staging)
+            .map_err(|err| map_download_io_error(&inner_staging, err))?;
 
-    for index in 0..archive.len() {
-        if cancel.is_cancelled() {
-            return Err(BedrockError::DownloadCancelled(
-                "Extraction cancelled by user".to_string(),
+        let inner_extracted = extract_single_zip_to_dir(
+            &nested_package,
+            &inner_staging,
+            &canonical_inner,
+            task_id,
+            version_uuid,
+            buffer_bytes,
+            extracted_bytes,
+            cancel,
+            sink,
+        )?;
+
+        if !to_windows_long_path(&inner_staging.join("AppxManifest.xml")).is_file() {
+            return Err(BedrockError::NetworkError(
+                "Extracted nested package is missing AppxManifest.xml".to_string(),
             ));
         }
 
-        let mut entry = archive.by_index(index).map_err(|err| {
-            BedrockError::NetworkError(format!("Failed to read archive entry {index}: {err}"))
-        })?;
-        let raw_name = entry
-            .name()
-            .map_err(|err| {
-                BedrockError::ZipSlipDetected(format!(
-                    "Archive entry {index} has invalid filename encoding: {err}"
-                ))
-            })?
-            .into_owned();
-
-        validate_zip_entry_name(&raw_name)?;
-        if entry.is_symlink() {
-            return Err(BedrockError::ZipSlipDetected(format!(
-                "Archive entry '{raw_name}' is a symbolic link"
-            )));
-        }
-
-        let relative = entry.enclosed_name().ok_or_else(|| {
-            BedrockError::ZipSlipDetected(format!(
-                "Archive entry '{raw_name}' attempts to escape destination root"
-            ))
-        })?;
-
-        if relative.as_os_str().is_empty() {
-            processed_entries = processed_entries.saturating_add(1);
-            continue;
-        }
-
-        if !entry.is_dir() && is_top_level_appx_signature(&relative) {
-            processed_entries = processed_entries.saturating_add(1);
-            continue;
-        }
-
-        let out_path = staging_dir.join(&relative);
-        if !out_path.starts_with(&staging_dir) {
-            return Err(BedrockError::ZipSlipDetected(format!(
-                "Archive entry '{raw_name}' escaped staging directory"
-            )));
-        }
-
-        if entry.is_dir() || raw_name.ends_with('/') || raw_name.ends_with('\\') {
-            ensure_safe_dir_inside(&staging_dir, &canonical_staging, &out_path, &raw_name)?;
-        } else {
-            let parent = out_path.parent().ok_or_else(|| {
-                BedrockError::ZipSlipDetected(format!(
-                    "Archive entry '{raw_name}' has no parent directory"
-                ))
-            })?;
-            ensure_safe_dir_inside(&staging_dir, &canonical_staging, parent, &raw_name)?;
-
-            let long_out_path = to_windows_long_path(&out_path);
-            if let Ok(existing_meta) = std::fs::symlink_metadata(&long_out_path)
-                && is_reparse_point_or_symlink(&existing_meta)
-            {
-                return Err(BedrockError::ZipSlipDetected(format!(
-                    "Target output path for '{raw_name}' is a symlink or reparse point"
-                )));
+        let outer_backup = versions_root.join(format!(".bundle-outer-{inner_id}"));
+        let long_outer_backup = to_windows_long_path(&outer_backup);
+        std::fs::rename(&long_staging_dir, &long_outer_backup)
+            .map_err(|err| map_download_io_error(&staging_dir, err))?;
+        let mut outer_guard = CleanupDirGuard::new(outer_backup.clone());
+        if let Err(err) = std::fs::rename(&long_inner_staging, &long_staging_dir) {
+            if let Err(restore_err) = std::fs::rename(&long_outer_backup, &long_staging_dir) {
+                tracing::warn!(
+                    "Failed to restore outer bundle staging directory '{}' from '{}': {restore_err}",
+                    staging_dir.display(),
+                    outer_backup.display()
+                );
+            } else {
+                outer_guard.disarm();
             }
-
-            let mut out_file = File::create(&long_out_path)
-                .map_err(|err| map_download_io_error(&out_path, err))?;
-
-            loop {
-                if cancel.is_cancelled() {
-                    return Err(BedrockError::DownloadCancelled(
-                        "Extraction cancelled by user".to_string(),
-                    ));
-                }
-                let bytes_read = entry.read(&mut buffer).map_err(|err| {
-                    BedrockError::NetworkError(format!(
-                        "Failed while extracting archive entry '{raw_name}': {err}"
-                    ))
-                })?;
-                if bytes_read == 0 {
-                    break;
-                }
-                out_file
-                    .write_all(&buffer[..bytes_read])
-                    .map_err(|err| map_download_io_error(&out_path, err))?;
-                extracted_bytes = extracted_bytes.saturating_add(bytes_read as u64);
-                if extracted_bytes > MAX_UNCOMPRESSED_EXTRACT_BYTES {
-                    return Err(BedrockError::InsufficientDiskSpace(format!(
-                        "Archive exceeded maximum allowed extracted size of {MAX_UNCOMPRESSED_EXTRACT_BYTES} bytes"
-                    )));
-                }
-
-                if last_emit.elapsed() >= PROGRESS_THROTTLE {
-                    sink.on_extract_progress(BedrockExtractProgressEvent {
-                        task_id: task_id.to_string(),
-                        version_uuid: version_uuid.to_string(),
-                        processed_entries,
-                        total_entries,
-                        extracted_bytes,
-                    });
-                    last_emit = Instant::now();
-                }
-            }
+            return Err(map_download_io_error(&staging_dir, err));
         }
-
-        processed_entries = processed_entries.saturating_add(1);
-        if last_emit.elapsed() >= PROGRESS_THROTTLE {
-            sink.on_extract_progress(BedrockExtractProgressEvent {
-                task_id: task_id.to_string(),
-                version_uuid: version_uuid.to_string(),
-                processed_entries,
-                total_entries,
-                extracted_bytes,
-            });
-            last_emit = Instant::now();
-        }
+        inner_guard.disarm();
+        drop(outer_guard);
+        extracted_bytes = inner_extracted;
     }
-
-    sink.on_extract_progress(BedrockExtractProgressEvent {
-        task_id: task_id.to_string(),
-        version_uuid: version_uuid.to_string(),
-        processed_entries,
-        total_entries,
-        extracted_bytes,
-    });
 
     if !to_windows_long_path(&staging_dir.join("AppxManifest.xml")).is_file() {
         if to_windows_long_path(&staging_dir.join("MicrosoftGame.config")).is_file() {
@@ -2102,5 +2424,86 @@ pub(crate) fn map_download_io_error(path: &Path, err: std::io::Error) -> Bedrock
             "I/O failure at '{}': {err}",
             path.display()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use tempfile::TempDir;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    struct NoopSink;
+
+    impl BedrockProgressSink for NoopSink {
+        fn on_download_progress(&self, _event: BedrockDownloadProgressEvent) {}
+        fn on_extract_progress(&self, _event: BedrockExtractProgressEvent) {}
+        fn on_task_finished(&self, _event: BedrockTaskFinishedEvent) {}
+    }
+
+    fn build_zip_bytes(
+        entries: &[(&str, &[u8])],
+    ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, content) in entries {
+            writer.start_file(*name, options)?;
+            writer.write_all(content)?;
+        }
+        Ok(writer.finish()?.into_inner())
+    }
+
+    #[test]
+    fn extract_appx_streaming_unpacks_nested_x64_appx_from_bundle()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let versions_root = tmp.path().join("versions");
+        let bundle_path = tmp.path().join("minecraft.appxbundle");
+        let version_uuid = "11111111-2222-3333-4444-555555555555";
+        let task_id = "66666666-7777-8888-9999-000000000000";
+
+        let arm64_bytes = build_zip_bytes(&[("arm64_dummy.txt", b"wrong-arch")])?;
+        let x64_bytes = build_zip_bytes(&[
+            ("AppxManifest.xml", b"<Package/>"),
+            ("Minecraft.Windows.exe", b"MZ-minecraft-x64"),
+        ])?;
+        let bundle_bytes = build_zip_bytes(&[
+            ("AppxMetadata/AppxBundleManifest.xml", b"<Bundle/>"),
+            ("Minecraft_arm64.appx", &arm64_bytes),
+            ("Minecraft_x64.appx", &x64_bytes),
+        ])?;
+        std::fs::write(&bundle_path, bundle_bytes)?;
+
+        let sink = NoopSink;
+        let cancel = CancellationToken::new();
+        let extracted = extract_appx_streaming(
+            &bundle_path,
+            &versions_root,
+            version_uuid,
+            task_id,
+            65_536,
+            &cancel,
+            &sink,
+        )?;
+
+        let final_dir = versions_root.join(version_uuid);
+        assert!(final_dir.join("AppxManifest.xml").is_file());
+        assert_eq!(
+            std::fs::read(final_dir.join("Minecraft.Windows.exe"))?,
+            b"MZ-minecraft-x64"
+        );
+        assert_eq!(
+            extracted,
+            (b"<Package/>".len() + b"MZ-minecraft-x64".len()) as u64
+        );
+        assert!(!versions_root.join(format!(".extracting-{task_id}")).exists());
+        for entry in std::fs::read_dir(&versions_root)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            assert!(!name.starts_with(".inner-extract-"));
+            assert!(!name.starts_with(".bundle-outer-"));
+        }
+        Ok(())
     }
 }

@@ -116,7 +116,7 @@ impl DiscordGuard {
         reconnect_if_fail: bool,
     ) -> crate::Result<()> {
         // Attempt to connect if not connected. Do not continue if it fails, as the client.clear_activity can panic if it never was connected
-        if !self.retry_if_not_ready().await {
+        if !self.connected.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(());
         }
 
@@ -152,8 +152,7 @@ impl DiscordGuard {
     ) -> crate::Result<()> {
         let settings = crate::state::Settings::get(pool).await?;
         if !settings.discord_rpc {
-            println!("Discord is disabled, clearing activity");
-            return self.clear_activity(true).await;
+            return self.clear_activity(false).await;
         }
 
         let running_instances = process_manager.get_all();

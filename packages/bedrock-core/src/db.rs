@@ -125,10 +125,13 @@ impl BedrockDb {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .busy_timeout(Duration::from_secs(5))
+            .statement_cache_capacity(32)
             .foreign_keys(true);
 
         let pool = SqlitePoolOptions::new()
-            .max_connections(4)
+            .min_connections(0)
+            .max_connections(2)
+            .idle_timeout(Duration::from_secs(30))
             .connect_with(options)
             .await?;
 
@@ -141,16 +144,14 @@ impl BedrockDb {
         let custom_backups_dir = loaded_settings
             .and_then(|s| s.custom_backups_dir)
             .map(PathBuf::from);
-        let live_com_mojang_parent = crate::mojang_data::default_uwp_com_mojang_dir()
-            .ok()
-            .and_then(|dir| dir.parent().map(Path::to_path_buf));
+        let live_com_mojang_parents = collect_live_com_mojang_parents();
         let sweep_paths = paths.clone();
         if let Err(err) = tokio::task::spawn_blocking(move || {
-            sweep_orphaned_temp_entries_with_extras(
+            sweep_orphaned_temp_entries_with_live_parents(
                 &sweep_paths,
                 custom_versions_dir.as_deref(),
                 custom_backups_dir.as_deref(),
-                live_com_mojang_parent.as_deref(),
+                &live_com_mojang_parents,
             );
         })
         .await
@@ -242,7 +243,49 @@ pub async fn backup_db_before_migration(
         ))
     })?;
 
+    prune_db_migration_backups(&backups_dir, 3).await;
+
     Ok(Some(backup_path))
+}
+
+async fn prune_db_migration_backups(backups_dir: &Path, keep_count: usize) {
+    let mut entries = match tokio::fs::read_dir(backups_dir).await {
+        Ok(entries) => entries,
+        Err(err) => {
+            tracing::warn!(
+                "Failed to read database backup directory '{}' for pruning: {err}",
+                backups_dir.display()
+            );
+            return;
+        }
+    };
+
+    let mut snapshots = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy().into_owned();
+        if !name.starts_with("bedrock-before-v") || !name.ends_with(".db") {
+            continue;
+        }
+        let path = backups_dir.join(&name_os);
+        let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
+            continue;
+        };
+        if is_reparse_point_or_symlink(&meta) || !meta.is_file() {
+            continue;
+        }
+        snapshots.push((meta.modified().ok(), name, path));
+    }
+
+    snapshots.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, _, path) in snapshots.into_iter().skip(keep_count) {
+        if let Err(err) = tokio::fs::remove_file(&path).await {
+            tracing::warn!(
+                "Failed to prune old database migration snapshot '{}': {err}",
+                path.display()
+            );
+        }
+    }
 }
 
 async fn read_current_schema_version(db_path: &PathBuf) -> Result<i64> {
@@ -604,11 +647,52 @@ pub(crate) fn sweep_orphaned_temp_entries(paths: &BedrockPaths) {
     sweep_orphaned_temp_entries_with_extras(paths, None, None, None);
 }
 
+fn collect_live_com_mojang_parents() -> Vec<PathBuf> {
+    let candidates = [
+        crate::mojang_data::default_uwp_com_mojang_dir_for_channel(BedrockChannel::Release),
+        crate::mojang_data::default_uwp_com_mojang_dir_for_channel(BedrockChannel::Preview),
+        crate::mojang_data::default_gdk_com_mojang_dir_for_channel(BedrockChannel::Release),
+        crate::mojang_data::default_gdk_com_mojang_dir_for_channel(BedrockChannel::Preview),
+    ];
+    let mut seen = std::collections::HashSet::new();
+    let mut parents = Vec::new();
+    for result in candidates {
+        if let Ok(dir) = result
+            && let Some(parent) = dir.parent()
+        {
+            let key = crate::versions::normalize_path_for_compare(parent);
+            if seen.insert(key) {
+                parents.push(parent.to_path_buf());
+            }
+        }
+    }
+    parents
+}
+
+#[cfg(test)]
 pub(crate) fn sweep_orphaned_temp_entries_with_extras(
     paths: &BedrockPaths,
     custom_versions_dir: Option<&Path>,
     custom_backups_dir: Option<&Path>,
     live_com_mojang_parent: Option<&Path>,
+) {
+    let parents: Vec<PathBuf> = live_com_mojang_parent
+        .into_iter()
+        .map(Path::to_path_buf)
+        .collect();
+    sweep_orphaned_temp_entries_with_live_parents(
+        paths,
+        custom_versions_dir,
+        custom_backups_dir,
+        &parents,
+    );
+}
+
+pub(crate) fn sweep_orphaned_temp_entries_with_live_parents(
+    paths: &BedrockPaths,
+    custom_versions_dir: Option<&Path>,
+    custom_backups_dir: Option<&Path>,
+    live_com_mojang_parents: &[PathBuf],
 ) {
     if crate::system::is_bedrock_running() {
         return;
@@ -664,7 +748,7 @@ pub(crate) fn sweep_orphaned_temp_entries_with_extras(
         sweep_backup_zip_parts(custom_backups);
     }
 
-    if let Some(live_parent) = live_com_mojang_parent {
+    for live_parent in live_com_mojang_parents {
         let expected_live = live_parent.join("com.mojang");
         sweep_temp_dir_entries(
             live_parent,

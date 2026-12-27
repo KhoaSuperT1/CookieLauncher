@@ -17,6 +17,8 @@ use linux::{SHORTCUT_EXTENSION, create_shortcut};
 use macos::{SHORTCUT_EXTENSION, create_shortcut};
 #[cfg(target_os = "windows")]
 use windows::{SHORTCUT_EXTENSION, create_shortcut};
+#[cfg(target_os = "windows")]
+pub(crate) use windows::create_windows_shortcut_on_sta_thread;
 
 pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("shortcuts")

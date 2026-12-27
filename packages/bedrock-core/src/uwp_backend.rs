@@ -213,6 +213,9 @@ impl UwpAppxBackend {
                     RemovalOptions::PreserveApplicationData,
                 )
                 .map_err(|err| map_winrt_deployment_error(err.code().0, &err.message()))?;
+            let _close_guard = AsyncOpCloseGuard::new(|| {
+                let _ = op.Close();
+            });
 
             let result = match op.get() {
                 Ok(value) => value,
@@ -250,12 +253,14 @@ impl UwpAppxBackend {
         #[cfg(windows)]
         {
             use crate::installations::is_reparse_point_or_symlink;
+            use crate::paths::to_windows_long_path;
             use crate::system::WinRtApartmentGuard;
             use windows::Foundation::Uri;
             use windows::Management::Deployment::{DeploymentOptions, PackageManager};
             use windows_core::HSTRING;
 
-            let dir_meta = std::fs::symlink_metadata(install_dir).map_err(|err| {
+            let long_install_dir = to_windows_long_path(install_dir);
+            let dir_meta = std::fs::symlink_metadata(&long_install_dir).map_err(|err| {
                 BedrockError::VersionNotInstalled(format!(
                     "Package directory '{}' is missing or inaccessible: {err}",
                     install_dir.display()
@@ -269,7 +274,8 @@ impl UwpAppxBackend {
             }
 
             let manifest_path = install_dir.join("AppxManifest.xml");
-            let manifest_meta = std::fs::symlink_metadata(&manifest_path).map_err(|err| {
+            let long_manifest_path = to_windows_long_path(&manifest_path);
+            let manifest_meta = std::fs::symlink_metadata(&long_manifest_path).map_err(|err| {
                 BedrockError::VersionNotInstalled(format!(
                     "Missing AppxManifest.xml in '{}': {err}",
                     install_dir.display()
@@ -283,7 +289,8 @@ impl UwpAppxBackend {
             }
 
             let signature_path = install_dir.join("AppxSignature.p7x");
-            match std::fs::symlink_metadata(&signature_path) {
+            let long_signature_path = to_windows_long_path(&signature_path);
+            match std::fs::symlink_metadata(&long_signature_path) {
                 Ok(sig_meta) => {
                     if is_reparse_point_or_symlink(&sig_meta) {
                         return Err(BedrockError::InvalidPathOrTraversal(format!(
@@ -292,7 +299,7 @@ impl UwpAppxBackend {
                         )));
                     }
                     if sig_meta.is_file() {
-                        std::fs::remove_file(&signature_path).map_err(|err| {
+                        std::fs::remove_file(&long_signature_path).map_err(|err| {
                             if crate::error::is_io_locked_or_access_denied(&err) {
                                 BedrockError::IoLocked(format!(
                                     "AppxSignature.p7x is locked in '{}': {err}",
@@ -316,13 +323,13 @@ impl UwpAppxBackend {
                 }
             }
 
-            let canonical_dir = std::fs::canonicalize(install_dir).map_err(|err| {
+            let canonical_dir = std::fs::canonicalize(&long_install_dir).map_err(|err| {
                 BedrockError::InvalidPathOrTraversal(format!(
                     "Failed to canonicalize package directory '{}': {err}",
                     install_dir.display()
                 ))
             })?;
-            let canonical_manifest = std::fs::canonicalize(&manifest_path).map_err(|err| {
+            let canonical_manifest = std::fs::canonicalize(&long_manifest_path).map_err(|err| {
                 BedrockError::InvalidPathOrTraversal(format!(
                     "Failed to canonicalize AppxManifest.xml in '{}': {err}",
                     install_dir.display()
@@ -352,6 +359,9 @@ impl UwpAppxBackend {
             let op = manager
                 .RegisterPackageAsync(&manifest_uri, None, DeploymentOptions::DevelopmentMode)
                 .map_err(|err| map_winrt_deployment_error(err.code().0, &err.message()))?;
+            let _close_guard = AsyncOpCloseGuard::new(|| {
+                let _ = op.Close();
+            });
 
             let result = match op.get() {
                 Ok(value) => value,
@@ -403,6 +413,25 @@ impl UwpAppxBackend {
             Err(BedrockError::UnsupportedPlatform(
                 "Launching Minecraft Bedrock UWP is only supported on Windows".to_string(),
             ))
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) struct AsyncOpCloseGuard<F: FnOnce()>(Option<F>);
+
+#[cfg(windows)]
+impl<F: FnOnce()> AsyncOpCloseGuard<F> {
+    pub(crate) fn new(on_drop: F) -> Self {
+        Self(Some(on_drop))
+    }
+}
+
+#[cfg(windows)]
+impl<F: FnOnce()> Drop for AsyncOpCloseGuard<F> {
+    fn drop(&mut self) {
+        if let Some(on_drop) = self.0.take() {
+            on_drop();
         }
     }
 }

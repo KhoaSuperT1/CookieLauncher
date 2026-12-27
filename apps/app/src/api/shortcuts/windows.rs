@@ -33,11 +33,12 @@ pub(super) async fn create_shortcut(
     let launch_url = launch_url.to_string();
 
     tokio::task::spawn_blocking(move || {
-        create_windows_shortcut(
+        create_windows_shortcut_on_sta_thread(
             output_path,
             target_path,
             working_dir,
-            launch_url,
+            Some(launch_url),
+            None,
         )
     })
     .await
@@ -46,16 +47,38 @@ pub(super) async fn create_shortcut(
     Ok(())
 }
 
+pub(crate) fn create_windows_shortcut_on_sta_thread(
+    output_path: PathBuf,
+    target_path: PathBuf,
+    working_dir: PathBuf,
+    launch_url: Option<String>,
+    description: Option<String>,
+) -> std::io::Result<()> {
+    std::thread::spawn(move || {
+        create_windows_shortcut(
+            output_path,
+            target_path,
+            working_dir,
+            launch_url,
+            description,
+        )
+    })
+    .join()
+    .map_err(|_| std::io::Error::other("shortcut creation thread panicked"))?
+}
+
 fn create_windows_shortcut(
     output_path: PathBuf,
     target_path: PathBuf,
     working_dir: PathBuf,
-    launch_url: String,
+    launch_url: Option<String>,
+    description: Option<String>,
 ) -> std::io::Result<()> {
     let output_path = windows_wide_path(&output_path);
     let target_path = windows_wide_path(&target_path);
     let working_dir = windows_wide_path(&working_dir);
-    let launch_url = windows_wide_string(&launch_url);
+    let launch_url = launch_url.as_deref().map(windows_wide_string);
+    let description = description.as_deref().map(windows_wide_string);
 
     // SAFETY:
     // - COM is initialized for this blocking thread before any COM object is created.
@@ -77,7 +100,14 @@ fn create_windows_shortcut(
             CLSCTX_INPROC_SERVER,
         ))?;
         windows_result(shortcut.SetPath(windows_pcwstr(&target_path)))?;
-        windows_result(shortcut.SetArguments(windows_pcwstr(&launch_url)))?;
+        if let Some(launch_url) = &launch_url {
+            windows_result(shortcut.SetArguments(windows_pcwstr(launch_url)))?;
+        }
+        if let Some(description) = &description {
+            windows_result(
+                shortcut.SetDescription(windows_pcwstr(description)),
+            )?;
+        }
         windows_result(
             shortcut.SetWorkingDirectory(windows_pcwstr(&working_dir)),
         )?;

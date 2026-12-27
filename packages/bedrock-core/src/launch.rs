@@ -9,10 +9,11 @@ use crate::models::{
     BedrockTaskFinishedEvent, BedrockVersion, BedrockVersionStatus,
 };
 use crate::paths::validate_no_parent_traversal;
-use crate::system::is_bedrock_running;
+use crate::system::is_bedrock_running_async;
 use crate::versions::resolve_concrete_version;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 const LAUNCH_POLL_ATTEMPTS: usize = 30;
@@ -40,7 +41,7 @@ pub async fn launch_installation(
 
     #[cfg(windows)]
     {
-        if is_bedrock_running() {
+        if is_bedrock_running_async().await {
             return Err(BedrockError::GameAlreadyRunning(
                 "Close Minecraft Bedrock Edition before launching another installation".to_string(),
             ));
@@ -293,13 +294,13 @@ async fn launch_uwp_installation(
         92,
     );
     let launch_family = family_name.to_string();
-    tokio::task::spawn_blocking(move || {
+    let activated_pid = tokio::task::spawn_blocking(move || {
         crate::gdk_backend::activate_package_com(&launch_family, &app_id)
     })
     .await
     .map_err(|err| BedrockError::WinRtError(format!("Launch worker failed: {err}")))??;
 
-    let launched = wait_for_bedrock_running().await;
+    let launched = wait_for_bedrock_running(activated_pid).await;
 
     let now = Utc::now().to_rfc3339();
     sqlx::query(
@@ -470,7 +471,7 @@ async fn launch_gdk_installation(
                 let prev_status = version.status;
                 let task_id = Uuid::new_v4().to_string();
                 let cancel = CancellationToken::new();
-                state
+                let task_guard = state
                     .task_manager
                     .register_inline_task(task_id.clone(), cancel.clone());
                 if prev_status != BedrockVersionStatus::Installed {
@@ -492,6 +493,7 @@ async fn launch_gdk_installation(
                     inner: Arc::clone(&sink),
                     installation_id: installation.id.clone(),
                     version_uuid: version.uuid.clone(),
+                    last_percent: AtomicU8::new(u8::MAX),
                 });
                 let dl_result = download_gdk_msixvc_streaming(
                     &http_client,
@@ -505,7 +507,7 @@ async fn launch_gdk_installation(
                     dl_sink,
                 )
                 .await;
-                state.task_manager.unregister_inline_task(&task_id);
+                drop(task_guard);
                 emit_task_finished(sink.as_ref(), &task_id, &dl_result);
                 match dl_result {
                     Ok(path) => path,
@@ -590,6 +592,8 @@ async fn launch_gdk_installation(
         .execute(state.db.pool())
         .await?;
 
+        crate::versions::invalidate_store_gdk_sync_cache();
+
         verified
     };
 
@@ -636,11 +640,12 @@ async fn launch_gdk_installation(
         92,
     );
     let launch_family = required.family_name.clone();
-    tokio::task::spawn_blocking(move || activate_package_com(&launch_family, &app_id))
-        .await
-        .map_err(|err| BedrockError::WinRtError(format!("Launch worker failed: {err}")))??;
+    let activated_pid =
+        tokio::task::spawn_blocking(move || activate_package_com(&launch_family, &app_id))
+            .await
+            .map_err(|err| BedrockError::WinRtError(format!("Launch worker failed: {err}")))??;
 
-    let launched = wait_for_bedrock_running().await;
+    let launched = wait_for_bedrock_running(activated_pid).await;
 
     let now = Utc::now().to_rfc3339();
     sqlx::query(
@@ -678,6 +683,7 @@ struct GdkLaunchDownloadSink {
     inner: Arc<dyn BedrockProgressSink>,
     installation_id: String,
     version_uuid: String,
+    last_percent: AtomicU8,
 }
 
 #[cfg(windows)]
@@ -690,12 +696,14 @@ impl BedrockProgressSink for GdkLaunchDownloadSink {
             .unwrap_or(0)
             .min(99);
         self.inner.on_download_progress(event);
-        self.inner.on_package_progress(BedrockPackageProgressEvent {
-            installation_id: self.installation_id.clone(),
-            version_uuid: self.version_uuid.clone(),
-            stage: BedrockPackageStage::Downloading,
-            percent,
-        });
+        if self.last_percent.swap(percent, Ordering::AcqRel) != percent {
+            self.inner.on_package_progress(BedrockPackageProgressEvent {
+                installation_id: self.installation_id.clone(),
+                version_uuid: self.version_uuid.clone(),
+                stage: BedrockPackageStage::Downloading,
+                percent,
+            });
+        }
     }
 
     fn on_extract_progress(&self, event: BedrockExtractProgressEvent) {
@@ -729,27 +737,18 @@ fn has_valid_uwp_install(install_dir_str: &str, backend: &dyn BedrockPackageBack
 }
 
 #[cfg(windows)]
-async fn wait_for_bedrock_running() -> bool {
-    let mut sys = sysinfo::System::new_with_specifics(
-        sysinfo::RefreshKind::nothing().with_processes(sysinfo::ProcessRefreshKind::nothing()),
-    );
+async fn wait_for_bedrock_running(activated_pid: Option<u32>) -> bool {
     for attempt in 0..LAUNCH_POLL_ATTEMPTS {
-        let mut moved_sys = sys;
-        let (running, returned_sys) = tokio::task::spawn_blocking(move || {
-            let found = crate::system::is_bedrock_running_with_system(&mut moved_sys);
-            (found, moved_sys)
+        let running = tokio::task::spawn_blocking(move || {
+            if let Some(pid) = activated_pid
+                && crate::system::is_process_id_running(pid)
+            {
+                return true;
+            }
+            crate::system::is_bedrock_running()
         })
         .await
-        .unwrap_or_else(|_| {
-            (
-                false,
-                sysinfo::System::new_with_specifics(
-                    sysinfo::RefreshKind::nothing()
-                        .with_processes(sysinfo::ProcessRefreshKind::nothing()),
-                ),
-            )
-        });
-        sys = returned_sys;
+        .unwrap_or(false);
         if running {
             return true;
         }

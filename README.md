@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Dual-Mode Minecraft launcher (Java + Bedrock Edition) forked from Modrinth App — with dual Microsoft Premium + Offline Java auth, pure Rust Bedrock UWP management, and smoother 8 GB RAM performance**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.4"><img src="https://img.shields.io/badge/Release-v1.3.4-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.3.4" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.0"><img src="https://img.shields.io/badge/Release-v1.4.0-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.0" /></a>
   <img src="https://img.shields.io/badge/Rust-1.95-DEA584?style=for-the-badge&logo=rust&logoColor=black" alt="Rust 1.95" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Vue-3-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3" />
@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.3.4">Download v1.3.4</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.0">Download v1.4.0</a>
   ·
   <a href="CHANGELOG.md">Changelog vs Modrinth App</a>
   ·

@@ -34,10 +34,13 @@ use uuid::Uuid;
 /// Relative to the instance directory.
 const LAUNCHER_LOG_PATH: [&str; 2] = ["logs", "launcher_log.txt"];
 const LOG_BUFFER_CAPACITY: usize = 8_000;
+const MAX_LOG_LINE_BYTES: usize = 16 * 1024;
+const LOG_LINE_TRUNCATED_SUFFIX: &str = "… [truncated]";
 const EXITED_LOG_BUFFER_TAIL: usize = 2_000;
 const MAX_EXITED_LOG_BUFFERS: usize = 2;
 const LOG_FILE_BUFFER_CAPACITY: usize = 32 * 1024;
 const LOG_FILE_FLUSH_INTERVAL_LINES: usize = 50;
+const LOG_FILE_CHANNEL_CAPACITY: usize = 512;
 const LAUNCH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const LAUNCH_FAILURE_OUTPUT_LINES: usize = 10;
@@ -80,6 +83,66 @@ impl BufferedLogFile {
     }
 }
 
+enum LogFileCommand {
+    Write { text: String, force_flush: bool },
+    Flush,
+}
+
+#[derive(Clone)]
+struct LogFileHandle {
+    tx: tokio::sync::mpsc::Sender<LogFileCommand>,
+}
+
+impl LogFileHandle {
+    fn spawn(file: File) -> Self {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<LogFileCommand>(
+            LOG_FILE_CHANNEL_CAPACITY,
+        );
+        tokio::task::spawn_blocking(move || {
+            let mut buffered = BufferedLogFile::new(file);
+            while let Some(cmd) = rx.blocking_recv() {
+                let result = match cmd {
+                    LogFileCommand::Write { text, force_flush } => {
+                        buffered.write_entry(&text, force_flush)
+                    }
+                    LogFileCommand::Flush => buffered.flush(),
+                };
+                if let Err(error) = result {
+                    tracing::warn!("Failed to write to log file: {error}");
+                }
+            }
+            if let Err(error) = buffered.flush() {
+                tracing::warn!("Failed to flush log file: {error}");
+            }
+        });
+        Self { tx }
+    }
+
+    fn write_entry(&self, text: &str, force_flush: bool) {
+        let _ = self.tx.try_send(LogFileCommand::Write {
+            text: text.to_owned(),
+            force_flush,
+        });
+    }
+
+    fn flush(&self) {
+        let _ = self.tx.try_send(LogFileCommand::Flush);
+    }
+}
+
+fn truncate_log_line(mut line: String) -> String {
+    if line.len() <= MAX_LOG_LINE_BYTES {
+        return line;
+    }
+    let mut end = MAX_LOG_LINE_BYTES;
+    while end > 0 && !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    line.truncate(end);
+    line.push_str(LOG_LINE_TRUNCATED_SUFFIX);
+    line
+}
+
 struct LogRingBuffer {
     lines: VecDeque<String>,
 }
@@ -95,7 +158,7 @@ impl LogRingBuffer {
         if self.lines.len() >= LOG_BUFFER_CAPACITY {
             self.lines.pop_front();
         }
-        self.lines.push_back(line);
+        self.lines.push_back(truncate_log_line(line));
     }
 
     fn get_all(&self) -> Vec<String> {
@@ -318,10 +381,10 @@ impl ProcessManager {
             &relative_log_path,
             OpenMode::Truncate,
         )
-        .and_then(|file| {
-            let mut buffered = BufferedLogFile::new(file);
-            buffered.write_entry(&log_header, true)?;
-            Ok(Arc::new(Mutex::new(buffered)))
+        .map(|file| {
+            let handle = LogFileHandle::spawn(file);
+            handle.write_entry(&log_header, true);
+            handle
         })
         .inspect_err(|error| {
             tracing::warn!(
@@ -395,18 +458,13 @@ impl ProcessManager {
             })
             .expect("`stderr` is set to `Pipe` so should be available")?;
 
-        let mut process = Process {
-            metadata: ProcessMetadata {
-                uuid: Uuid::new_v4(),
-                start_time: Utc::now(),
-                instance_id: instance_id.to_string(),
-                instance_path: instance_path.to_string(),
-                instance_name: instance_name.to_string(),
-            },
-            child: mc_proc,
-            rpc_server,
+        let metadata = ProcessMetadata {
+            uuid: Uuid::new_v4(),
+            start_time: Utc::now(),
+            instance_id: instance_id.to_string(),
+            instance_path: instance_path.to_string(),
+            instance_name: instance_name.to_string(),
         };
-        let metadata = process.metadata.clone();
 
         let stdout_reader = {
             let log_file = log_file.clone();
@@ -444,9 +502,8 @@ impl ProcessManager {
             })
         };
 
-        let persisted_process = child_pid.map(|pid| {
-            (i64::from(pid), process.metadata.start_time.timestamp())
-        });
+        let persisted_process =
+            child_pid.map(|pid| (i64::from(pid), metadata.start_time.timestamp()));
         if let Some((pid, start_time)) = persisted_process {
             let post_exit_command = post_exit_command.as_deref();
             if let Err(error) = sqlx::query!(
@@ -472,12 +529,12 @@ impl ProcessManager {
             .execute(&state.pool)
             .await
             {
-                let _ = process.child.kill().await;
+                let _ = mc_proc.kill().await;
                 return Err(error.into());
             }
         }
 
-        let rpc_address = process.rpc_server.address();
+        let rpc_address = rpc_server.address();
         info!(
             %rpc_address,
             log_path = %log_path.display(),
@@ -492,8 +549,7 @@ impl ProcessManager {
             );
             let timeout = tokio::time::sleep(LAUNCH_HANDSHAKE_TIMEOUT);
             tokio::pin!(timeout);
-            let initialization =
-                post_process_init(&process.metadata, &process.rpc_server);
+            let initialization = post_process_init(&metadata, &rpc_server);
             tokio::pin!(initialization);
 
             loop {
@@ -508,7 +564,7 @@ impl ProcessManager {
                     // TODO: it's not good that we're polling here. we should use `child.wait()`,
                     // but that's not cancel-safe (bwrap's isnt cancel safe yet).
                     _ = child_poll.tick() => {
-                        match process.child.try_wait() {
+                        match mc_proc.try_wait() {
                             Ok(Some(status)) => {
                                 break Err(crate::ErrorKind::LauncherError(format!(
                                     "Minecraft launcher exited with {status} before initializing; see {}",
@@ -525,11 +581,11 @@ impl ProcessManager {
         if let Err(error) = post_process_result {
             tracing::error!("Failed to launch Minecraft: {error:#}");
             clear_persisted_process(&state.pool, persisted_process).await;
-            let exit_status = match process.child.try_wait() {
+            let exit_status = match mc_proc.try_wait() {
                 Ok(Some(status)) => Some(status),
                 _ => {
-                    let _ = process.child.kill().await;
-                    process.child.wait().await.ok()
+                    let _ = mc_proc.kill().await;
+                    mc_proc.wait().await.ok()
                 }
             };
             let mut readers = [stdout_reader, stderr_reader];
@@ -541,14 +597,12 @@ impl ProcessManager {
             for reader in &readers {
                 reader.abort();
             }
-            if let Some(status) = exit_status
-                && let Err(e) = Process::append_to_log_file(
-                    log_file.as_deref(),
+            if let Some(status) = exit_status {
+                Process::append_to_log_file(
+                    log_file.as_ref(),
                     &format!("\n# Process exited with status: {status}\n"),
                     true,
-                )
-            {
-                tracing::warn!("Failed to write exit status to log file: {e}");
+                );
             }
 
             let output = get_log_buffer(instance_id);
@@ -568,7 +622,16 @@ impl ProcessManager {
         }
         info!(%rpc_address, "Minecraft launcher RPC initialization completed");
 
-        self.processes.insert(process.metadata.uuid, process);
+        let (kill_tx, kill_rx) = tokio::sync::oneshot::channel();
+        let (exit_tx, exit_rx) = tokio::sync::watch::channel(None);
+        let process = Process {
+            metadata: metadata.clone(),
+            kill_tx: Mutex::new(Some(kill_tx)),
+            exit_rx,
+            rpc_server,
+        };
+
+        self.processes.insert(metadata.uuid, process);
 
         tokio::spawn(Process::sequential_process_manager(
             instance_id.to_string(),
@@ -578,6 +641,9 @@ impl ProcessManager {
             metadata.uuid,
             persisted_process,
             log_file,
+            mc_proc,
+            kill_rx,
+            exit_tx,
             Arc::clone(state),
         ));
 
@@ -617,35 +683,34 @@ impl ProcessManager {
         &self,
         id: Uuid,
     ) -> crate::Result<Option<Option<SandboxExitStatus>>> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            Ok(Some(process.child.try_wait().map_err(|error| {
-                anyhow::Error::from_boxed(error.into())
-            })?))
-        } else {
-            Ok(None)
-        }
+        Ok(self
+            .processes
+            .get(&id)
+            .map(|process| *process.exit_rx.borrow()))
     }
 
     pub async fn wait_for(&self, id: Uuid) -> crate::Result<()> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            process
-                .child
-                .wait()
-                .await
-                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
-        }
+        let Some(mut exit_rx) =
+            self.processes.get(&id).map(|p| p.exit_rx.clone())
+        else {
+            return Ok(());
+        };
+        let _ = exit_rx.wait_for(|v| v.is_some()).await;
         Ok(())
     }
 
     pub async fn kill(&self, id: Uuid) -> crate::Result<()> {
-        if let Some(mut process) = self.processes.get_mut(&id) {
-            process
-                .child
-                .kill()
-                .await
-                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
+        let Some((mut exit_rx, kill_tx)) = self.processes.get(&id).map(|p| {
+            let exit_rx = p.exit_rx.clone();
+            let kill_tx = p.kill_tx.lock().take();
+            (exit_rx, kill_tx)
+        }) else {
+            return Ok(());
+        };
+        if let Some(tx) = kill_tx {
+            let _ = tx.send(());
         }
-
+        let _ = exit_rx.wait_for(|v| v.is_some()).await;
         Ok(())
     }
 
@@ -666,7 +731,8 @@ pub struct ProcessMetadata {
 #[derive(Debug)]
 struct Process {
     metadata: ProcessMetadata,
-    child: SandboxChild,
+    kill_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    exit_rx: tokio::sync::watch::Receiver<Option<SandboxExitStatus>>,
     rpc_server: RpcServer,
 }
 
@@ -689,7 +755,7 @@ impl Process {
         instance_id: &str,
         _instance_path: &str,
         reader: R,
-        log_file: Option<Arc<Mutex<BufferedLogFile>>>,
+        log_file: Option<LogFileHandle>,
         xml_logging: bool,
         pool: &SqlitePool,
     ) where
@@ -720,7 +786,7 @@ impl Process {
                     }
                     // exits the loop when reaching end of file
                     Ok(Event::Eof) => {
-                        Self::flush_log_file(log_file.as_deref());
+                        Self::flush_log_file(log_file.as_ref());
                         break;
                     }
 
@@ -785,34 +851,22 @@ impl Process {
                             let formatted_log =
                                 Self::format_log4j_entry(&current_event);
                             if let Some(formatted) = formatted_log.as_deref() {
-                                if let Err(e) = Process::append_to_log_file(
-                                    log_file.as_deref(),
+                                Process::append_to_log_file(
+                                    log_file.as_ref(),
                                     formatted,
                                     false,
-                                ) {
-                                    tracing::error!(
-                                        "Failed to write to log file: {}",
-                                        e
-                                    );
-                                }
+                                );
 
                                 if let Some(ref throwable) =
                                     current_event.throwable
                                 {
-                                    if let Err(e) = Process::append_to_log_file(
-                                        log_file.as_deref(),
+                                    Process::append_to_log_file(
+                                        log_file.as_ref(),
                                         throwable,
                                         true,
-                                    ) {
-                                        tracing::error!(
-                                            "Failed to write throwable to log file: {}",
-                                            e
-                                        );
-                                    }
-                                } else {
-                                    Process::flush_log_file(
-                                        log_file.as_deref(),
                                     );
+                                } else {
+                                    Process::flush_log_file(log_file.as_ref());
                                 }
                             }
 
@@ -831,15 +885,11 @@ impl Process {
                                     Self::format_log4j_entry(&current_event);
                                 if let Some(formatted) =
                                     formatted_log.as_deref()
-                                    && let Err(e) = Process::append_to_log_file(
-                                        log_file.as_deref(),
+                                {
+                                    Process::append_to_log_file(
+                                        log_file.as_ref(),
                                         formatted,
                                         false,
-                                    )
-                                {
-                                    tracing::error!(
-                                        "Failed to write to log file: {}",
-                                        e
                                     );
                                 }
 
@@ -884,16 +934,11 @@ impl Process {
                             && !e.inplace_trim_start()
                         {
                             let text = e.xml11_content();
-                            if let Err(e) = Process::append_to_log_file(
-                                log_file.as_deref(),
+                            Process::append_to_log_file(
+                                log_file.as_ref(),
                                 &format!("{text}\n"),
                                 false,
-                            ) {
-                                tracing::error!(
-                                    "Failed to write to log file: {}",
-                                    e
-                                );
-                            }
+                            );
                             Self::emit_legacy_log(instance_id, &text);
                         }
                     }
@@ -915,13 +960,7 @@ impl Process {
                 }
 
                 if !line.is_empty() {
-                    if let Err(e) = Self::append_to_log_file(
-                        log_file.as_deref(),
-                        &line,
-                        false,
-                    ) {
-                        tracing::warn!("Failed to write to log file: {}", e);
-                    }
+                    Self::append_to_log_file(log_file.as_ref(), &line, false);
                     Self::emit_legacy_log(instance_id, line.trim_ascii_end());
                     if let Err(e) = Self::maybe_handle_old_server_join_logging(
                         instance_id,
@@ -938,7 +977,7 @@ impl Process {
 
                 line.clear();
             }
-            Self::flush_log_file(log_file.as_deref());
+            Self::flush_log_file(log_file.as_ref());
         }
     }
 
@@ -1031,19 +1070,18 @@ impl Process {
     }
 
     fn append_to_log_file(
-        log_file: Option<&Mutex<BufferedLogFile>>,
+        log_file: Option<&LogFileHandle>,
         line: &str,
         force_flush: bool,
-    ) -> std::io::Result<()> {
-        let Some(log_file) = log_file else {
-            return Ok(());
-        };
-        log_file.lock().write_entry(line, force_flush)
+    ) {
+        if let Some(log_file) = log_file {
+            log_file.write_entry(line, force_flush);
+        }
     }
 
-    fn flush_log_file(log_file: Option<&Mutex<BufferedLogFile>>) {
+    fn flush_log_file(log_file: Option<&LogFileHandle>) {
         if let Some(log_file) = log_file {
-            let _ = log_file.lock().flush();
+            log_file.flush();
         }
     }
 
@@ -1148,6 +1186,7 @@ impl Process {
     // Spawns a new child process and inserts it into the hashmap
     // Also, as the process ends, it spawns the follow-up process if it exists
     // By convention, ExitStatus is last command's exit status, and we exit on the first non-zero exit status
+    #[allow(clippy::too_many_arguments)]
     async fn sequential_process_manager(
         instance_id: String,
         instance_path: String,
@@ -1155,7 +1194,10 @@ impl Process {
         post_exit_env_vars: Vec<(String, String)>,
         uuid: Uuid,
         persisted_process: Option<(i64, i64)>,
-        log_file: Option<Arc<Mutex<BufferedLogFile>>>,
+        log_file: Option<LogFileHandle>,
+        mut child: SandboxChild,
+        mut kill_rx: tokio::sync::oneshot::Receiver<()>,
+        exit_tx: tokio::sync::watch::Sender<Option<SandboxExitStatus>>,
         state: Arc<State>,
     ) -> crate::Result<()> {
         async fn update_playtime(
@@ -1186,32 +1228,44 @@ impl Process {
             *last_updated_playtime = Instant::now();
         }
 
-        // Wait on current Minecraft Child
-        let mc_exit_status;
         let mut last_updated_playtime = Instant::now();
+        let mut playtime_interval =
+            tokio::time::interval(Duration::from_secs(60));
+        playtime_interval.tick().await;
 
-        loop {
-            if let Some(process) = state.process_manager.try_wait(uuid)? {
-                if let Some(t) = process {
-                    mc_exit_status = t;
-                    break;
+        let maybe_exit = {
+            let wait_fut = child.wait();
+            tokio::pin!(wait_fut);
+            let mut kill_rx_open = true;
+            loop {
+                tokio::select! {
+                    res = &mut wait_fut => break Some(res.unwrap_or_default()),
+                    res = &mut kill_rx, if kill_rx_open => match res {
+                        Ok(()) => break None,
+                        Err(_) => kill_rx_open = false,
+                    },
+                    _ = playtime_interval.tick() => {
+                        update_playtime(
+                            &mut last_updated_playtime,
+                            &instance_id,
+                            false,
+                            &state.pool,
+                        )
+                        .await;
+                    }
                 }
-            } else {
-                mc_exit_status = SandboxExitStatus::default();
-                break;
             }
+        };
 
-            tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
+        let mc_exit_status = match maybe_exit {
+            Some(status) => status,
+            None => {
+                let _ = child.kill().await;
+                child.wait().await.unwrap_or_default()
+            }
+        };
 
-            // Auto-update playtime every minute
-            update_playtime(
-                &mut last_updated_playtime,
-                &instance_id,
-                false,
-                &state.pool,
-            )
-            .await;
-        }
+        let _ = exit_tx.send(Some(mc_exit_status));
 
         state.process_manager.remove(uuid);
         trim_log_buffer_and_evict_exited(&instance_id, &state);
@@ -1272,13 +1326,11 @@ impl Process {
             }
         });
 
-        if let Err(e) = Process::append_to_log_file(
-            log_file.as_deref(),
+        Process::append_to_log_file(
+            log_file.as_ref(),
             &format!("\n# Process exited with status: {mc_exit_status}\n"),
             true,
-        ) {
-            tracing::warn!("Failed to write exit status to log file: {}", e);
-        }
+        );
         drop(log_file);
 
         let _ = state
@@ -1327,7 +1379,10 @@ impl Process {
 
 #[cfg(test)]
 mod tests {
-    use super::running_process_start_times;
+    use super::{
+        LOG_BUFFER_CAPACITY, LOG_LINE_TRUNCATED_SUFFIX, LogRingBuffer,
+        MAX_LOG_LINE_BYTES, running_process_start_times,
+    };
 
     #[tokio::test]
     async fn reads_start_time_of_running_process() {
@@ -1340,5 +1395,55 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         assert!(started_at > 0 && started_at <= now);
         assert_eq!(start_times.len(), 1);
+    }
+
+    #[test]
+    fn log_ring_buffer_truncates_long_ascii_and_multibyte_lines() {
+        let mut buf = LogRingBuffer::new();
+        let exact = "x".repeat(MAX_LOG_LINE_BYTES);
+        let long_ascii = "y".repeat(MAX_LOG_LINE_BYTES + 128);
+        let mut multibyte = "a".repeat(MAX_LOG_LINE_BYTES - 1);
+        multibyte.push('😀');
+        multibyte.push_str("tail");
+
+        buf.push(exact.clone());
+        buf.push(long_ascii);
+        buf.push(multibyte);
+
+        let lines = buf.get_all();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], exact);
+        assert_eq!(
+            lines[1],
+            format!(
+                "{}{LOG_LINE_TRUNCATED_SUFFIX}",
+                "y".repeat(MAX_LOG_LINE_BYTES)
+            )
+        );
+        assert_eq!(
+            lines[2],
+            format!(
+                "{}{LOG_LINE_TRUNCATED_SUFFIX}",
+                "a".repeat(MAX_LOG_LINE_BYTES - 1)
+            )
+        );
+    }
+
+    #[test]
+    fn log_ring_buffer_evicts_oldest_at_capacity() {
+        let mut buf = LogRingBuffer::new();
+        let total = LOG_BUFFER_CAPACITY + 5;
+        for i in 0..total {
+            buf.push(i.to_string());
+        }
+
+        let lines = buf.get_all();
+        let expected_last = (total - 1).to_string();
+        assert_eq!(lines.len(), LOG_BUFFER_CAPACITY);
+        assert_eq!(lines.first().map(String::as_str), Some("5"));
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some(expected_last.as_str())
+        );
     }
 }

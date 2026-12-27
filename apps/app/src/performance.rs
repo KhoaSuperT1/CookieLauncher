@@ -1,11 +1,16 @@
 #[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicU64;
 
 #[cfg(any(windows, target_os = "macos"))]
 static IS_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
 static LOW_MEMORY_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+static FOCUS_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn handle_window_event<R: tauri::Runtime>(
     window: &tauri::Window<R>,
@@ -20,37 +25,52 @@ pub fn handle_window_event<R: tauri::Runtime>(
         tauri::WindowEvent::Resized(_) => {
             let minimized = window.is_minimized().unwrap_or(false);
             if minimized {
-                if !IS_MINIMIZED.swap(true, Ordering::Relaxed) {
-                    LOW_MEMORY_ACTIVE.store(true, Ordering::Relaxed);
+                if !IS_MINIMIZED.swap(true, Ordering::AcqRel) {
+                    FOCUS_GENERATION.fetch_add(1, Ordering::AcqRel);
+                    LOW_MEMORY_ACTIVE.store(true, Ordering::Release);
                     for webview in window.webviews() {
                         set_webview_low_memory(&webview, true);
                     }
-                    trim_process_working_set();
                 }
-            } else if IS_MINIMIZED.swap(false, Ordering::Relaxed) {
-                LOW_MEMORY_ACTIVE.store(false, Ordering::Relaxed);
+            } else if IS_MINIMIZED.swap(false, Ordering::AcqRel) {
+                FOCUS_GENERATION.fetch_add(1, Ordering::AcqRel);
+                LOW_MEMORY_ACTIVE.store(false, Ordering::Release);
                 for webview in window.webviews() {
                     restore_webview(&webview);
                 }
             }
         }
-        tauri::WindowEvent::Focused(false) => {
-            if !IS_MINIMIZED.load(Ordering::Relaxed)
-                && !LOW_MEMORY_ACTIVE.swap(true, Ordering::Relaxed)
-            {
-                for webview in window.webviews() {
-                    set_webview_low_memory(&webview, false);
+        tauri::WindowEvent::Focused(false)
+            if !IS_MINIMIZED.load(Ordering::Acquire) =>
+        {
+            let generation =
+                FOCUS_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+            let window_handle = window.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                if FOCUS_GENERATION.load(Ordering::Acquire) == generation
+                    && !IS_MINIMIZED.load(Ordering::Acquire)
+                    && !LOW_MEMORY_ACTIVE.swap(true, Ordering::AcqRel)
+                {
+                    for webview in window_handle.webviews() {
+                        set_webview_low_memory(&webview, false);
+                    }
                 }
-                trim_process_working_set();
-            }
+            });
         }
         tauri::WindowEvent::Focused(true) => {
-            LOW_MEMORY_ACTIVE.store(false, Ordering::Relaxed);
-            if !window.is_minimized().unwrap_or(false) {
-                IS_MINIMIZED.store(false, Ordering::Relaxed);
-            }
-            for webview in window.webviews() {
-                restore_webview(&webview);
+            FOCUS_GENERATION.fetch_add(1, Ordering::AcqRel);
+            let was_low_memory =
+                LOW_MEMORY_ACTIVE.swap(false, Ordering::AcqRel);
+            let was_minimized = if !window.is_minimized().unwrap_or(false) {
+                IS_MINIMIZED.swap(false, Ordering::AcqRel)
+            } else {
+                false
+            };
+            if was_low_memory || was_minimized {
+                for webview in window.webviews() {
+                    restore_webview(&webview);
+                }
             }
         }
         _ => {}
@@ -104,8 +124,20 @@ fn set_webview_low_memory<R: tauri::Runtime>(
                 }
             }
             if suspend && let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
-                let handler =
-                    TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let wv3_cb = wv3.clone();
+                let handler = TrySuspendCompletedHandler::create(Box::new(
+                    move |_, _| {
+                        if !IS_MINIMIZED.load(Ordering::Acquire) {
+                            unsafe {
+                                let _ = wv3_cb.Resume();
+                                let _ = controller.SetIsVisible(true);
+                            }
+                        } else {
+                            trim_process_working_set();
+                        }
+                        Ok(())
+                    },
+                ));
                 unsafe {
                     let _ = wv3.TrySuspend(&handler);
                 }

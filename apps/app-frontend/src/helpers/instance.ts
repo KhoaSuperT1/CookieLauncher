@@ -217,10 +217,11 @@ export async function save_edited_screenshot(
 	pngBytes: Uint8Array,
 	mode: 'create_copy' | 'replace_edit',
 ): Promise<InstanceScreenshot> {
-	return await invoke('plugin:instance|instance_save_edited_screenshot', {
-		key,
-		pngBytes: Array.from(pngBytes),
-		mode,
+	return await invoke('plugin:instance|instance_save_edited_screenshot', pngBytes, {
+		headers: {
+			'x-screenshot-key': encodeURIComponent(JSON.stringify(key)),
+			'x-save-mode': mode,
+		},
 	})
 }
 

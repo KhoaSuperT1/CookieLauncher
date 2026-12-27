@@ -47,12 +47,13 @@ pub async fn patch_user(user_id: &str, patch: Value) -> Result<()> {
 
 #[tauri::command]
 pub async fn change_user_avatar(
-    user_id: &str,
-    image: Vec<u8>,
-    extension: &str,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<()> {
+    let user_id = super::files::decode_header(&request, "x-user-id")?;
+    let extension = super::files::decode_header(&request, "x-extension")?;
+    let image = super::files::extract_raw_body(&request)?.to_vec();
     Ok(
-        theseus::users::change_user_avatar(user_id, image.into(), extension)
+        theseus::users::change_user_avatar(&user_id, image.into(), &extension)
             .await?,
     )
 }

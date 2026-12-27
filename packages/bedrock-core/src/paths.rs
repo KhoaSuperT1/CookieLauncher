@@ -253,10 +253,10 @@ pub(crate) fn to_windows_long_path(path: &Path) -> PathBuf {
         if raw.starts_with("\\\\?\\") || raw.starts_with("\\\\.\\") {
             return path.to_path_buf();
         }
-        if raw.encode_utf16().count() < 240 {
-            return path.to_path_buf();
+        let normalized = normalize_windows_path_components(path);
+        if normalized.encode_utf16().count() < 240 {
+            return PathBuf::from(normalized);
         }
-        let normalized = raw.replace('/', "\\");
         if let Some(unc) = normalized.strip_prefix("\\\\") {
             PathBuf::from(format!("\\\\?\\UNC\\{unc}"))
         } else {
@@ -267,4 +267,35 @@ pub(crate) fn to_windows_long_path(path: &Path) -> PathBuf {
     {
         path.to_path_buf()
     }
+}
+
+#[cfg(windows)]
+fn normalize_windows_path_components(path: &Path) -> String {
+    let mut out = String::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                out.push_str(&prefix.as_os_str().to_string_lossy().replace('/', "\\"));
+            }
+            Component::RootDir => {
+                if !out.ends_with('\\') {
+                    out.push('\\');
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.is_empty() && !out.ends_with('\\') {
+                    out.push('\\');
+                }
+                out.push_str("..");
+            }
+            Component::Normal(segment) => {
+                if !out.is_empty() && !out.ends_with('\\') {
+                    out.push('\\');
+                }
+                out.push_str(&segment.to_string_lossy());
+            }
+        }
+    }
+    out
 }

@@ -1,9 +1,6 @@
 use native_dialog::{DialogBuilder, MessageLevel};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SHORTCUT_FILE_NAME: &str = "CookieLauncher.lnk";
 const PROMPT_MARKER_NAME: &str = "desktop_shortcut_prompted";
 
@@ -16,23 +13,23 @@ fn should_prompt(marker_path: &Path, shortcut_path: &Path) -> bool {
 }
 
 fn resolve_desktop_dir() -> Option<PathBuf> {
-    let output = Command::new("powershell")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "[Environment]::GetFolderPath('Desktop')",
-        ])
-        .output()
-        .ok()?;
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+    };
 
-    if !output.status.success() {
+    let ptr = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).ok()?
+    };
+    if ptr.is_null() {
         return None;
     }
-
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let trimmed = raw.trim();
+    let converted = unsafe { ptr.to_string() };
+    unsafe {
+        CoTaskMemFree(Some(ptr.0.cast()));
+    }
+    let path_str = converted.ok()?;
+    let trimmed = path_str.trim();
     if trimmed.is_empty() {
         None
     } else {
@@ -46,36 +43,23 @@ fn create_desktop_shortcut(
 ) -> std::io::Result<()> {
     let work_dir = target_exe
         .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let script = "\
-$ws = New-Object -ComObject WScript.Shell; \
-$sc = $ws.CreateShortcut($env:COOKIE_SHORTCUT_PATH); \
-$sc.TargetPath = $env:COOKIE_TARGET_PATH; \
-$sc.WorkingDirectory = $env:COOKIE_WORK_DIR; \
-$sc.IconLocation = ($env:COOKIE_TARGET_PATH + ',0'); \
-$sc.Description = 'CookieLauncher'; \
-$sc.Save()";
-
-    let status = Command::new("powershell")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("COOKIE_SHORTCUT_PATH", shortcut_path)
-        .env("COOKIE_TARGET_PATH", target_exe)
-        .env("COOKIE_WORK_DIR", work_dir)
-        .status()?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
-            "powershell shortcut command exited with status {status}"
-        )))
-    }
+    crate::api::shortcuts::create_windows_shortcut_on_sta_thread(
+        shortcut_path.to_path_buf(),
+        target_exe.to_path_buf(),
+        work_dir,
+        None,
+        Some("CookieLauncher".to_string()),
+    )
 }
 
-pub fn maybe_prompt_on_first_run(settings_dir: PathBuf) {
+pub fn maybe_prompt_on_first_run(
+    settings_dir: PathBuf,
+    owner: Option<tauri::Window>,
+) {
     let Some(desktop_dir) = resolve_desktop_dir() else {
         tracing::warn!("Could not resolve Windows Desktop directory");
         return;
@@ -88,15 +72,16 @@ pub fn maybe_prompt_on_first_run(settings_dir: PathBuf) {
         return;
     }
 
-    let confirmed = DialogBuilder::message()
+    let mut confirm_dialog = DialogBuilder::message()
         .set_level(MessageLevel::Info)
         .set_title("CookieLauncher")
         .set_text(
             "Would you like to create a CookieLauncher shortcut icon on your Desktop?",
-        )
-        .confirm()
-        .show()
-        .unwrap_or(false);
+        );
+    if let Some(window) = owner.as_ref() {
+        confirm_dialog = confirm_dialog.set_owner(window);
+    }
+    let confirmed = confirm_dialog.confirm().show().unwrap_or(false);
 
     if let Err(err) = std::fs::create_dir_all(&settings_dir).and_then(|()| {
         std::fs::write(&marker_path, if confirmed { "yes" } else { "no" })
@@ -113,14 +98,16 @@ pub fn maybe_prompt_on_first_run(settings_dir: PathBuf) {
             if let Err(err) = create_desktop_shortcut(&exe_path, &shortcut_path)
             {
                 tracing::warn!("Failed to create desktop shortcut: {err}");
-                let _ = DialogBuilder::message()
+                let mut alert_dialog = DialogBuilder::message()
                     .set_level(MessageLevel::Warning)
                     .set_title("CookieLauncher")
                     .set_text(format!(
                         "Could not create Desktop shortcut:\n{err}"
-                    ))
-                    .alert()
-                    .show();
+                    ));
+                if let Some(window) = owner.as_ref() {
+                    alert_dialog = alert_dialog.set_owner(window);
+                }
+                let _ = alert_dialog.alert().show();
             } else {
                 tracing::info!(
                     "Created desktop shortcut at {}",
@@ -167,5 +154,25 @@ mod tests {
         let shortcut2 = temp2.path().join(SHORTCUT_FILE_NAME);
         std::fs::write(&shortcut2, b"lnk").unwrap();
         assert!(!should_prompt(&marker2, &shortcut2));
+    }
+
+    #[test]
+    fn resolve_desktop_dir_returns_some() {
+        let dir = resolve_desktop_dir();
+        assert!(dir.is_some());
+        assert!(!dir.unwrap().as_os_str().is_empty());
+    }
+
+    #[test]
+    fn create_desktop_shortcut_creates_lnk_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let target_exe = temp.path().join("CookieLauncher.exe");
+        std::fs::write(&target_exe, b"MZ").unwrap();
+        let shortcut_path = temp.path().join(SHORTCUT_FILE_NAME);
+
+        create_desktop_shortcut(&target_exe, &shortcut_path).unwrap();
+
+        assert!(shortcut_path.exists());
+        assert!(std::fs::metadata(&shortcut_path).unwrap().len() > 0);
     }
 }

@@ -15,27 +15,43 @@ struct TauriProgressSink(tauri::AppHandle);
 
 impl BedrockProgressSink for TauriProgressSink {
     fn on_download_progress(&self, event: BedrockDownloadProgressEvent) {
-        let _ = self.0.emit("bedrock://download-progress", event);
+        if let Err(err) = self.0.emit("bedrock://download-progress", event) {
+            tracing::debug!("Failed to emit bedrock://download-progress: {err}");
+        }
     }
 
     fn on_extract_progress(&self, event: BedrockExtractProgressEvent) {
-        let _ = self.0.emit("bedrock://extract-progress", event);
+        if let Err(err) = self.0.emit("bedrock://extract-progress", event) {
+            tracing::debug!("Failed to emit bedrock://extract-progress: {err}");
+        }
     }
 
     fn on_package_progress(&self, event: BedrockPackageProgressEvent) {
-        let _ = self.0.emit("bedrock://package-progress", event);
+        if let Err(err) = self.0.emit("bedrock://package-progress", event) {
+            tracing::debug!("Failed to emit bedrock://package-progress: {err}");
+        }
     }
 
     fn on_task_finished(&self, event: BedrockTaskFinishedEvent) {
-        let _ = self.0.emit("bedrock://task-finished", event);
+        if let Err(err) = self.0.emit("bedrock://task-finished", event) {
+            tracing::debug!("Failed to emit bedrock://task-finished: {err}");
+        }
     }
 
     fn on_migration_progress(&self, event: BedrockDirectoryMigrationProgressEvent) {
-        let _ = self.0.emit("bedrock://migration-progress", event);
+        if let Err(err) = self.0.emit("bedrock://migration-progress", event) {
+            tracing::debug!("Failed to emit bedrock://migration-progress: {err}");
+        }
     }
 }
 
 static BEDROCK_STATE: OnceCell<Arc<BedrockState>> = OnceCell::const_new();
+
+pub async fn shutdown_if_initialized() {
+    if let Some(state) = BEDROCK_STATE.get() {
+        state.shutdown().await;
+    }
+}
 
 async fn get_state() -> std::result::Result<Arc<BedrockState>, BedrockErrorPayload> {
     BEDROCK_STATE

@@ -1,6 +1,16 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.3.4`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.4.0`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.0
+
+- **Security & Data Safety (P0):** Server-cached GitHub updater metadata with strict repository release URL, SemVer 2.0.0 prerelease ordering, `.sha256`/manifest validation, and PE `MZ` header checks; `DroppedPaths` allowlist (cap 256) with 128 MiB dragged-file cap and HTTPS-only local uploads; path-traversal and symlink blocking across Java logs (including live log cursor); bounded `OfflineSkinServer` (LRU 32, Semaphore 16, write timeouts); bounded watcher channels and capped migration retry backoff; RAII task guards, launch locks, `com.mojang` flush before deleting active Bedrock installations, normalized `\\?\` long paths, Win32 `GetDiskFreeSpaceExW`, and safe UWP rollbacks.
+- **Native Zero-PowerShell Windows Integration (P2):** Replaced `powershell.exe` in Desktop shortcut creation (`SHGetKnownFolderPath` + `IShellLinkW` on an STA thread) and self-update executable replacement (pure-Rust NTFS self-rename + `COOKIELAUNCHER_WAIT_PID` synchronization).
+- **Binary IPC, Streaming ZIP & Event-Driven Runtime (P3–P4):** Converted high-payload reads and writes (`file_read`, `file_read_dragged_file`, `file_write`, `instance_cache_icon`, `instance_save_edited_screenshot`, `change_user_avatar`) to raw binary Tauri IPC; added streaming `extract_instance_zip` (4 GiB cap, no whole-zip RAM buffering); switched Minecraft child waiting to event-driven `child.wait()` (0 Hz polling), non-blocking `LogFileHandle` (`mpsc(512)`), single background pipe reader (`Blocking`), 16 KiB per-line log ring cap, and reduced filesystem watchers (only `saves/` recursive).
+- **Bedrock Core Hardening & Optimization (P2–P4):** Same-volume atomic migration renames, cross-volume interrupted-promote recovery marker, safe dev-mode unregister-before-reregister rollback, GDK `MicrosoftGame.config` namespace/optional-PC XML parser, WU SOAP `<Files>` metadata selection and nested `.appxbundle`/`.msixbundle` extraction, async Win32/com.mojang checks, O(1) streaming `resolve_concrete_version`, `op.Close()` RAII guards, and graceful shutdown.
+- **Bundle & Memory Savings (P1–P4):** Lazy-loaded Ace modes (`-8.08 MB / -90.7%`, `265 → 22` files), lazy async modals in `App.vue`, WebGL skin preview idle FPS cap and `IntersectionObserver` pause, `ClassValue` reflection/classloader cache in `OfflineSkinHelper.java`, pruned `rayon` + unused crates from `theseus_gui`, and WebView2 low-memory browser flags. Measured cold-idle main Rust RAM dropped `-73.0% Private` (`34.44 → 9.29 MiB`) and `-53.5% WS` (`81.14 → 37.70 MiB`); `CookieLauncher.exe` shrunk to `53.19 MiB` (`-1.79 MiB`).
+- **Build Quality:** `0` warnings across both `cargo clippy --all-targets` and `release-with-thin-lto`; `101/101` Rust unit tests and `4/4` Java agent tests passing.
+- **Version bumped** to `1.4.0` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`).
 
 ## What's New in v1.3.4
 

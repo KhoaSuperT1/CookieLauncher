@@ -364,7 +364,16 @@ fn replace_file_copy(
             .open(destination)?;
         let permissions = file.metadata()?.permissions();
         let mut writable = permissions.clone();
-        writable.set_readonly(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            writable.set_mode(writable.mode() | 0o200);
+        }
+        #[cfg(not(unix))]
+        {
+            #[allow(clippy::permissions_set_readonly_false)]
+            writable.set_readonly(false);
+        }
         file.set_permissions(writable)?;
         (file, permissions)
     };

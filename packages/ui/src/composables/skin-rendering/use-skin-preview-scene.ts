@@ -61,6 +61,20 @@ function cloneSceneForRenderer(source: THREE.Object3D) {
 	return markRaw(cloned)
 }
 
+function disposeOriginalMaterials(root: THREE.Object3D) {
+	const materials = new Set<THREE.Material>()
+
+	root.traverse((object) => {
+		const mesh = object as THREE.Mesh
+		if (!mesh.isMesh || !mesh.material) return
+
+		const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+		meshMaterials.forEach((material) => materials.add(material))
+	})
+
+	materials.forEach((material) => material.dispose())
+}
+
 function disposeScene(root: THREE.Object3D | null) {
 	if (!root) return
 
@@ -233,6 +247,7 @@ export function useSkinPreviewScene({
 			isModelLoaded.value = false
 			const { scene: loadedScene, animations } = await new GLTFLoader().loadAsync(src)
 			const clonedScene = cloneSceneForRenderer(loadedScene)
+			disposeOriginalMaterials(loadedScene)
 			if (isUnmounted || loadVersion !== modelLoadVersion) {
 				disposeScene(clonedScene)
 				return

@@ -1,5 +1,5 @@
 use crate::api::Result;
-use dashmap::DashMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::plugin::TauriPlugin;
 use theseus::prelude::JavaVersion;
@@ -20,8 +20,8 @@ pub fn init<R: tauri::Runtime>() -> TauriPlugin<R> {
 }
 
 #[tauri::command]
-pub async fn get_java_versions() -> Result<DashMap<u32, JavaVersion>> {
-    Ok(jre::get_java_versions().await?)
+pub async fn get_java_versions() -> Result<HashMap<u32, JavaVersion>> {
+    Ok(jre::get_java_versions().await?.into_iter().collect())
 }
 
 #[tauri::command]

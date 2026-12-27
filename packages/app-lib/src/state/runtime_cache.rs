@@ -362,7 +362,16 @@ pub(crate) async fn remove_file(
     #[cfg(windows)]
     if metadata.is_file() && metadata.permissions().readonly() {
         let mut permissions = metadata.permissions();
-        permissions.set_readonly(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(permissions.mode() | 0o200);
+        }
+        #[cfg(not(unix))]
+        {
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+        }
         tokio::fs::set_permissions(path, permissions).await?;
     }
     tokio::fs::remove_file(path).await?;

@@ -1,42 +1,56 @@
-// Adapted from https://docs.rs/crate/tokio/1.26.0/source/src/io/blocking.rs
-
 use std::{
     io::Read,
+    marker::PhantomData,
     pin::Pin,
     task::{Context, Poll, ready},
 };
 
 use tokio::{
     io::{AsyncRead, ReadBuf},
-    task::JoinHandle,
+    sync::mpsc,
 };
 
-/// `T` should not implement _both_ Read and Write.
+const READ_BUF_SIZE: usize = 16 * 1024;
+const CHANNEL_CAPACITY: usize = 32;
+
 #[derive(Debug)]
 pub(crate) struct Blocking<T> {
-    inner: Option<T>,
-    state: State<T>,
+    rx: mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    leftover: (Vec<u8>, usize),
+    _marker: PhantomData<fn() -> T>,
 }
 
-#[derive(Debug)]
-pub(crate) struct Buf {
-    buf: Vec<u8>,
-    pos: usize,
-}
+impl<T> Blocking<T>
+where
+    T: Read + Send + 'static,
+{
+    pub(crate) fn new(mut inner: T) -> Blocking<T> {
+        let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+        tokio::task::spawn_blocking(move || {
+            let mut buf = vec![0u8; READ_BUF_SIZE];
+            loop {
+                match inner.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.blocking_send(Ok(buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                        continue;
+                    }
+                    Err(e) => {
+                        let _ = tx.blocking_send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
 
-pub(crate) const MAX_BUF: usize = 2 * 1024 * 1024;
-
-#[derive(Debug)]
-enum State<T> {
-    Idle(Option<Buf>),
-    Busy(JoinHandle<(std::io::Result<usize>, Buf, T)>),
-}
-
-impl<T> Blocking<T> {
-    pub(crate) fn new(inner: T) -> Blocking<T> {
         Blocking {
-            inner: Some(inner),
-            state: State::Idle(Some(Buf::with_capacity(0))),
+            rx,
+            leftover: (Vec::new(), 0),
+            _marker: PhantomData,
         }
     }
 }
@@ -50,122 +64,113 @@ where
         cx: &mut Context<'_>,
         dst: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        loop {
-            match self.state {
-                State::Idle(ref mut buf_cell) => {
-                    let mut buf = buf_cell.take().unwrap();
+        if dst.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
 
-                    if !buf.is_empty() {
-                        buf.copy_to(dst);
-                        *buf_cell = Some(buf);
-                        return Poll::Ready(Ok(()));
-                    }
-
-                    buf.ensure_capacity_for(dst);
-                    let mut inner = self.inner.take().unwrap();
-
-                    self.state =
-                        State::Busy(tokio::task::spawn_blocking(move || {
-                            let res = buf.read_from(&mut inner);
-                            (res, buf, inner)
-                        }));
-                }
-                State::Busy(ref mut rx) => {
-                    let (res, mut buf, inner) = ready!(Pin::new(rx).poll(cx))?;
-                    self.inner = Some(inner);
-
-                    match res {
-                        Ok(_) => {
-                            buf.copy_to(dst);
-                            self.state = State::Idle(Some(buf));
-                            return Poll::Ready(Ok(()));
-                        }
-                        Err(e) => {
-                            assert!(buf.is_empty());
-
-                            self.state = State::Idle(Some(buf));
-                            return Poll::Ready(Err(e));
-                        }
-                    }
-                }
+        let (buf, pos) = &mut self.leftover;
+        if *pos < buf.len() {
+            let n = std::cmp::min(buf.len() - *pos, dst.remaining());
+            dst.put_slice(&buf[*pos..*pos + n]);
+            *pos += n;
+            if *pos == buf.len() {
+                buf.clear();
+                *pos = 0;
             }
+            return Poll::Ready(Ok(()));
+        }
+
+        match ready!(self.rx.poll_recv(cx)) {
+            Some(Ok(chunk)) => {
+                let n = std::cmp::min(chunk.len(), dst.remaining());
+                dst.put_slice(&chunk[..n]);
+                if n < chunk.len() {
+                    self.leftover = (chunk, n);
+                }
+                Poll::Ready(Ok(()))
+            }
+            Some(Err(e)) => Poll::Ready(Err(e)),
+            None => Poll::Ready(Ok(())),
         }
     }
 }
 
-/// Repeats operations that are interrupted.
-macro_rules! uninterruptibly {
-    ($e:expr) => {{
-        loop {
-            match $e {
-                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                res => break res,
+#[cfg(test)]
+mod tests {
+    use super::{Blocking, READ_BUF_SIZE};
+    use std::collections::VecDeque;
+    use std::io::{self, Read};
+    use tokio::io::AsyncReadExt;
+
+    struct ChunkedReader {
+        steps: VecDeque<io::Result<Vec<u8>>>,
+        offset: usize,
+    }
+
+    impl Read for ChunkedReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if let Some(front) = self.steps.front() {
+                match front {
+                    Ok(chunk) => {
+                        let remaining = &chunk[self.offset..];
+                        let n = std::cmp::min(remaining.len(), buf.len());
+                        buf[..n].copy_from_slice(&remaining[..n]);
+                        self.offset += n;
+                        if self.offset == chunk.len() {
+                            self.steps.pop_front();
+                            self.offset = 0;
+                        }
+                        return Ok(n);
+                    }
+                    Err(_) => {
+                        let err = self.steps.pop_front().unwrap().unwrap_err();
+                        return Err(err);
+                    }
+                }
             }
-        }
-    }};
-}
-
-impl Buf {
-    pub(crate) fn with_capacity(n: usize) -> Buf {
-        Buf {
-            buf: Vec::with_capacity(n),
-            pos: 0,
+            Ok(0)
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
+    #[tokio::test]
+    async fn streams_multiple_chunks_with_leftover_and_eof() {
+        let chunk_a: Vec<u8> = (0u8..50).collect();
+        let chunk_b: Vec<u8> = (0..(READ_BUF_SIZE + 137))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let chunk_c: Vec<u8> = b"final".to_vec();
 
-    pub(crate) fn len(&self) -> usize {
-        self.buf.len() - self.pos
-    }
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&chunk_a);
+        expected.extend_from_slice(&chunk_b);
+        expected.extend_from_slice(&chunk_c);
 
-    pub(crate) fn copy_to(&mut self, dst: &mut ReadBuf<'_>) -> usize {
-        let n = std::cmp::min(self.len(), dst.remaining());
-        dst.put_slice(&self.bytes()[..n]);
-        self.pos += n;
+        let reader = ChunkedReader {
+            steps: VecDeque::from([
+                Ok(chunk_a),
+                Err(io::Error::new(io::ErrorKind::Interrupted, "retry")),
+                Ok(chunk_b),
+                Ok(chunk_c),
+            ]),
+            offset: 0,
+        };
 
-        if self.pos == self.buf.len() {
-            self.buf.truncate(0);
-            self.pos = 0;
+        let mut blocking = Blocking::new(reader);
+        let mut out = Vec::new();
+        let mut dst = [0u8; 13];
+        let mut read_count = 0usize;
+
+        loop {
+            let n = blocking.read(&mut dst).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&dst[..n]);
+            read_count += 1;
         }
 
-        n
-    }
-
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.buf[self.pos..]
-    }
-
-    pub(crate) fn ensure_capacity_for(&mut self, bytes: &ReadBuf<'_>) {
-        assert!(self.is_empty());
-
-        let len = std::cmp::min(bytes.remaining(), MAX_BUF);
-
-        if self.buf.len() < len {
-            self.buf.reserve(len - self.buf.len());
-        }
-
-        unsafe {
-            self.buf.set_len(len);
-        }
-    }
-
-    pub(crate) fn read_from<T: Read>(
-        &mut self,
-        rd: &mut T,
-    ) -> std::io::Result<usize> {
-        let res = uninterruptibly!(rd.read(&mut self.buf));
-
-        if let Ok(n) = res {
-            self.buf.truncate(n);
-        } else {
-            self.buf.clear();
-        }
-
-        assert_eq!(self.pos, 0);
-
-        res
+        assert!(read_count > 1);
+        assert_eq!(out, expected);
+        assert_eq!(blocking.read(&mut dst).await.unwrap(), 0);
     }
 }

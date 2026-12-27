@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import {
 	bedrockCancelTask,
@@ -109,6 +109,24 @@ const loadingBackups = ref(false)
 const creatingBackup = ref(false)
 const restoringBackupId = ref<string | null>(null)
 const launchingInstallationId = ref<string | null>(null)
+
+function syncBedrockHibernation(): void {
+	if (typeof document === 'undefined') return
+	const running =
+		systemStatus.value?.bedrock_running === true || launchingInstallationId.value !== null
+	document.documentElement.dataset.bedrockRunning = running ? '1' : '0'
+	document.documentElement.classList.toggle(
+		'game-running-hibernated',
+		document.documentElement.dataset.javaRunning === '1' ||
+			document.documentElement.dataset.bedrockRunning === '1',
+	)
+}
+
+watch(
+	[() => systemStatus.value?.bedrock_running, launchingInstallationId],
+	syncBedrockHibernation,
+	{ immediate: true },
+)
 const packageProgress = ref<BedrockPackageProgressEvent | null>(null)
 const migrationProgress = ref<BedrockDirectoryMigrationProgressEvent | null>(null)
 const migratingDirectory = ref(false)

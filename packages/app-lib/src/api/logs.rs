@@ -1,6 +1,8 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, SeekFrom};
-use std::time::SystemTime;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::bail;
 use futures::TryFutureExt;
@@ -33,6 +35,35 @@ pub enum LogType {
 }
 
 const LOG_COMPACTION_THRESHOLD: usize = 20;
+const REDACTION_CREDENTIALS_TTL: Duration = Duration::from_secs(30);
+
+static CACHED_CREDENTIALS: LazyLock<
+    tokio::sync::RwLock<Option<(Instant, Arc<Vec<Credentials>>)>>,
+> = LazyLock::new(|| tokio::sync::RwLock::new(None));
+
+async fn get_cached_redaction_credentials(
+    pool: &sqlx::SqlitePool,
+) -> crate::Result<Arc<Vec<Credentials>>> {
+    {
+        let guard = CACHED_CREDENTIALS.read().await;
+        if let Some((loaded_at, creds)) = guard.as_ref()
+            && loaded_at.elapsed() < REDACTION_CREDENTIALS_TTL
+        {
+            return Ok(Arc::clone(creds));
+        }
+    }
+
+    let creds = Arc::new(
+        Credentials::get_all(pool)
+            .await?
+            .into_iter()
+            .map(|x| x.1)
+            .collect(),
+    );
+    *CACHED_CREDENTIALS.write().await =
+        Some((Instant::now(), Arc::clone(&creds)));
+    Ok(creds)
+}
 
 #[derive(Serialize, Debug)]
 pub struct LatestLogCursor {
@@ -50,6 +81,111 @@ struct LogCompactionStats {
 struct CompactedLog {
     output: String,
     stats: LogCompactionStats,
+}
+
+fn is_symlink_or_reparse_point(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x0400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn resolve_log_file_path(
+    logs_folder: &Path,
+    filename: &str,
+) -> crate::Result<PathBuf> {
+    if filename.is_empty()
+        || filename.contains('\0')
+        || filename.contains('/')
+        || filename.contains('\\')
+    {
+        return Err(ErrorKind::InputError(format!(
+            "invalid log filename: {filename}"
+        ))
+        .into());
+    }
+
+    let mut components = Path::new(filename).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => {
+            return Err(ErrorKind::InputError(format!(
+                "invalid log filename: {filename}"
+            ))
+            .into());
+        }
+    }
+
+    let candidate = logs_folder.join(filename);
+    if logs_folder.exists() {
+        match std::fs::symlink_metadata(&candidate) {
+            Ok(meta) => {
+                if is_symlink_or_reparse_point(&meta) {
+                    return Err(ErrorKind::InputError(format!(
+                        "refusing to access symlinked log file: {filename}"
+                    ))
+                    .into());
+                }
+                let canon_folder = std::fs::canonicalize(logs_folder)
+                    .map_err(|e| IOError::with_path(e, logs_folder))?;
+                let canon_candidate = std::fs::canonicalize(&candidate)
+                    .map_err(|e| IOError::with_path(e, &candidate))?;
+                if !canon_candidate.starts_with(&canon_folder) {
+                    return Err(ErrorKind::InputError(format!(
+                        "log file escapes logs directory: {filename}"
+                    ))
+                    .into());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(IOError::with_path(err, &candidate).into());
+            }
+        }
+    }
+
+    Ok(candidate)
+}
+
+fn delete_log_files_in_dir(dir: &Path) -> crate::Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+
+    for entry in
+        std::fs::read_dir(dir).map_err(|e| IOError::with_path(e, dir))?
+    {
+        let entry = entry.map_err(|e| IOError::with_path(e, dir))?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| IOError::with_path(e, &path))?;
+        if is_symlink_or_reparse_point(&meta) || !meta.file_type().is_file() {
+            continue;
+        }
+        let is_log_ext = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "log" | "txt" | "gz"
+                )
+            });
+        if is_log_ext {
+            std::fs::remove_file(&path)
+                .map_err(|e| IOError::with_path(e, &path))?;
+        }
+    }
+
+    Ok(())
 }
 
 async fn resolve_instance_path(
@@ -320,13 +456,13 @@ pub async fn get_logs_by_filename(
     let state = State::get().await?;
     let instance_path = resolve_instance_path(instance_id, &state).await?;
 
-    let path = match log_type {
+    let logs_folder = match log_type {
         LogType::InfoLog => state.directories.instance_logs_dir(&instance_path),
         LogType::CrashReport => {
             state.directories.crash_reports_dir(&instance_path)
         }
-    }
-    .join(&filename);
+    };
+    let path = resolve_log_file_path(&logs_folder, &filename)?;
 
     let metadata = std::fs::metadata(&path)?;
     let age = metadata.created().unwrap_or(SystemTime::UNIX_EPOCH);
@@ -347,13 +483,9 @@ async fn get_output_by_filename_from_path(
         }
     };
 
-    let path = logs_folder.join(file_name);
+    let path = resolve_log_file_path(&logs_folder, file_name)?;
 
-    let credentials = Credentials::get_all(&state.pool)
-        .await?
-        .into_iter()
-        .map(|x| x.1)
-        .collect::<Vec<_>>();
+    let credentials = get_cached_redaction_credentials(&state.pool).await?;
 
     if let Some(ext) = path.extension() {
         if ext == "gz" {
@@ -402,15 +534,17 @@ pub async fn delete_logs(instance_id: &str) -> crate::Result<()> {
     let instance_path = resolve_instance_path(instance_id, &state).await?;
 
     let logs_folder = state.directories.instance_logs_dir(&instance_path);
-    for entry in std::fs::read_dir(&logs_folder)
-        .map_err(|e| IOError::with_path(e, &logs_folder))?
-    {
-        let entry = entry.map_err(|e| IOError::with_path(e, &logs_folder))?;
-        let path = entry.path();
-        if path.is_dir() {
-            io::remove_dir_all(&path).await?;
-        }
-    }
+    let crash_reports_folder =
+        state.directories.crash_reports_dir(&instance_path);
+
+    tokio::task::spawn_blocking(move || {
+        delete_log_files_in_dir(&logs_folder)?;
+        delete_log_files_in_dir(&crash_reports_folder)?;
+        Ok::<(), crate::Error>(())
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("log deletion task failed: {e}"))??;
+
     Ok(())
 }
 
@@ -430,7 +564,7 @@ pub async fn delete_logs_by_filename(
         }
     };
 
-    let path = logs_folder.join(filename);
+    let path = resolve_log_file_path(&logs_folder, filename)?;
     io::remove_file(&path).await?;
     Ok(())
 }
@@ -444,11 +578,7 @@ pub async fn get_live_log_buffer(
     let joined = lines.join("\n");
     let compacted = compact_duplicate_lines(&joined);
 
-    let credentials = Credentials::get_all(&state.pool)
-        .await?
-        .into_iter()
-        .map(|x| x.1)
-        .collect::<Vec<_>>();
+    let credentials = get_cached_redaction_credentials(&state.pool).await?;
     maybe_emit_log_compaction_warning("live log", compacted.stats).await;
     Ok(CensoredString::censor(compacted.output, &credentials))
 }
@@ -474,7 +604,7 @@ pub async fn get_generic_live_log_cursor(
     let state = State::get().await?;
     let instance_path = resolve_instance_path(instance_id, &state).await?;
     let logs_folder = state.directories.instance_logs_dir(&instance_path);
-    let path = logs_folder.join(log_file_name);
+    let path = resolve_log_file_path(&logs_folder, log_file_name)?;
     if !path.exists() {
         // Allow silent failure if latest.log doesn't exist (as the instance may have been launched, but not yet created the file)
         return Ok(LatestLogCursor {
@@ -512,11 +642,7 @@ pub async fn get_generic_live_log_cursor(
     let compacted = compact_duplicate_lines(&output);
     let cursor = cursor + bytes_read as u64; // Update cursor
 
-    let credentials = Credentials::get_all(&state.pool)
-        .await?
-        .into_iter()
-        .map(|x| x.1)
-        .collect::<Vec<_>>();
+    let credentials = get_cached_redaction_credentials(&state.pool).await?;
     maybe_emit_log_compaction_warning(log_file_name, compacted.stats).await;
     let output = CensoredString::censor(compacted.output, &credentials);
     Ok(LatestLogCursor {
@@ -524,4 +650,76 @@ pub async fn get_generic_live_log_cursor(
         new_file,
         output,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_log_file_path_rejects_traversal_and_invalid_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let invalid = [
+            "../app.db",
+            "..\\secret.txt",
+            "sub/latest.log",
+            "/etc/passwd",
+            "",
+            ".",
+            "..",
+            "a\0b.log",
+        ];
+
+        for name in invalid {
+            assert!(
+                resolve_log_file_path(dir.path(), name).is_err(),
+                "expected rejection for {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_log_file_path_accepts_valid_filenames() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = [
+            "latest.log",
+            "2026-12-27-1.log.gz",
+            "crash-2026-12-27.txt",
+        ];
+
+        for name in valid {
+            let resolved = resolve_log_file_path(dir.path(), name).unwrap();
+            assert_eq!(resolved, dir.path().join(name));
+        }
+    }
+
+    #[test]
+    fn delete_log_files_in_dir_removes_only_log_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_file = dir.path().join("latest.log");
+        let txt_file = dir.path().join("crash.txt");
+        let gz_file = dir.path().join("old.log.gz");
+        let json_file = dir.path().join("meta.json");
+        let dat_file = dir.path().join("state.dat");
+        let subdir = dir.path().join("nested");
+        let nested_log = subdir.join("keep.log");
+
+        std::fs::create_dir(&subdir).unwrap();
+        std::fs::write(&log_file, b"log").unwrap();
+        std::fs::write(&txt_file, b"txt").unwrap();
+        std::fs::write(&gz_file, b"gz").unwrap();
+        std::fs::write(&json_file, b"{}").unwrap();
+        std::fs::write(&dat_file, b"dat").unwrap();
+        std::fs::write(&nested_log, b"nested").unwrap();
+
+        delete_log_files_in_dir(dir.path()).unwrap();
+
+        assert!(!log_file.exists());
+        assert!(!txt_file.exists());
+        assert!(!gz_file.exists());
+        assert!(json_file.exists());
+        assert!(dat_file.exists());
+        assert!(subdir.is_dir());
+        assert!(nested_log.exists());
+    }
 }

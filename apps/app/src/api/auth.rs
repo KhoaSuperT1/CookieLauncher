@@ -1,6 +1,6 @@
 use crate::api::Result;
 use anyhow::Context;
-use chrono::{Duration, Utc};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 use tauri::plugin::TauriPlugin;
 use tauri::{Manager, Runtime, UserAttentionType};
@@ -91,16 +91,48 @@ enum SignInOutcome {
     TimedOut,
 }
 
+struct SigninWindowGuard<R: Runtime> {
+    window: tauri::WebviewWindow<R>,
+    armed: bool,
+}
+
+impl<R: Runtime> SigninWindowGuard<R> {
+    fn new(window: tauri::WebviewWindow<R>) -> Self {
+        Self {
+            window,
+            armed: true,
+        }
+    }
+
+    fn close(&mut self) -> tauri::Result<()> {
+        let result = self.window.close();
+        if result.is_ok() {
+            self.armed = false;
+        }
+        result
+    }
+}
+
+impl<R: Runtime> Drop for SigninWindowGuard<R> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.window.close();
+        }
+    }
+}
+
 async fn sign_in<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> theseus::Result<SignInOutcome> {
     let flow = minecraft_auth::begin_login().await?;
 
-    let start = Utc::now();
-
     if let Some(window) = app.get_webview_window("signin") {
         window.close()?;
     }
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
+    let tx = Arc::new(Mutex::new(Some(tx)));
+    let nav_tx = Arc::clone(&tx);
 
     let window = tauri::WebviewWindowBuilder::new(
         app,
@@ -117,27 +149,54 @@ async fn sign_in<R: Runtime>(
     .inner_size(1000.0, 700.0)
     .focused(true)
     .center()
-    .build()?;
-
-    window.request_user_attention(Some(UserAttentionType::Critical))?;
-
-    while (Utc::now() - start) < Duration::minutes(10) {
-        if window.title().is_err() {
-            // user closed window, cancelling flow
-            return Ok(SignInOutcome::Cancelled);
-        }
-
-        if window
-            .url()?
+    .on_navigation(move |url| {
+        if url
             .as_str()
             .starts_with("https://login.live.com/oauth20_desktop.srf")
             && let Some((_, code)) =
-                window.url()?.query_pairs().find(|x| x.0 == "code")
+                url.query_pairs().find(|(k, _)| k == "code")
         {
-            window.close()?;
+            if let Some(sender) = nav_tx
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                let _ = sender.send(Some(code.into_owned()));
+            }
+            return false;
+        }
+        true
+    })
+    .build()?;
+    let mut window_guard = SigninWindowGuard::new(window);
+    let close_tx = Arc::clone(&tx);
+    window_guard.window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed)
+            && let Some(sender) = close_tx
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        {
+            let _ = sender.send(None);
+        }
+    });
+    drop(tx);
+
+    if window_guard.window.title().is_err() {
+        window_guard.armed = false;
+        return Ok(SignInOutcome::Cancelled);
+    }
+
+    window_guard
+        .window
+        .request_user_attention(Some(UserAttentionType::Critical))?;
+
+    match tokio::time::timeout(std::time::Duration::from_secs(600), rx).await {
+        Ok(Ok(Some(code))) => {
+            let _ = window_guard.close();
             let previous_users = minecraft_auth::users().await?;
             let credentials =
-                minecraft_auth::finish_login(&code.clone(), flow).await?;
+                minecraft_auth::finish_login(&code, flow).await?;
 
             let is_new_account = !previous_users.iter().any(|user| {
                 user.offline_profile.id == credentials.offline_profile.id
@@ -146,18 +205,21 @@ async fn sign_in<R: Runtime>(
                 .unwrap_or(u32::MAX)
                 .saturating_add(u32::from(is_new_account));
 
-            return Ok(SignInOutcome::SignedIn {
+            Ok(SignInOutcome::SignedIn {
                 credentials,
                 nth_account,
                 is_new_account,
-            });
+            })
         }
-
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        Ok(Ok(None) | Err(_)) => {
+            window_guard.armed = false;
+            Ok(SignInOutcome::Cancelled)
+        }
+        Err(_) => {
+            let _ = window_guard.close();
+            Ok(SignInOutcome::TimedOut)
+        }
     }
-
-    window.close()?;
-    Ok(SignInOutcome::TimedOut)
 }
 
 #[tauri::command]

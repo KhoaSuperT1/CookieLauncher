@@ -6,9 +6,10 @@ use crate::system::{MINECRAFT_PREVIEW_PFN, MINECRAFT_RELEASE_PFN};
 use crate::uwp_backend::UwpAppxBackend;
 use quick_xml::{Reader, XmlVersion};
 use quick_xml::events::Event;
-use serde_json::Value;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use url::Url;
 use uuid::Uuid;
@@ -200,26 +201,60 @@ pub fn stable_gdk_uuid_for_channel(
     Uuid::from_bytes(bytes).to_string()
 }
 
+#[derive(Deserialize)]
+struct GdkLinksManifest {
+    #[serde(default)]
+    release: Option<MaybeChannelMap>,
+    #[serde(default)]
+    preview: Option<MaybeChannelMap>,
+    #[serde(default)]
+    beta: Option<MaybeChannelMap>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeChannelMap {
+    Map(BTreeMap<String, GdkVersionNode>),
+    Other(IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum GdkVersionNode {
+    Urls(Vec<MaybeUrlItem>),
+    ArchMap(BTreeMap<String, MaybeUrlList>),
+    Other(IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeUrlList {
+    Urls(Vec<MaybeUrlItem>),
+    Other(IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeUrlItem {
+    Str(String),
+    Other(IgnoredAny),
+}
+
 pub fn parse_gdk_links_json(json: &str) -> Result<Vec<GdkCatalogEntry>> {
-    let root: Value = serde_json::from_str(json).map_err(|err| {
+    let manifest: GdkLinksManifest = serde_json::from_str(json).map_err(|err| {
         BedrockError::NetworkError(format!("Failed to parse GdkLinks JSON manifest: {err}"))
     })?;
-    let Some(root_obj) = root.as_object() else {
-        return Err(BedrockError::NetworkError(
-            "GdkLinks JSON manifest root must be an object".to_string(),
-        ));
-    };
 
     let host_arch = host_gdk_architecture();
     let mut entries = Vec::new();
     let mut seen_uuids = HashSet::new();
 
-    for (key, channel) in [
-        ("release", BedrockChannel::Release),
-        ("preview", BedrockChannel::Preview),
-        ("beta", BedrockChannel::Beta),
+    for (channel_node, channel) in [
+        (manifest.release, BedrockChannel::Release),
+        (manifest.preview, BedrockChannel::Preview),
+        (manifest.beta, BedrockChannel::Beta),
     ] {
-        let Some(channel_map) = root_obj.get(key).and_then(Value::as_object) else {
+        let Some(MaybeChannelMap::Map(channel_map)) = channel_node else {
             continue;
         };
 
@@ -229,22 +264,22 @@ pub fn parse_gdk_links_json(json: &str) -> Result<Vec<GdkCatalogEntry>> {
                 continue;
             }
             match value {
-                Value::Array(urls) => {
+                GdkVersionNode::Urls(urls) => {
                     if let Some(entry) =
-                        process_gdk_url_list(channel, version_name, urls, None, host_arch)
+                        process_gdk_url_list(channel, version_name, &urls, None, host_arch)
                         && seen_uuids.insert(entry.uuid.clone())
                     {
                         entries.push(entry);
                     }
                 }
-                Value::Object(arch_map) => {
+                GdkVersionNode::ArchMap(arch_map) => {
                     for (arch_hint, arch_val) in arch_map {
-                        if let Some(urls) = arch_val.as_array()
+                        if let MaybeUrlList::Urls(urls) = arch_val
                             && let Some(entry) = process_gdk_url_list(
                                 channel,
                                 version_name,
-                                urls,
-                                Some(arch_hint),
+                                &urls,
+                                Some(&arch_hint),
                                 host_arch,
                             )
                             && seen_uuids.insert(entry.uuid.clone())
@@ -253,7 +288,7 @@ pub fn parse_gdk_links_json(json: &str) -> Result<Vec<GdkCatalogEntry>> {
                         }
                     }
                 }
-                _ => {}
+                GdkVersionNode::Other(_) => {}
             }
         }
     }
@@ -264,7 +299,7 @@ pub fn parse_gdk_links_json(json: &str) -> Result<Vec<GdkCatalogEntry>> {
 fn process_gdk_url_list(
     channel: BedrockChannel,
     version_name: &str,
-    raw_urls: &[Value],
+    raw_urls: &[MaybeUrlItem],
     arch_hint: Option<&str>,
     host_arch: &str,
 ) -> Option<GdkCatalogEntry> {
@@ -272,7 +307,7 @@ fn process_gdk_url_list(
     let mut urls = Vec::new();
     let mut seen = HashSet::new();
     for item in raw_urls {
-        let Some(raw) = item.as_str() else {
+        let MaybeUrlItem::Str(raw) = item else {
             tracing::warn!("GdkLinks {channel_label} {version_name} skipped: non-string URL entry");
             return None;
         };
@@ -512,7 +547,7 @@ fn parse_appx_manifest_application_id(xml: &str) -> Option<String> {
                 if event.local_name().as_ref() == "Application" =>
             {
                 for attr in event.attributes().flatten() {
-                    if attr.key.as_ref() == "Id"
+                    if attr.key.local_name().as_ref() == "Id"
                         && let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0)
                     {
                         let trimmed = val.trim();
@@ -530,16 +565,19 @@ fn parse_appx_manifest_application_id(xml: &str) -> Option<String> {
 
 fn parse_game_config_application_id(xml: &str) -> Option<String> {
     let mut reader = Reader::from_str(xml);
+    let mut fallback_id: Option<String> = None;
     loop {
         match reader.read_event() {
             Ok(Event::Start(event) | Event::Empty(event))
                 if event.local_name().as_ref() == "Executable" =>
             {
+                let mut has_target_family = false;
                 let mut is_pc = false;
                 let mut id_value: Option<String> = None;
                 for attr in event.attributes().flatten() {
-                    match attr.key.as_ref() {
+                    match attr.key.local_name().as_ref() {
                         "TargetDeviceFamily" => {
+                            has_target_family = true;
                             if let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0) {
                                 is_pc = val.trim().eq_ignore_ascii_case("PC");
                             }
@@ -555,11 +593,17 @@ fn parse_game_config_application_id(xml: &str) -> Option<String> {
                         _ => {}
                     }
                 }
-                if is_pc && let Some(id) = id_value {
-                    return Some(id);
+                if let Some(id) = id_value {
+                    if is_pc {
+                        return Some(id);
+                    }
+                    if !has_target_family && fallback_id.is_none() {
+                        fallback_id = Some(id);
+                    }
                 }
             }
-            Ok(Event::Eof) | Err(_) => return None,
+            Ok(Event::Eof) => return fallback_id,
+            Err(_) => return None,
             _ => {}
         }
     }
@@ -619,7 +663,8 @@ pub fn install_msixvc_package(msixvc_path: &Path) -> Result<()> {
         use crate::paths::to_windows_long_path;
         use crate::system::WinRtApartmentGuard;
         use crate::uwp_backend::{
-            check_deployment_result, map_winrt_deployment_error, path_to_file_uri,
+            AsyncOpCloseGuard, check_deployment_result, map_winrt_deployment_error,
+            path_to_file_uri,
         };
         use windows::Foundation::Uri;
         use windows::Management::Deployment::{DeploymentOptions, PackageManager};
@@ -674,6 +719,9 @@ pub fn install_msixvc_package(msixvc_path: &Path) -> Result<()> {
                 DeploymentOptions::ForceTargetApplicationShutdown,
             )
             .map_err(|err| map_winrt_deployment_error(err.code().0, &err.message()))?;
+        let _close_guard = AsyncOpCloseGuard::new(|| {
+            let _ = op.Close();
+        });
 
         let result = match op.get() {
             Ok(value) => value,
@@ -1005,5 +1053,52 @@ pub fn backend_for_format(format: BedrockPackageFormat) -> Box<dyn BedrockPackag
     match format {
         BedrockPackageFormat::UwpAppx => Box::new(UwpAppxBackend),
         BedrockPackageFormat::GdkMsixvc => Box::new(GdkMsixvcBackend),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_game_config_application_id_handles_pc_and_fallback_priority() {
+        let explicit_pc = r#"<Game><ExecutableList><Executable Id="PcGame" TargetDeviceFamily="PC" /></ExecutableList></Game>"#;
+        assert_eq!(
+            parse_game_config_application_id(explicit_pc).as_deref(),
+            Some("PcGame")
+        );
+
+        let omitted_family = r#"<Game><ExecutableList><Executable Id="DefaultPc" /></ExecutableList></Game>"#;
+        assert_eq!(
+            parse_game_config_application_id(omitted_family).as_deref(),
+            Some("DefaultPc")
+        );
+
+        let xbox_then_omitted = r#"<Game><ExecutableList><Executable Id="XboxGame" TargetDeviceFamily="XboxOne" /><Executable Id="FallbackPc" /></ExecutableList></Game>"#;
+        assert_eq!(
+            parse_game_config_application_id(xbox_then_omitted).as_deref(),
+            Some("FallbackPc")
+        );
+
+        let xbox_then_pc = r#"<Game><ExecutableList><Executable Id="XboxGame" TargetDeviceFamily="XboxOne" /><Executable Id="FallbackPc" /><Executable Id="ExplicitPc" TargetDeviceFamily="PC" /></ExecutableList></Game>"#;
+        assert_eq!(
+            parse_game_config_application_id(xbox_then_pc).as_deref(),
+            Some("ExplicitPc")
+        );
+    }
+
+    #[test]
+    fn parse_manifest_and_game_config_accept_namespaced_attributes() {
+        let appx = r#"<Package><Applications><uap:Application uap:Id="NamespacedApp" /></Applications></Package>"#;
+        assert_eq!(
+            parse_appx_manifest_application_id(appx).as_deref(),
+            Some("NamespacedApp")
+        );
+
+        let game_config = r#"<Game><g:ExecutableList><g:Executable g:TargetDeviceFamily="PC" g:Id="NamespacedGame" /></g:ExecutableList></Game>"#;
+        assert_eq!(
+            parse_game_config_application_id(game_config).as_deref(),
+            Some("NamespacedGame")
+        );
     }
 }

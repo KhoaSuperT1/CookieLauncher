@@ -54,6 +54,7 @@ export function useSkinPreviewAnimation(
 
 	let damageFlashRemainingSeconds = 0
 	let damageFlashCooldownSeconds = 0
+	let isPaused = false
 
 	const baseAnimation = computed(() => animationConfig.value?.baseAnimation ?? '')
 	const randomAnimations = computed(() => animationConfig.value?.randomAnimations ?? [])
@@ -158,6 +159,7 @@ export function useSkinPreviewAnimation(
 	}
 
 	function setupRandomAnimationLoop() {
+		if (isPaused) return
 		const interval = animationConfig.value?.randomAnimationInterval || 10000
 
 		function scheduleNextAnimation() {
@@ -166,6 +168,7 @@ export function useSkinPreviewAnimation(
 			}
 
 			randomAnimationTimer.value = window.setTimeout(() => {
+				if (isPaused) return
 				if (randomAnimations.value.length > 0 && currentAnimation.value === baseAnimation.value) {
 					const availableAnimations = randomAnimations.value.filter(
 						(anim) => anim !== lastRandomAnimation.value,
@@ -304,6 +307,20 @@ export function useSkinPreviewAnimation(
 			DAMAGE_FLASH_MAX_INTENSITY * (damageFlashRemainingSeconds / DAMAGE_FLASH_DURATION_SECONDS)
 	}
 
+	function setPaused(paused: boolean) {
+		if (isPaused === paused) return
+		isPaused = paused
+		if (paused) {
+			clearRandomAnimationTimer()
+			clock.stop()
+		} else {
+			clock.start()
+			if (mixer.value && baseAnimation.value && currentAnimation.value === baseAnimation.value) {
+				setupRandomAnimationLoop()
+			}
+		}
+	}
+
 	function stopAnimations() {
 		if (mixer.value) {
 			mixer.value.stopAllAction()
@@ -404,6 +421,7 @@ export function useSkinPreviewAnimation(
 		initializeAnimations,
 		playAnimation,
 		playClickInteraction,
+		setPaused,
 		stopAnimations,
 		updateAnimations,
 	}

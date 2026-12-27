@@ -113,6 +113,22 @@ impl BedrockState {
     }
 
     pub async fn update_settings(&self, patch: BedrockSettingsPatch) -> Result<BedrockSettings> {
+        let _guard = if patch.custom_versions_dir.is_some() || patch.custom_backups_dir.is_some() {
+            let guard = self.launch_lock.try_lock().map_err(|_| {
+                BedrockError::IoLocked(
+                    "Cannot change custom directories while another Bedrock operation is in progress"
+                        .to_string(),
+                )
+            })?;
+            if self.task_manager.has_active_tasks() {
+                return Err(BedrockError::IoLocked(
+                    "Cannot change custom directories while Bedrock tasks are active".to_string(),
+                ));
+            }
+            Some(guard)
+        } else {
+            None
+        };
         settings::update_settings(self.db.pool(), patch).await
     }
 
@@ -131,6 +147,12 @@ impl BedrockState {
         &self,
         input: UpdateInstallationInput,
     ) -> Result<BedrockInstallation> {
+        let _guard = self.launch_lock.try_lock().map_err(|_| {
+            BedrockError::IoLocked(
+                "Another Bedrock launch, backup, restore, or update operation is already in progress"
+                    .to_string(),
+            )
+        })?;
         installations::update_installation(self.db.pool(), input).await
     }
 
@@ -172,6 +194,11 @@ impl BedrockState {
 
     pub fn cancel_task(&self, task_id: &str) -> Result<()> {
         self.task_manager.cancel_task(task_id)
+    }
+
+    pub async fn shutdown(&self) {
+        self.task_manager.cancel_all();
+        self.db.close().await;
     }
 
     pub async fn remove_version_files(&self, uuid: &str) -> Result<()> {
@@ -2174,6 +2201,40 @@ mod tests {
         let already_prefixed = format!("\\\\?\\C:\\Bedrock\\{}", "p".repeat(240));
         let already_path = std::path::Path::new(&already_prefixed);
         assert_eq!(paths::to_windows_long_path(already_path), already_path);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn to_windows_long_path_collapses_cur_dir_and_duplicate_separators() {
+        let leaf = "a".repeat(240);
+        let messy = format!("C:\\Bedrock\\.\\\\sub\\.\\{leaf}");
+        let result = paths::to_windows_long_path(std::path::Path::new(&messy));
+        assert_eq!(
+            result.to_string_lossy(),
+            format!("\\\\?\\C:\\Bedrock\\sub\\{leaf}")
+        );
+
+        let messy_short = format!("C:\\Bedrock\\{}\\", ".\\".repeat(130));
+        let short_result = paths::to_windows_long_path(std::path::Path::new(&messy_short));
+        assert_eq!(short_result.to_string_lossy(), "C:\\Bedrock");
+
+        let messy_unc = format!("\\\\server\\share\\\\.\\\\{leaf}");
+        let unc_result = paths::to_windows_long_path(std::path::Path::new(&messy_unc));
+        assert_eq!(
+            unc_result.to_string_lossy(),
+            format!("\\\\?\\UNC\\server\\share\\{leaf}")
+        );
+    }
+
+    #[test]
+    fn task_registration_guard_removes_task_on_drop() {
+        let manager = BedrockTaskManager::new();
+        assert!(!manager.has_active_tasks());
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let guard = manager.register_inline_task("task-guard-test".to_string(), cancel);
+        assert!(manager.has_active_tasks());
+        drop(guard);
+        assert!(!manager.has_active_tasks());
     }
 
     #[test]

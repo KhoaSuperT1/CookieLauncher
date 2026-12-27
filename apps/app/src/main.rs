@@ -85,8 +85,12 @@ fn show_window(app: tauri::AppHandle) {
             if !SHORTCUT_PROMPT_STARTED.swap(true, Ordering::Relaxed)
                 && let Ok(settings_dir) = app.path().app_data_dir()
             {
+                let owner = win;
                 std::thread::spawn(move || {
-                    desktop_shortcut::maybe_prompt_on_first_run(settings_dir);
+                    desktop_shortcut::maybe_prompt_on_first_run(
+                        settings_dir,
+                        Some(owner),
+                    );
                 });
             }
         }
@@ -146,6 +150,8 @@ fn main() {
             std::process::exit(1);
         }
     }
+
+    github_updater::wait_for_previous_process_if_needed();
 
     theseus::install_crypto_provider();
 
@@ -434,6 +440,12 @@ fn main() {
                 {
                     tracing::warn!(
                         "Failed to send queued analytics events before exit"
+                    );
+                }
+
+                if matches!(&event, tauri::RunEvent::ExitRequested { .. }) {
+                    tauri::async_runtime::block_on(
+                        bedrock_core::shutdown_if_initialized(),
                     );
                 }
 

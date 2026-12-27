@@ -1,7 +1,8 @@
 use crate::error::{BedrockError, Result};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
+use std::collections::HashMap;
 use std::time::Duration;
 use url::Url;
 use uuid::Uuid;
@@ -84,6 +85,7 @@ pub fn build_extended_update_info_envelope(
 </updateIDs>\
 <infoTypes>\
 <XmlUpdateFragmentType>FileUrl</XmlUpdateFragmentType>\
+<XmlUpdateFragmentType>Extended</XmlUpdateFragmentType>\
 </infoTypes>\
 <deviceAttributes>{DEVICE_ATTRIBUTES}</deviceAttributes>\
 </GetExtendedUpdateInfo2>\
@@ -105,14 +107,16 @@ pub fn parse_download_url_from_soap_response(xml: &str) -> Result<String> {
 pub fn parse_package_location_from_soap_response(xml: &str) -> Result<ResolvedPackageLocation> {
     let mut reader = Reader::from_str(xml);
     let mut file_location_depth: usize = 0;
+    let mut xml_depth: usize = 0;
     let mut in_url = false;
     let mut in_digest = false;
     let mut saw_fault = false;
     let mut current_url = String::new();
     let mut current_digest = String::new();
+    let mut current_xml_fragment = String::new();
+    let mut digest_map: HashMap<String, String> = HashMap::new();
+    let mut file_locations: Vec<(String, String)> = Vec::new();
     let mut saw_url_candidate = false;
-    let mut saw_encrypted_package = false;
-    let mut best: Option<((u8, u8, bool), ResolvedPackageLocation)> = None;
 
     loop {
         match reader.read_event() {
@@ -121,81 +125,67 @@ pub fn parse_package_location_from_soap_response(xml: &str) -> Result<ResolvedPa
                 let name = local_name.as_ref();
                 if name == "Fault" {
                     saw_fault = true;
-                } else if name == "FileLocation" {
-                    file_location_depth = file_location_depth.saturating_add(1);
-                    if file_location_depth == 1 {
-                        current_url.clear();
-                        current_digest.clear();
-                        in_url = false;
-                        in_digest = false;
+                } else if name == "Xml" {
+                    xml_depth = xml_depth.saturating_add(1);
+                    if xml_depth == 1 {
+                        current_xml_fragment.clear();
                     }
-                } else if file_location_depth == 1 && name == "Url" {
-                    in_url = true;
-                    current_url.clear();
-                } else if file_location_depth == 1 && name == "FileDigest" {
-                    in_digest = true;
-                    current_digest.clear();
+                } else if xml_depth == 0 {
+                    if name == "File" {
+                        insert_file_element_attrs(&event, &mut digest_map);
+                    } else if name == "FileLocation" {
+                        file_location_depth = file_location_depth.saturating_add(1);
+                        if file_location_depth == 1 {
+                            current_url.clear();
+                            current_digest.clear();
+                            in_url = false;
+                            in_digest = false;
+                        }
+                    } else if file_location_depth == 1 && name == "Url" {
+                        in_url = true;
+                        current_url.clear();
+                    } else if file_location_depth == 1 && name == "FileDigest" {
+                        in_digest = true;
+                        current_digest.clear();
+                    }
+                }
+            }
+            Ok(Event::Empty(event)) => {
+                if xml_depth == 0 && event.local_name().as_ref() == "File" {
+                    insert_file_element_attrs(&event, &mut digest_map);
                 }
             }
             Ok(Event::End(event)) => {
                 let local_name = event.local_name();
                 let name = local_name.as_ref();
-                if name == "Url" && in_url {
-                    in_url = false;
-                } else if name == "FileDigest" && in_digest {
-                    in_digest = false;
-                } else if name == "FileLocation" && file_location_depth > 0 {
-                    if file_location_depth == 1 {
-                        in_url = false;
-                        in_digest = false;
-                        let candidate = current_url.trim();
-                        if !candidate.is_empty() {
-                            saw_url_candidate = true;
-                            if let Some((host_rank, is_https)) = classify_allowed_cdn_url(candidate)
-                            {
-                                match classify_package_url_kind(candidate) {
-                                    PackageUrlKind::Blockmap => {}
-                                    PackageUrlKind::Encrypted => {
-                                        saw_encrypted_package = true;
-                                    }
-                                    kind @ (PackageUrlKind::Primary | PackageUrlKind::Unknown) => {
-                                        let kind_rank = match kind {
-                                            PackageUrlKind::Primary => 2_u8,
-                                            _ => 1_u8,
-                                        };
-                                        let rank = (
-                                            kind_rank,
-                                            match host_rank {
-                                                CdnHostRank::Preferred => 1_u8,
-                                                CdnHostRank::Fallback => 0_u8,
-                                            },
-                                            is_https,
-                                        );
-                                        let should_replace = match best {
-                                            None => true,
-                                            Some((existing_rank, _)) => rank > existing_rank,
-                                        };
-                                        if should_replace {
-                                            let digest = {
-                                                let trimmed = current_digest.trim();
-                                                (!trimmed.is_empty()).then(|| trimmed.to_string())
-                                            };
-                                            best = Some((
-                                                rank,
-                                                ResolvedPackageLocation {
-                                                    url: candidate.to_string(),
-                                                    file_digest_base64: digest,
-                                                },
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        current_url.clear();
-                        current_digest.clear();
+                if name == "Xml" && xml_depth > 0 {
+                    if xml_depth == 1 {
+                        parse_files_xml_fragment(&current_xml_fragment, &mut digest_map);
+                        current_xml_fragment.clear();
                     }
-                    file_location_depth = file_location_depth.saturating_sub(1);
+                    xml_depth = xml_depth.saturating_sub(1);
+                } else if xml_depth == 0 {
+                    if name == "Url" && in_url {
+                        in_url = false;
+                    } else if name == "FileDigest" && in_digest {
+                        in_digest = false;
+                    } else if name == "FileLocation" && file_location_depth > 0 {
+                        if file_location_depth == 1 {
+                            in_url = false;
+                            in_digest = false;
+                            let candidate = current_url.trim();
+                            if !candidate.is_empty() {
+                                saw_url_candidate = true;
+                                file_locations.push((
+                                    candidate.to_string(),
+                                    current_digest.trim().to_string(),
+                                ));
+                            }
+                            current_url.clear();
+                            current_digest.clear();
+                        }
+                        file_location_depth = file_location_depth.saturating_sub(1);
+                    }
                 }
             }
             Ok(Event::Text(event)) => {
@@ -203,6 +193,8 @@ pub fn parse_package_location_from_soap_response(xml: &str) -> Result<ResolvedPa
                     current_url.push_str(&event);
                 } else if in_digest {
                     current_digest.push_str(&event);
+                } else if xml_depth > 0 {
+                    current_xml_fragment.push_str(&event);
                 }
             }
             Ok(Event::CData(event)) => {
@@ -210,15 +202,21 @@ pub fn parse_package_location_from_soap_response(xml: &str) -> Result<ResolvedPa
                     current_url.push_str(&event);
                 } else if in_digest {
                     current_digest.push_str(&event);
+                } else if xml_depth > 0 {
+                    current_xml_fragment.push_str(&event);
                 }
             }
-            Ok(Event::GeneralRef(event)) if in_url || in_digest => {
-                let target = if in_url {
-                    &mut current_url
-                } else {
-                    &mut current_digest
-                };
-                append_resolved_general_ref(target, &event)?;
+            Ok(Event::GeneralRef(event)) => {
+                if in_url || in_digest {
+                    let target = if in_url {
+                        &mut current_url
+                    } else {
+                        &mut current_digest
+                    };
+                    append_resolved_general_ref(target, &event)?;
+                } else if xml_depth > 0 {
+                    let _ = append_resolved_general_ref(&mut current_xml_fragment, &event);
+                }
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
@@ -226,6 +224,64 @@ pub fn parse_package_location_from_soap_response(xml: &str) -> Result<ResolvedPa
                 return Err(BedrockError::NetworkError(format!(
                     "Failed to parse Windows Update SOAP XML response: {err}"
                 )));
+            }
+        }
+    }
+
+    let mut saw_encrypted_package = false;
+    let mut best: Option<((u8, u8, u8, u8, bool), ResolvedPackageLocation)> = None;
+
+    for (candidate, trimmed_digest) in file_locations {
+        let Some((host_rank, is_https)) = classify_allowed_cdn_url(&candidate) else {
+            continue;
+        };
+        let rank_opt = {
+            let effective_name = digest_map
+                .get(trimmed_digest.as_str())
+                .map_or(candidate.as_str(), String::as_str);
+            match classify_package_url_kind(effective_name) {
+                PackageUrlKind::Blockmap => None,
+                PackageUrlKind::Encrypted => {
+                    saw_encrypted_package = true;
+                    None
+                }
+                kind @ (PackageUrlKind::Single | PackageUrlKind::Bundle | PackageUrlKind::Unknown) => {
+                    let lower_name = extract_lower_file_name(effective_name);
+                    let is_non_dep = u8::from(!is_dependency_package_name(&lower_name));
+                    let arch_rank =
+                        package_arch_rank(&lower_name, matches!(kind, PackageUrlKind::Bundle));
+                    let kind_rank = match kind {
+                        PackageUrlKind::Single => 3_u8,
+                        PackageUrlKind::Bundle => 2_u8,
+                        _ => 1_u8,
+                    };
+                    Some((
+                        is_non_dep,
+                        arch_rank,
+                        kind_rank,
+                        match host_rank {
+                            CdnHostRank::Preferred => 1_u8,
+                            CdnHostRank::Fallback => 0_u8,
+                        },
+                        is_https,
+                    ))
+                }
+            }
+        };
+
+        if let Some(rank) = rank_opt {
+            let should_replace = match best {
+                None => true,
+                Some((existing_rank, _)) => rank > existing_rank,
+            };
+            if should_replace {
+                best = Some((
+                    rank,
+                    ResolvedPackageLocation {
+                        url: candidate,
+                        file_digest_base64: (!trimmed_digest.is_empty()).then_some(trimmed_digest),
+                    },
+                ));
             }
         }
     }
@@ -288,24 +344,153 @@ fn append_resolved_general_ref(
     Ok(())
 }
 
+fn insert_file_element_attrs(
+    event: &quick_xml::events::BytesStart<'_>,
+    digest_map: &mut HashMap<String, String>,
+) {
+    let mut file_name: Option<String> = None;
+    let mut digest: Option<String> = None;
+    for attr in event.attributes().flatten() {
+        match attr.key.local_name().as_ref() {
+            "FileName" => {
+                if let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        file_name = Some(trimmed.to_string());
+                    }
+                }
+            }
+            "Digest" => {
+                if let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        digest = Some(trimmed.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let (Some(digest), Some(file_name)) = (digest, file_name) {
+        digest_map.insert(digest, file_name);
+    }
+}
+
+fn parse_files_xml_fragment(fragment: &str, digest_map: &mut HashMap<String, String>) {
+    let trimmed = fragment.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let mut reader = Reader::from_str(trimmed);
+    let mut files_depth: usize = 0;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                let local_name = event.local_name();
+                let name = local_name.as_ref();
+                if name == "Files" {
+                    files_depth = files_depth.saturating_add(1);
+                } else if files_depth > 0 && name == "File" {
+                    insert_file_element_attrs(&event, digest_map);
+                }
+            }
+            Ok(Event::Empty(event)) => {
+                if files_depth > 0 && event.local_name().as_ref() == "File" {
+                    insert_file_element_attrs(&event, digest_map);
+                }
+            }
+            Ok(Event::End(event)) => {
+                if event.local_name().as_ref() == "Files" && files_depth > 0 {
+                    files_depth = files_depth.saturating_sub(1);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn extract_lower_file_name(raw: &str) -> String {
+    let without_fragment = raw.split_once('#').map_or(raw, |(b, _)| b);
+    let without_query = without_fragment
+        .split_once('?')
+        .map_or(without_fragment, |(b, _)| b);
+    without_query
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(without_query)
+        .to_ascii_lowercase()
+}
+
+fn is_dependency_package_name(lower_file_name: &str) -> bool {
+    lower_file_name.contains("microsoft.vclibs")
+        || lower_file_name.contains("microsoft.services.store")
+        || lower_file_name.contains("microsoft.ui.xaml")
+        || lower_file_name.contains("microsoft.net.native")
+}
+
+pub(crate) fn package_arch_rank(lower_file_name: &str, is_bundle: bool) -> u8 {
+    let has_x64 = lower_file_name.contains("x86_64")
+        || lower_file_name.contains("x64")
+        || lower_file_name.contains("amd64");
+    let has_arm64 = lower_file_name.contains("arm64") || lower_file_name.contains("aarch64");
+    let has_arm32 = lower_file_name.contains("_arm_")
+        || lower_file_name.contains("_arm.")
+        || lower_file_name.contains("-arm-")
+        || lower_file_name.contains("-arm.");
+    let has_x86 = !has_x64
+        && (lower_file_name.contains("_x86_")
+            || lower_file_name.contains("_x86.")
+            || lower_file_name.contains("-x86-")
+            || lower_file_name.contains("-x86."));
+    let is_neutral = is_bundle || lower_file_name.contains("neutral");
+
+    match std::env::consts::ARCH {
+        "x86_64" => {
+            if has_x64 {
+                3
+            } else if has_arm64 || has_arm32 || has_x86 {
+                0
+            } else if is_neutral {
+                2
+            } else {
+                1
+            }
+        }
+        "aarch64" => {
+            if has_arm64 {
+                3
+            } else if has_x64 || has_arm32 || has_x86 {
+                0
+            } else if is_neutral {
+                2
+            } else {
+                1
+            }
+        }
+        _ => {
+            if has_x64 || has_arm64 || has_arm32 || has_x86 {
+                0
+            } else if is_neutral {
+                2
+            } else {
+                1
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PackageUrlKind {
     Blockmap,
     Encrypted,
     Unknown,
-    Primary,
+    Bundle,
+    Single,
 }
 
 fn classify_package_url_kind(raw_url: &str) -> PackageUrlKind {
-    let without_fragment = raw_url.split_once('#').map_or(raw_url, |(b, _)| b);
-    let without_query = without_fragment
-        .split_once('?')
-        .map_or(without_fragment, |(b, _)| b);
-    let file_name = without_query
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(without_query)
-        .to_ascii_lowercase();
+    let file_name = extract_lower_file_name(raw_url);
 
     if file_name.ends_with(".blockmap") {
         PackageUrlKind::Blockmap
@@ -315,12 +500,10 @@ fn classify_package_url_kind(raw_url: &str) -> PackageUrlKind {
         || file_name.ends_with(".emsixbundle")
     {
         PackageUrlKind::Encrypted
-    } else if file_name.ends_with(".appx")
-        || file_name.ends_with(".appxbundle")
-        || file_name.ends_with(".msix")
-        || file_name.ends_with(".msixbundle")
-    {
-        PackageUrlKind::Primary
+    } else if file_name.ends_with(".appxbundle") || file_name.ends_with(".msixbundle") {
+        PackageUrlKind::Bundle
+    } else if file_name.ends_with(".appx") || file_name.ends_with(".msix") {
+        PackageUrlKind::Single
     } else {
         PackageUrlKind::Unknown
     }
@@ -421,4 +604,59 @@ pub(crate) fn is_allowed_redirect_url(parsed: &Url) -> bool {
             || host.eq_ignore_ascii_case(VERSION_DB_HOST)
             || host.eq_ignore_ascii_case(RAYTH_CATALOG_HOST)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_x64_appx_from_guid_file_locations_using_xml_metadata() -> Result<()> {
+        let xml = r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+            <s:Body>
+                <GetExtendedUpdateInfo2Response>
+                    <GetExtendedUpdateInfo2Result>
+                        <FileLocations>
+                            <FileLocation>
+                                <FileDigest>digest-blockmap=</FileDigest>
+                                <Url>https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/11111111-1111-1111-1111-111111111111?P1=1&amp;P2=2</Url>
+                            </FileLocation>
+                            <FileLocation>
+                                <FileDigest>digest-vclibs=</FileDigest>
+                                <Url>https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/22222222-2222-2222-2222-222222222222?P1=1&amp;P2=2</Url>
+                            </FileLocation>
+                            <FileLocation>
+                                <FileDigest>digest-arm64=</FileDigest>
+                                <Url>https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/33333333-3333-3333-3333-333333333333?P1=1&amp;P2=2</Url>
+                            </FileLocation>
+                            <FileLocation>
+                                <FileDigest>digest-x64=</FileDigest>
+                                <Url>https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/44444444-4444-4444-4444-444444444444?P1=4&amp;P2=5</Url>
+                            </FileLocation>
+                            <FileLocation>
+                                <FileDigest>digest-bundle=</FileDigest>
+                                <Url>https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/55555555-5555-5555-5555-555555555555?P1=6&amp;P2=7</Url>
+                            </FileLocation>
+                        </FileLocations>
+                        <NewUpdates>
+                            <UpdateInfo>
+                                <Xml>&lt;ExtendedProperties DefaultCulture=&quot;en-US&quot;/&gt;</Xml>
+                            </UpdateInfo>
+                            <UpdateInfo>
+                                <Xml>&lt;Files&gt;&lt;File FileName=&quot;Microsoft.MinecraftUWP_1.21.51.1_x64__8wekyb3d8bbwe.appx.blockmap&quot; Digest=&quot;digest-blockmap=&quot;/&gt;&lt;File FileName=&quot;Microsoft.VCLibs.140.00_14.0.33519.0_x64__8wekyb3d8bbwe.appx&quot; Digest=&quot;digest-vclibs=&quot;/&gt;&lt;File FileName=&quot;Microsoft.MinecraftUWP_1.21.51.1_arm64__8wekyb3d8bbwe.appx&quot; Digest=&quot;digest-arm64=&quot;/&gt;&lt;File FileName=&quot;Microsoft.MinecraftUWP_1.21.51.1_x64__8wekyb3d8bbwe.appx&quot; Digest=&quot;digest-x64=&quot;/&gt;&lt;File FileName=&quot;Microsoft.MinecraftUWP_1.21.51.1_neutral__8wekyb3d8bbwe.appxbundle&quot; Digest=&quot;digest-bundle=&quot;/&gt;&lt;/Files&gt;</Xml>
+                            </UpdateInfo>
+                        </NewUpdates>
+                    </GetExtendedUpdateInfo2Result>
+                </GetExtendedUpdateInfo2Response>
+            </s:Body>
+        </s:Envelope>"#;
+
+        let loc = parse_package_location_from_soap_response(xml)?;
+        assert_eq!(
+            loc.url,
+            "https://tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/44444444-4444-4444-4444-444444444444?P1=4&P2=5"
+        );
+        assert_eq!(loc.file_digest_base64.as_deref(), Some("digest-x64="));
+        Ok(())
+    }
 }

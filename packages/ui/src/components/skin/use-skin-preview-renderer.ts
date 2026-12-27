@@ -7,6 +7,8 @@ import { createRadialSpotlightShader } from './skin-preview-shader'
 
 const MIN_PIXEL_RATIO = 1
 const MAX_PIXEL_RATIO = 1.5
+const IDLE_FRAME_INTERVAL_MS = 45
+const INTERACTIVE_WINDOW_MS = 1500
 
 type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
 
@@ -25,6 +27,7 @@ export function useSkinPreviewRenderer({
 	spotlightPosition,
 	spotlightScale,
 	onBeforeRender,
+	onPauseStateChange,
 }: {
 	canvasElement: MaybeReadonlyRef<HTMLCanvasElement | null>
 	scene: MaybeReadonlyRef<THREE.Object3D | null>
@@ -40,6 +43,7 @@ export function useSkinPreviewRenderer({
 	spotlightPosition: MaybeReadonlyRef<SkinPreviewTuple>
 	spotlightScale: MaybeReadonlyRef<SkinPreviewTuple>
 	onBeforeRender: () => void
+	onPauseStateChange?: (paused: boolean) => void
 }) {
 	const root = new THREE.Scene()
 	const camera = new THREE.PerspectiveCamera()
@@ -115,13 +119,25 @@ export function useSkinPreviewRenderer({
 	let ownerDoc: Document | null = null
 	let ownerWindow: Window | null = null
 	let classObserver: MutationObserver | null = null
+	let intersectionObserver: IntersectionObserver | null = null
 	let isWindowFocused = true
+	let isCanvasVisible = true
+	let interactiveUntil = 0
+	let lastRenderTimestamp = 0
+	let lastPausedState: boolean | null = null
+
+	function notifyPauseState(paused: boolean) {
+		if (paused === lastPausedState) return
+		lastPausedState = paused
+		onPauseStateChange?.(paused)
+	}
 
 	function shouldPauseRendering() {
 		return (
 			!ownerDoc ||
 			ownerDoc.hidden ||
 			!isWindowFocused ||
+			!isCanvasVisible ||
 			ownerDoc.documentElement.classList.contains('game-running-hibernated')
 		)
 	}
@@ -131,17 +147,37 @@ export function useSkinPreviewRenderer({
 		if (!canvas || frameHandle !== null || shouldPauseRendering()) return
 
 		frameWindow = getOwnerWindow(canvas)
-		frameHandle = frameWindow.requestAnimationFrame(() => {
+		frameHandle = frameWindow.requestAnimationFrame((timestamp) => {
 			frameHandle = null
 			if (shouldPauseRendering()) return
+			if (
+				timestamp >= interactiveUntil &&
+				lastRenderTimestamp !== 0 &&
+				timestamp - lastRenderTimestamp < IDLE_FRAME_INTERVAL_MS
+			) {
+				requestFrame()
+				return
+			}
+			lastRenderTimestamp = timestamp
 			onBeforeRender()
 			renderFrame()
 			requestFrame()
 		})
 	}
 
+	function markInteractive() {
+		interactiveUntil = performance.now() + INTERACTIVE_WINDOW_MS
+		lastRenderTimestamp = 0
+		if (!shouldPauseRendering()) {
+			requestFrame()
+		}
+	}
+
 	function syncRenderLoopState() {
-		if (shouldPauseRendering()) {
+		const paused = shouldPauseRendering()
+		notifyPauseState(paused)
+		if (paused) {
+			lastRenderTimestamp = 0
 			if (frameHandle !== null) {
 				frameWindow?.cancelAnimationFrame(frameHandle)
 				frameHandle = null
@@ -178,6 +214,13 @@ export function useSkinPreviewRenderer({
 			renderFrame()
 		})
 		resizeObserver.observe(canvas)
+		if (typeof IntersectionObserver !== 'undefined') {
+			intersectionObserver = new IntersectionObserver((entries) => {
+				isCanvasVisible = entries.some((entry) => entry.isIntersecting)
+				syncRenderLoopState()
+			})
+			intersectionObserver.observe(canvas)
+		}
 		ownerDoc.addEventListener('visibilitychange', syncRenderLoopState)
 		ownerWindow.addEventListener('focus', handleWindowFocus)
 		ownerWindow.addEventListener('blur', handleWindowBlur)
@@ -187,16 +230,20 @@ export function useSkinPreviewRenderer({
 			attributeFilter: ['class'],
 		})
 
+		notifyPauseState(shouldPauseRendering())
 		requestFrame()
 	})
 
 	onUnmounted(() => {
+		notifyPauseState(true)
 		ownerDoc?.removeEventListener('visibilitychange', syncRenderLoopState)
 		ownerWindow?.removeEventListener('focus', handleWindowFocus)
 		ownerWindow?.removeEventListener('blur', handleWindowBlur)
 		ownerWindow = null
 		classObserver?.disconnect()
 		classObserver = null
+		intersectionObserver?.disconnect()
+		intersectionObserver = null
 		if (frameHandle !== null) {
 			frameWindow?.cancelAnimationFrame(frameHandle)
 			frameHandle = null
@@ -212,4 +259,8 @@ export function useSkinPreviewRenderer({
 		renderer?.forceContextLoss()
 		renderer = null
 	})
+
+	return {
+		markInteractive,
+	}
 }

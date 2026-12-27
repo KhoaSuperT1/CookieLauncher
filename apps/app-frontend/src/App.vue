@@ -13,15 +13,10 @@ import {
 import {
 	Admonition,
 	commonMessages,
-	ContentInstallModal,
-	ContentUpdaterModal,
 	createServerInviteHandoff,
 	createServerOnboardingFlow,
-	CreationFlowModal,
 	defineMessages,
-	I18nDebugPanel,
 	LoadingBar,
-	MarkdownBody,
 	NotificationPanel,
 	PopupNotificationPanel,
 	provideFileDownload,
@@ -35,13 +30,11 @@ import {
 	provideServerInviteHandoff,
 	provideServerOnboardingFlow,
 	provideServerPlay,
-	ServerOnboardingModal,
 	TooltipDirective,
 	useDebugLogger,
 	useHostingIntercom,
 	useVIntl,
 } from '@modrinth/ui'
-import { renderString } from '@modrinth/utils/parse'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { getVersion } from '@tauri-apps/api/app'
 import { convertFileSrc } from '@tauri-apps/api/core'
@@ -49,29 +42,27 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { type } from '@tauri-apps/plugin-os'
-import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+	computed,
+	defineAsyncComponent,
+	defineComponent,
+	nextTick,
+	onMounted,
+	onUnmounted,
+	ref,
+	watch,
+} from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
 import { useAppZoom } from '@/app/runtime/use-app-zoom'
 import { useRouteLoading } from '@/app/runtime/use-route-loading'
 import { useSharedInstanceLockSync } from '@/app/runtime/use-shared-instance-lock-sync'
 import RouteScope from '@/app/shell/RouteScope.vue'
-import AppSidebar from '@/app/shell/sidebar/index.vue'
 import { useSidebarSize } from '@/app/shell/sidebar/sidebar-size'
 import AppTitleBar from '@/app/shell/title-bar/index.vue'
 import { trackExternalFileDownload } from '@/components/ui/download-manager/external-file-downloads'
 import ErrorModal from '@/components/ui/ErrorModal.vue'
-import AddServerToInstanceModal from '@/components/ui/install_flow/AddServerToInstanceModal.vue'
-import UnknownPackWarningModal from '@/components/ui/install_flow/UnknownPackWarningModal.vue'
-import IconEditorModal from '@/components/ui/instance_settings/InstanceIconEditorModal.vue'
-import MinecraftAuthErrorModal from '@/components/ui/minecraft-auth-error-modal/MinecraftAuthErrorModal.vue'
-import MinecraftRequiredModal from '@/components/ui/minecraft-required-modal/MinecraftRequiredModal.vue'
-import InstallToPlayModal from '@/components/ui/modal/InstallToPlayModal.vue'
-import ModpackAlreadyInstalledModal from '@/components/ui/modal/ModpackAlreadyInstalledModal.vue'
-import UpdateToPlayModal from '@/components/ui/modal/UpdateToPlayModal.vue'
 import NavButton from '@/components/ui/NavButton.vue'
-import QuickInstanceSwitcher from '@/components/ui/QuickInstanceSwitcher.vue'
-import SharedInstanceInviteHandler from '@/components/ui/shared-instances/shared-instance-invite-handler/index.vue'
 import SplashScreen from '@/components/ui/SplashScreen.vue'
 import { useCheckDisableMouseover } from '@/composables/macCssFix.js'
 import { useAppEvent } from '@/composables/use-app-event'
@@ -80,18 +71,13 @@ import { useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
 import { useTheme } from '@/composables/use-theme.ts'
 import { useBrowseRoutePrefetch } from '@/features/browse/use-browse-route-prefetch'
-import ServerPlayHandler from '@/features/hosting/play-handler.vue'
-import InstanceActionModals from '@/features/instances/instance-actions/instance-action-modals.vue'
 import {
 	createInstanceLaunchState,
 	provideInstanceLaunchState,
 } from '@/features/instances/launch-state'
 import { instanceListQueryOptions } from '@/features/instances/queries'
-import SharedInstanceLockNotice from '@/features/instances/SharedInstanceLockNotice.vue'
 import { maxMemoryQueryOptions } from '@/features/java/queries'
-import SharedInstanceModals from '@/features/library/shared-instances/SharedInstanceModals.vue'
 import { provideMinecraftAccounts } from '@/features/minecraft-accounts/context'
-import AppSettingsModal from '@/features/settings/app-settings-modal/index.vue'
 import { provideSettingsActions } from '@/features/settings/settings-actions'
 import GithubUpdateModal from '@/features/updater/GithubUpdateModal.vue'
 import { useGithubUpdater } from '@/features/updater/use-github-updater'
@@ -137,6 +123,67 @@ import { appMessages } from '@/utils/app-messages'
 
 import { AppNotificationManager } from './providers/app-notifications'
 import { AppPopupNotificationManager } from './providers/app-popup-notifications'
+
+const AppSidebar = defineAsyncComponent(() => import('@/app/shell/sidebar/index.vue'))
+const AppSettingsModal = defineAsyncComponent(
+	() => import('@/features/settings/app-settings-modal/index.vue'),
+)
+const AddServerToInstanceModal = defineAsyncComponent(
+	() => import('@/components/ui/install_flow/AddServerToInstanceModal.vue'),
+)
+const UnknownPackWarningModal = defineAsyncComponent(
+	() => import('@/components/ui/install_flow/UnknownPackWarningModal.vue'),
+)
+const IconEditorModal = defineAsyncComponent(
+	() => import('@/components/ui/instance_settings/InstanceIconEditorModal.vue'),
+)
+const MinecraftAuthErrorModal = defineAsyncComponent(
+	() => import('@/components/ui/minecraft-auth-error-modal/MinecraftAuthErrorModal.vue'),
+)
+const MinecraftRequiredModal = defineAsyncComponent(
+	() => import('@/components/ui/minecraft-required-modal/MinecraftRequiredModal.vue'),
+)
+const InstallToPlayModal = defineAsyncComponent(
+	() => import('@/components/ui/modal/InstallToPlayModal.vue'),
+)
+const ModpackAlreadyInstalledModal = defineAsyncComponent(
+	() => import('@/components/ui/modal/ModpackAlreadyInstalledModal.vue'),
+)
+const UpdateToPlayModal = defineAsyncComponent(
+	() => import('@/components/ui/modal/UpdateToPlayModal.vue'),
+)
+const QuickInstanceSwitcher = defineAsyncComponent(
+	() => import('@/components/ui/QuickInstanceSwitcher.vue'),
+)
+const SharedInstanceInviteHandler = defineAsyncComponent(
+	() => import('@/components/ui/shared-instances/shared-instance-invite-handler/index.vue'),
+)
+const ServerPlayHandler = defineAsyncComponent(() => import('@/features/hosting/play-handler.vue'))
+const InstanceActionModals = defineAsyncComponent(
+	() => import('@/features/instances/instance-actions/instance-action-modals.vue'),
+)
+const SharedInstanceLockNotice = defineAsyncComponent(
+	() => import('@/features/instances/SharedInstanceLockNotice.vue'),
+)
+const SharedInstanceModals = defineAsyncComponent(
+	() => import('@/features/library/shared-instances/SharedInstanceModals.vue'),
+)
+const CreationFlowModal = defineAsyncComponent(
+	() => import('@modrinth/ui/src/components/flows/creation-flow-modal/index.vue'),
+)
+const ContentInstallModal = defineAsyncComponent(
+	() => import('@modrinth/ui/src/layouts/shared/content-tab/components/modals/ContentInstallModal.vue'),
+)
+const ContentUpdaterModal = defineAsyncComponent(
+	() =>
+		import('@modrinth/ui/src/layouts/shared/content-tab/components/modals/content-updater-modal/index.vue'),
+)
+const ServerOnboardingModal = defineAsyncComponent(
+	() => import('@modrinth/ui/src/components/servers/onboarding/index.vue'),
+)
+const I18nDebugPanel = defineAsyncComponent(
+	() => import('@modrinth/ui/src/components/base/I18nDebugPanel.vue'),
+)
 
 debugStartup('App setup entered')
 const githubUpdater = useGithubUpdater()
@@ -244,12 +291,14 @@ provideServerPlay(serverPlay)
 const { animatedWidth: animatedSidebarWidth } = useSidebarSize(false)
 const sidebarWidthPx = computed(() => `${animatedSidebarWidth.value}px`)
 const offline = ref(!navigator.onLine)
-window.addEventListener('offline', () => {
+function handleOffline() {
 	offline.value = true
-})
-window.addEventListener('online', () => {
+}
+function handleOnline() {
 	offline.value = false
-})
+}
+window.addEventListener('offline', handleOffline)
+window.addEventListener('online', handleOnline)
 
 const showAd = computed(() => false)
 const adConsentAvailable = computed(() => false)
@@ -409,13 +458,16 @@ function handleEditMenuAction(action) {
 async function syncRunningProcessHibernation() {
 	try {
 		const processes = await getRunningProcesses()
-		document.documentElement.classList.toggle(
-			'game-running-hibernated',
-			Array.isArray(processes) && processes.length > 0,
-		)
+		const running = Array.isArray(processes) && processes.length > 0
+		document.documentElement.dataset.javaRunning = running ? '1' : '0'
 	} catch {
-		document.documentElement.classList.remove('game-running-hibernated')
+		document.documentElement.dataset.javaRunning = '0'
 	}
+	document.documentElement.classList.toggle(
+		'game-running-hibernated',
+		document.documentElement.dataset.javaRunning === '1' ||
+			document.documentElement.dataset.bedrockRunning === '1',
+	)
 }
 
 useAppEvent(
@@ -434,6 +486,10 @@ onMounted(async () => {
 			listen('edit-menu://undo', () => handleEditMenuAction('undo')),
 			listen('edit-menu://redo', () => handleEditMenuAction('redo')),
 		])
+		if (isUnmounted) {
+			listeners.forEach((unlisten) => unlisten())
+			return
+		}
 		unlistenEditMenu = () => listeners.forEach((unlisten) => unlisten())
 	} catch (error) {
 		handleError(error)
@@ -450,10 +506,16 @@ onMounted(async () => {
 
 onUnmounted(async () => {
 	isUnmounted = true
+	window.removeEventListener('offline', handleOffline)
+	window.removeEventListener('online', handleOnline)
 	document.querySelector('body').removeEventListener('click', handleClick)
 	document.querySelector('body').removeEventListener('auxclick', handleAuxClick)
 	document.querySelector('body').removeEventListener('contextmenu', handleContextMenu)
-	document.documentElement.classList.remove('game-running-hibernated')
+	delete document.documentElement.dataset.javaRunning
+	document.documentElement.classList.toggle(
+		'game-running-hibernated',
+		document.documentElement.dataset.bedrockRunning === '1',
+	)
 	unlistenEditMenu?.()
 	unlistenResize?.()
 })
@@ -494,10 +556,6 @@ const messages = defineMessages({
 	createNewInstance: {
 		id: 'app.nav.create-new-instance',
 		defaultMessage: 'Create new instance',
-	},
-	restarting: {
-		id: 'app.restarting',
-		defaultMessage: 'Restarting...',
 	},
 })
 
@@ -1103,21 +1161,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		:class="{ 'disable-advanced-rendering': !appTheme.advancedRendering }"
 		:style="{ '--right-bar-width': sidebarWidthPx }"
 	>
-		<Transition name="fade">
-			<div
-				v-if="restarting"
-				data-tauri-drag-region
-				class="inset-0 fixed bg-black/80 backdrop-blur z-[200] flex items-center justify-center"
-			>
-				<span
-					data-tauri-drag-region
-					class="flex items-center gap-4 text-contrast font-semibold text-xl select-none cursor-default"
-				>
-					<RefreshCwIcon data-tauri-drag-region class="animate-spin w-6 h-6" />
-					{{ formatMessage(messages.restarting) }}
-				</span>
-			</div>
-		</Transition>
 		<AppSettingsModal v-if="javaReady" ref="appSettingsModal" />
 		<CreationFlowModal
 			v-if="javaReady"
@@ -1256,7 +1299,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				:header="criticalErrorMessage.header"
 				class="m-6 mb-0"
 			>
-				<MarkdownBody class="text-primary" :html="renderString(criticalErrorMessage.body ?? '')" />
+				<p class="m-0 text-primary">{{ criticalErrorMessage.body ?? '' }}</p>
 			</Admonition>
 			<Admonition
 				v-if="javaReady && authUnreachable"

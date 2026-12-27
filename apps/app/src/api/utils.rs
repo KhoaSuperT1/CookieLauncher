@@ -8,6 +8,7 @@ use theseus::{
 
 use crate::api::Result;
 use dashmap::DashMap;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use theseus::prelude::canonicalize;
 use tokio_util::sync::CancellationToken;
@@ -90,9 +91,13 @@ pub async fn is_network_metered() -> Result<bool> {
 // Values provided should not be used directly, as they are not guaranteed to be up-to-date
 #[tauri::command]
 pub async fn progress_bars_list()
--> Result<DashMap<uuid::Uuid, theseus::LoadingBar>> {
+-> Result<HashMap<uuid::Uuid, theseus::LoadingBar>> {
     let res = theseus::EventState::list_progress_bars().await?;
-    Ok(res)
+    Ok(res.into_iter().collect())
+}
+
+fn is_macos_mouseover_supported(major: u64, minor: u64) -> bool {
+    (major, minor) >= (12, 3)
 }
 
 // disables mouseover and fixes a random crash error only fixed by recent versions of macos
@@ -102,11 +107,8 @@ pub async fn should_disable_mouseover() -> bool {
         // We try to match version to 12.2 or higher. If unrecognizable to pattern or lower, we default to the css with disabled mouseover for safety
         if let tauri_plugin_os::Version::Semantic(major, minor, _) =
             tauri_plugin_os::version()
-            && major >= 12
-            && minor >= 3
         {
-            // Mac os version is 12.3 or higher, we allow mouseover
-            return false;
+            return !is_macos_mouseover_supported(major, minor);
         }
         true
     } else {
@@ -299,4 +301,19 @@ pub(crate) fn tauri_convert_file_src(path: &Path) -> Result<Url> {
     let encoded = urlencoding::encode(&path);
 
     Ok(Url::parse(&format!("{BASE}{encoded}"))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_macos_mouseover_supported;
+
+    #[test]
+    fn macos_mouseover_supported_versions() {
+        assert!(!is_macos_mouseover_supported(12, 2));
+        assert!(is_macos_mouseover_supported(12, 3));
+        assert!(is_macos_mouseover_supported(13, 0));
+        assert!(is_macos_mouseover_supported(14, 1));
+        assert!(is_macos_mouseover_supported(15, 0));
+        assert!(is_macos_mouseover_supported(26, 0));
+    }
 }

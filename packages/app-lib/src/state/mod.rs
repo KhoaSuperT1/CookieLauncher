@@ -93,6 +93,16 @@ enum StartupPhase {
     Failed(String),
 }
 
+const MAX_MIGRATION_RETRIES: u32 = 5;
+
+fn next_migration_backoff_secs(attempts: u32) -> Option<u64> {
+    if attempts >= MAX_MIGRATION_RETRIES {
+        None
+    } else {
+        Some((10u64 * (1u64 << attempts.saturating_sub(1))).min(160))
+    }
+}
+
 static LAUNCHER_STATE: OnceCell<Arc<State>> = OnceCell::const_new();
 static STATE_STARTUP: LazyLock<Sender<StartupPhase>> =
     LazyLock::new(|| Sender::new(StartupPhase::Pending));
@@ -169,17 +179,41 @@ impl State {
             .startup_complete
             .store(true, std::sync::atomic::Ordering::Release);
         tokio::spawn(async move {
+            let mut attempts = 0u32;
             loop {
-                match content_store::migrate_instance_copies(state).await {
+                let delay_secs = match content_store::migrate_instance_copies(
+                    state,
+                )
+                .await
+                {
                     Ok(false) => break,
-                    Ok(true) => {}
-                    Err(error) => {
-                        tracing::warn!(
-                            "Content copy migration deferred: {error}"
-                        );
+                    Ok(true) => {
+                        attempts = 0;
+                        10u64
                     }
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    Err(error) => {
+                        attempts += 1;
+                        match next_migration_backoff_secs(attempts) {
+                            None => {
+                                tracing::warn!(
+                                    attempts,
+                                    "Content copy migration stopped after max retries: {error}"
+                                );
+                                break;
+                            }
+                            Some(backoff_secs) => {
+                                tracing::warn!(
+                                    attempts,
+                                    backoff_secs,
+                                    "Content copy migration deferred: {error}"
+                                );
+                                backoff_secs
+                            }
+                        }
+                    }
+                };
+                tokio::time::sleep(std::time::Duration::from_secs(delay_secs))
+                    .await;
             }
         });
         tokio::spawn(async move {
@@ -383,5 +417,20 @@ impl State {
             sandbox_env,
             sandbox_env_noop,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_migration_backoff_secs;
+
+    #[test]
+    fn migration_backoff_caps_and_stops_at_max_retries() {
+        assert_eq!(next_migration_backoff_secs(1), Some(10));
+        assert_eq!(next_migration_backoff_secs(2), Some(20));
+        assert_eq!(next_migration_backoff_secs(3), Some(40));
+        assert_eq!(next_migration_backoff_secs(4), Some(80));
+        assert_eq!(next_migration_backoff_secs(5), None);
+        assert_eq!(next_migration_backoff_secs(6), None);
     }
 }

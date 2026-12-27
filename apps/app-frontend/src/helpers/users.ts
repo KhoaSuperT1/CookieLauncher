@@ -60,7 +60,12 @@ export async function change_user_avatar(
 	image: Uint8Array,
 	extension: string,
 ): Promise<void> {
-	await invoke('plugin:users|change_user_avatar', { userId, image, extension })
+	await invoke('plugin:users|change_user_avatar', image, {
+		headers: {
+			'x-user-id': encodeURIComponent(userId),
+			'x-extension': encodeURIComponent(extension),
+		},
+	})
 }
 
 export async function delete_user_avatar(userId: string): Promise<void> {

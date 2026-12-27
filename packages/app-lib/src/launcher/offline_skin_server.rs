@@ -1,58 +1,87 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
+use parking_lot::Mutex;
 use sha2::Digest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, Semaphore};
 
 const MAX_REQUEST_BYTES: usize = 8192;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CACHED_SKINS: usize = 32;
+const MAX_CONCURRENT_CONNECTIONS: usize = 16;
 
 struct OfflineSkinServer {
     port: u16,
     textures: Arc<DashMap<String, Arc<Vec<u8>>>>,
+    order: Mutex<VecDeque<String>>,
 }
 
 static SERVER: OnceCell<OfflineSkinServer> = OnceCell::const_new();
 
-async fn get_or_start_server() -> crate::Result<&'static OfflineSkinServer> {
-    SERVER
-        .get_or_try_init(|| async {
-            let listener = TcpListener::bind("127.0.0.1:0").await?;
-            let port = listener.local_addr()?.port();
-            let textures: Arc<DashMap<String, Arc<Vec<u8>>>> =
-                Arc::new(DashMap::new());
-            let server_textures = Arc::clone(&textures);
+impl OfflineSkinServer {
+    async fn start() -> crate::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let textures: Arc<DashMap<String, Arc<Vec<u8>>>> =
+            Arc::new(DashMap::new());
+        let server_textures = Arc::clone(&textures);
+        let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
 
-            tokio::spawn(async move {
-                loop {
-                    let Ok((stream, _)) = listener.accept().await else {
-                        continue;
-                    };
-                    let conn_textures = Arc::clone(&server_textures);
-                    tokio::spawn(async move {
-                        let _ = handle_connection(stream, conn_textures).await;
-                    });
-                }
-            });
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    continue;
+                };
+                let Ok(permit) = conn_semaphore.clone().try_acquire_owned()
+                else {
+                    drop(stream);
+                    continue;
+                };
+                let conn_textures = Arc::clone(&server_textures);
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let _ = handle_connection(stream, conn_textures).await;
+                });
+            }
+        });
 
-            Ok::<_, crate::Error>(OfflineSkinServer { port, textures })
+        Ok(Self {
+            port,
+            textures,
+            order: Mutex::new(VecDeque::new()),
         })
-        .await
+    }
+
+    fn register(&self, png_bytes: Vec<u8>) -> String {
+        let hash = crate::util::content_hash::encode_hex(
+            sha2::Sha256::digest(&png_bytes).as_slice(),
+        );
+        let mut order = self.order.lock();
+        self.textures.insert(hash.clone(), Arc::new(png_bytes));
+        if let Some(pos) = order.iter().position(|existing| existing == &hash) {
+            order.remove(pos);
+        }
+        order.push_back(hash.clone());
+        while order.len() > MAX_CACHED_SKINS {
+            if let Some(evicted) = order.pop_front() {
+                self.textures.remove(&evicted);
+            }
+        }
+        format!("http://127.0.0.1:{}/textures/{hash}.png", self.port)
+    }
+}
+
+async fn get_or_start_server() -> crate::Result<&'static OfflineSkinServer> {
+    SERVER.get_or_try_init(OfflineSkinServer::start).await
 }
 
 pub async fn register_skin(png_bytes: Vec<u8>) -> crate::Result<String> {
     let server = get_or_start_server().await?;
-    let hash = crate::util::content_hash::encode_hex(
-        sha2::Sha256::digest(&png_bytes).as_slice(),
-    );
-    server.textures.insert(hash.clone(), Arc::new(png_bytes));
-    Ok(format!(
-        "http://127.0.0.1:{}/textures/{hash}.png",
-        server.port
-    ))
+    Ok(server.register(png_bytes))
 }
 
 async fn handle_connection(
@@ -119,11 +148,39 @@ async fn handle_connection(
         "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: public, max-age=31536000\r\nConnection: close\r\n\r\n",
         png_bytes.len()
     );
-    stream.write_all(headers.as_bytes()).await?;
-    if method == "GET" {
-        stream.write_all(&png_bytes).await?;
-    }
-    stream.flush().await
+    let body = (method == "GET").then_some(png_bytes.as_slice());
+    write_response_with_timeout(
+        &mut stream,
+        headers.as_bytes(),
+        body,
+        REQUEST_TIMEOUT,
+    )
+    .await
+}
+
+async fn write_response_with_timeout<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    headers: &[u8],
+    body: Option<&[u8]>,
+    timeout: Duration,
+) -> std::io::Result<()> {
+    tokio::time::timeout(timeout, async {
+        writer.write_all(headers).await?;
+        if let Some(body) = body {
+            writer.write_all(body).await?;
+        }
+        writer.flush().await
+    })
+    .await
+    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
+}
+
+async fn write_with_timeout<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    data: &[u8],
+    timeout: Duration,
+) -> std::io::Result<()> {
+    write_response_with_timeout(writer, data, None, timeout).await
 }
 
 async fn write_status(
@@ -133,8 +190,7 @@ async fn write_status(
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
-    stream.write_all(response.as_bytes()).await?;
-    stream.flush().await
+    write_with_timeout(stream, response.as_bytes(), REQUEST_TIMEOUT).await
 }
 
 #[cfg(test)]
@@ -195,5 +251,72 @@ mod tests {
         let (not_found_headers, _) =
             raw_http_request(&unknown_url, "GET").await;
         assert!(not_found_headers.starts_with("HTTP/1.1 404 Not Found"));
+    }
+
+    #[tokio::test]
+    async fn bounds_cached_skins_and_evicts_oldest() {
+        let server = OfflineSkinServer::start().await.unwrap();
+        let base_png =
+            include_bytes!("../api/minecraft_skins/assets/test/notch.png")
+                .to_vec();
+        let total = MAX_CACHED_SKINS + 5;
+        let mut urls = Vec::with_capacity(total);
+        let mut payloads = Vec::with_capacity(total);
+
+        for i in 0..total {
+            let mut payload = base_png.clone();
+            payload.extend_from_slice(&(i as u32).to_le_bytes());
+            urls.push(server.register(payload.clone()));
+            payloads.push(payload);
+        }
+
+        assert!(server.textures.len() <= MAX_CACHED_SKINS);
+        assert_eq!(server.textures.len(), MAX_CACHED_SKINS);
+
+        let (evicted_headers, _) = raw_http_request(&urls[0], "GET").await;
+        assert!(evicted_headers.starts_with("HTTP/1.1 404 Not Found"));
+
+        let newest_idx = total - 1;
+        let (newest_headers, newest_body) =
+            raw_http_request(&urls[newest_idx], "GET").await;
+        assert!(newest_headers.starts_with("HTTP/1.1 200 OK"));
+        assert_eq!(newest_body, payloads[newest_idx]);
+    }
+
+    #[tokio::test]
+    async fn rejects_connections_beyond_semaphore_cap() {
+        let server = OfflineSkinServer::start().await.unwrap();
+        let addr = ("127.0.0.1", server.port);
+        let mut held = Vec::with_capacity(MAX_CONCURRENT_CONNECTIONS);
+
+        for _ in 0..MAX_CONCURRENT_CONNECTIONS {
+            held.push(TcpStream::connect(addr).await.unwrap());
+        }
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let mut extra = TcpStream::connect(addr).await.unwrap();
+        let mut buf = Vec::new();
+        let read_result = tokio::time::timeout(
+            Duration::from_secs(2),
+            extra.read_to_end(&mut buf),
+        )
+        .await
+        .expect("excess connection should be dropped promptly");
+        assert_eq!(read_result.unwrap(), 0);
+        drop(held);
+    }
+
+    #[tokio::test]
+    async fn write_with_timeout_returns_timed_out_error() {
+        let (mut client, _server) = tokio::io::duplex(1);
+        let err = write_with_timeout(
+            &mut client,
+            &[0u8; 4096],
+            Duration::from_millis(25),
+        )
+        .await
+        .expect_err("write to unread duplex should time out");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
     }
 }

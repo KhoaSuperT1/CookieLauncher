@@ -86,10 +86,17 @@ export function listInstanceFiles<T>(instanceId: string, path: string): Promise<
 export function writeInstanceFile(
 	instanceId: string,
 	path: string,
-	bytes: number[],
+	bytes: Uint8Array | ArrayBuffer | number[],
 	createOnly = false,
 ): Promise<void> {
-	return invoke('plugin:files|file_write', { instanceId, path, bytes, createOnly })
+	const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+	return invoke('plugin:files|file_write', payload, {
+		headers: {
+			'x-instance-id': encodeURIComponent(instanceId),
+			'x-path': encodeURIComponent(path),
+			'x-create-only': createOnly ? '1' : '0',
+		},
+	})
 }
 
 export function createInstanceDirectory(instanceId: string, path: string): Promise<void> {
@@ -112,8 +119,8 @@ export function deleteInstanceFile(
 	return invoke('plugin:files|file_delete', { instanceId, path, recursive })
 }
 
-export function readInstanceFile(instanceId: string, path: string): Promise<number[]> {
-	return invoke<number[]>('plugin:files|file_read', { instanceId, path })
+export function readInstanceFile(instanceId: string, path: string): Promise<ArrayBuffer> {
+	return invoke<ArrayBuffer>('plugin:files|file_read', { instanceId, path })
 }
 
 export function saveInstanceFileAs(instanceId: string, filePath: string): Promise<void> {

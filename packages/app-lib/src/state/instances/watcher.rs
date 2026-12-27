@@ -24,6 +24,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{RwLock, mpsc::channel};
+use tracing::Instrument;
 
 use super::adapters::sqlite::instance_rows;
 
@@ -154,7 +155,7 @@ fn queue_content_sync(instance_id: String, state: Arc<State>) {
 }
 
 pub async fn init_watcher() -> crate::Result<FileWatcher> {
-    let (tx, mut rx) = channel(1);
+    let (tx, mut rx) = channel(64);
     let instance_ids = Arc::new(RwLock::new(HashMap::<String, String>::new()));
     let event_instance_ids = instance_ids.clone();
 
@@ -168,23 +169,21 @@ pub async fn init_watcher() -> crate::Result<FileWatcher> {
         Config::default(),
     )?;
 
-    tokio::task::spawn(async move {
-        let span = tracing::span!(tracing::Level::INFO, "init_watcher");
-        tracing::info!(parent: &span, "Initing watcher");
-        let state = match State::get().await {
-            Ok(state) => state,
-            Err(error) => {
-                tracing::error!(
-                    parent: &span,
-                    "File watcher stopped, state failed to initialize: {error}"
-                );
-                return;
-            }
-        };
-        while let Some(res) = rx.recv().await {
-            let _span = span.enter();
-
-            match res {
+    let span = tracing::span!(tracing::Level::INFO, "init_watcher");
+    tokio::task::spawn(
+        async move {
+            tracing::info!("Initing watcher");
+            let state = match State::get().await {
+                Ok(state) => state,
+                Err(error) => {
+                    tracing::error!(
+                        "File watcher stopped, state failed to initialize: {error}"
+                    );
+                    return;
+                }
+            };
+            while let Some(res) = rx.recv().await {
+                match res {
                 Ok(events) => {
                     let instance_ids = event_instance_ids.read().await;
                     let mut visited_instances = Vec::new();
@@ -309,13 +308,11 @@ pub async fn init_watcher() -> crate::Result<FileWatcher> {
                                         "World updated: {}",
                                         event_path.display()
                                     );
-                                    let world = event_path
-                                        .parent()
-                                        .unwrap()
-                                        .file_name()
-                                        .unwrap()
-                                        .to_string_lossy()
-                                        .to_string();
+                                    let Some(world) =
+                                        extract_world_name(event_path)
+                                    else {
+                                        continue;
+                                    };
                                     if !event_path.is_file() {
                                         let instance_id = instance_id.clone();
                                         let world = world.clone();
@@ -420,7 +417,9 @@ pub async fn init_watcher() -> crate::Result<FileWatcher> {
                 Err(error) => tracing::warn!("Unable to watch file: {error:?}"),
             }
         }
-    });
+        }
+        .instrument(span),
+    );
 
     Ok(FileWatcher {
         watcher: RwLock::new(file_watcher),
@@ -486,12 +485,17 @@ pub(crate) async fn watch_instance_folder(
             return;
         }
 
-        to_watch.push(full_path);
+        let mode = if sub_path == "saves" {
+            RecursiveMode::Recursive
+        } else {
+            RecursiveMode::NonRecursive
+        };
+        to_watch.push((full_path, mode));
     }
 
     let mut debouncer = watcher.watcher.write().await;
-    for full_path in &to_watch {
-        if let Err(e) = debouncer.watch(full_path, RecursiveMode::Recursive) {
+    for (full_path, mode) in &to_watch {
+        if let Err(e) = debouncer.watch(full_path, *mode) {
             tracing::error!(
                 "Failed to watch directory for watcher {full_path:?}: {e}"
             );
@@ -515,12 +519,9 @@ pub(crate) async fn watch_instance_folder(
 }
 
 fn watched_subpaths() -> impl Iterator<Item = &'static str> {
-    ProjectType::iterator().map(|x| x.get_folder()).chain([
-        "crash-reports",
-        "saves",
-        "screenshots",
-        CONFIG_DIRECTORY,
-    ])
+    ProjectType::iterator()
+        .map(|x| x.get_folder())
+        .chain(["crash-reports", "saves", "screenshots"])
 }
 
 pub(crate) async fn pause_saves_watch(
@@ -603,6 +604,13 @@ pub(crate) async fn unwatch_instance_folder(
     }
 }
 
+fn extract_world_name(event_path: &Path) -> Option<String> {
+    event_path
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 fn crash_task(instance_id: String, pool: SqlitePool) {
     tokio::task::spawn(async move {
         let res = async {
@@ -631,4 +639,22 @@ fn crash_task(instance_id: String, pool: SqlitePool) {
             }
         };
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_world_name;
+    use std::path::Path;
+
+    #[test]
+    fn extract_world_name_handles_nested_and_root_paths() {
+        assert_eq!(
+            extract_world_name(Path::new(
+                "instances/foo/saves/MyWorld/level.dat"
+            )),
+            Some("MyWorld".to_string())
+        );
+        assert_eq!(extract_world_name(Path::new("level.dat")), None);
+        assert_eq!(extract_world_name(Path::new("/level.dat")), None);
+    }
 }

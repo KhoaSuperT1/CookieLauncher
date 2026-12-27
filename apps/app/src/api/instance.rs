@@ -1,6 +1,5 @@
 use crate::api::Result;
 use anyhow::Context;
-use dashmap::DashMap;
 use path_util::SafeRelativeUtf8UnixPathBuf;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -623,8 +622,11 @@ pub async fn instance_set_group_memberships(
 pub async fn instance_get_projects(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
-) -> Result<DashMap<String, ContentFile>> {
-    Ok(theseus::instance::get_projects(instance_id, cache_behaviour).await?)
+) -> Result<HashMap<String, ContentFile>> {
+    Ok(theseus::instance::get_projects(instance_id, cache_behaviour)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 #[tauri::command]
@@ -753,7 +755,7 @@ pub async fn instance_list_screenshots<R: Runtime>(
     instance_id: &str,
 ) -> Result<Vec<InstanceScreenshot>> {
     let screenshots = theseus::instance::list_screenshots(instance_id).await?;
-    serialize_screenshots(&app_handle, screenshots)
+    serialize_screenshots(&app_handle, screenshots).await
 }
 
 #[tauri::command]
@@ -761,7 +763,7 @@ pub async fn instance_list_all_screenshots<R: Runtime>(
     app_handle: AppHandle<R>,
 ) -> Result<Vec<InstanceScreenshot>> {
     let screenshots = theseus::instance::list_all_screenshots().await?;
-    serialize_screenshots(&app_handle, screenshots)
+    serialize_screenshots(&app_handle, screenshots).await
 }
 
 #[tauri::command]
@@ -769,19 +771,37 @@ pub async fn instance_list_synced_screenshots<R: Runtime>(
     app_handle: AppHandle<R>,
 ) -> Result<Vec<InstanceScreenshot>> {
     let screenshots = theseus::instance::list_synced_screenshots().await?;
-    serialize_screenshots(&app_handle, screenshots)
+    serialize_screenshots(&app_handle, screenshots).await
 }
 
 #[tauri::command]
 pub async fn instance_save_edited_screenshot<R: Runtime>(
     app_handle: AppHandle<R>,
-    key: theseus::instance::ScreenshotKey,
-    png_bytes: Vec<u8>,
-    mode: theseus::instance::ScreenshotEditSaveMode,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<InstanceScreenshot> {
+    let key_json = super::files::decode_header(&request, "x-screenshot-key")?;
+    let key: theseus::instance::ScreenshotKey =
+        serde_json::from_str(&key_json).context(ErrorKind::InputError(
+            "invalid x-screenshot-key header".to_string(),
+        ))?;
+    let mode = match super::files::decode_header(&request, "x-save-mode")?
+        .as_str()
+    {
+        "create_copy" => theseus::instance::ScreenshotEditSaveMode::CreateCopy,
+        "replace_edit" => {
+            theseus::instance::ScreenshotEditSaveMode::ReplaceEdit
+        }
+        _ => {
+            return Err(ErrorKind::InputError(
+                "invalid x-save-mode header".to_string(),
+            )
+            .into());
+        }
+    };
+    let png_bytes = super::files::extract_raw_body(&request)?.to_vec();
     let screenshot =
         theseus::instance::save_edited_screenshot(key, png_bytes, mode).await?;
-    serialize_screenshot(&app_handle, screenshot)
+    serialize_screenshot(&app_handle, screenshot).await
 }
 
 #[tauri::command]
@@ -1181,7 +1201,7 @@ pub async fn instance_rebuild_synced_options(
     Ok(())
 }
 
-fn serialize_screenshots<R: Runtime>(
+async fn serialize_screenshots<R: Runtime>(
     app_handle: &AppHandle<R>,
     screenshots: Vec<theseus::instance::InstanceScreenshot>,
 ) -> Result<Vec<InstanceScreenshot>> {
@@ -1190,35 +1210,51 @@ fn serialize_screenshots<R: Runtime>(
         .filter_map(|screenshot| screenshot.path.parent())
         .collect::<HashSet<_>>();
     for directory in screenshot_directories {
-        app_handle
-            .asset_protocol_scope()
-            .allow_directory(directory, false)
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
-        app_handle
-            .fs_scope()
-            .allow_directory(directory, false)
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        if !app_handle.asset_protocol_scope().is_allowed(directory) {
+            app_handle
+                .asset_protocol_scope()
+                .allow_directory(directory, false)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+        }
+        if !app_handle.fs_scope().is_allowed(directory) {
+            app_handle
+                .fs_scope()
+                .allow_directory(directory, false)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+        }
     }
 
-    screenshots
-        .into_iter()
-        .map(serialize_screenshot_data)
-        .collect()
+    tokio::task::spawn_blocking(move || {
+        screenshots
+            .into_iter()
+            .map(serialize_screenshot_data)
+            .collect::<Result<Vec<_>>>()
+    })
+    .await
+    .context("failed to serialize screenshots")?
 }
 
-fn serialize_screenshot<R: Runtime>(
+async fn serialize_screenshot<R: Runtime>(
     app_handle: &AppHandle<R>,
     screenshot: theseus::instance::InstanceScreenshot,
 ) -> Result<InstanceScreenshot> {
-    app_handle
-        .asset_protocol_scope()
-        .allow_file(&screenshot.path)
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    app_handle
-        .fs_scope()
-        .allow_file(&screenshot.path)
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    serialize_screenshot_data(screenshot)
+    if let Some(directory) = screenshot.path.parent() {
+        if !app_handle.asset_protocol_scope().is_allowed(directory) {
+            app_handle
+                .asset_protocol_scope()
+                .allow_directory(directory, false)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+        }
+        if !app_handle.fs_scope().is_allowed(directory) {
+            app_handle
+                .fs_scope()
+                .allow_directory(directory, false)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+        }
+    }
+    tokio::task::spawn_blocking(move || serialize_screenshot_data(screenshot))
+        .await
+        .context("failed to serialize screenshot")?
 }
 
 fn serialize_screenshot_data(
@@ -1473,7 +1509,10 @@ pub async fn instance_edit_icon(
 }
 
 #[tauri::command]
-pub async fn instance_cache_icon(icon_bytes: Vec<u8>) -> Result<String> {
+pub async fn instance_cache_icon(
+    request: tauri::ipc::Request<'_>,
+) -> Result<String> {
+    let icon_bytes = super::files::extract_raw_body(&request)?.to_vec();
     Ok(theseus::instance::cache_icon_bytes(icon_bytes).await?)
 }
 

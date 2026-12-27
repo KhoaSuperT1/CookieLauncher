@@ -1,15 +1,21 @@
 package com.modrinth.theseus.agent;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class OfflineSkinHelper {
     public static final String PROP_UUID = "cookielauncher.offlineSkin.uuid";
@@ -17,29 +23,138 @@ public final class OfflineSkinHelper {
     public static final String PROP_URL = "cookielauncher.offlineSkin.url";
     public static final String PROP_MODEL = "cookielauncher.offlineSkin.model";
 
+    private static final Map<String, String> SLIM_METADATA = Collections.singletonMap("model", "slim");
+
+    private static volatile ConfigSnapshot cachedConfig;
+
+    private static final ClassValue<ProfileAccessors> PROFILE_ACCESSORS = new ClassValue<ProfileAccessors>() {
+        @Override
+        protected ProfileAccessors computeValue(Class<?> cls) {
+            Method getId = null;
+            Method id = null;
+            Method getName = null;
+            Method name = null;
+            Method getProperties = null;
+            Method properties = null;
+            for (Method method : cls.getMethods()) {
+                if (method.getParameterCount() != 0) {
+                    continue;
+                }
+                switch (method.getName()) {
+                    case "getId":
+                        getId = preferNonBridge(getId, method);
+                        break;
+                    case "id":
+                        id = preferNonBridge(id, method);
+                        break;
+                    case "getName":
+                        getName = preferNonBridge(getName, method);
+                        break;
+                    case "name":
+                        name = preferNonBridge(name, method);
+                        break;
+                    case "getProperties":
+                        getProperties = preferNonBridge(getProperties, method);
+                        break;
+                    case "properties":
+                        properties = preferNonBridge(properties, method);
+                        break;
+                    default:
+                        break;
+                }
+            }
+            return new ProfileAccessors(
+                    getId != null ? getId : id,
+                    getName != null ? getName : name,
+                    getProperties != null ? getProperties : properties);
+        }
+    };
+
+    private static final ClassValue<PropertyAccessors> PROPERTY_ACCESSORS = new ClassValue<PropertyAccessors>() {
+        @Override
+        protected PropertyAccessors computeValue(Class<?> cls) {
+            Method getName = null;
+            Method name = null;
+            Method getValue = null;
+            Method value = null;
+            for (Method method : cls.getMethods()) {
+                if (method.getParameterCount() != 0) {
+                    continue;
+                }
+                switch (method.getName()) {
+                    case "getName":
+                        getName = preferNonBridge(getName, method);
+                        break;
+                    case "name":
+                        name = preferNonBridge(name, method);
+                        break;
+                    case "getValue":
+                        getValue = preferNonBridge(getValue, method);
+                        break;
+                    case "value":
+                        value = preferNonBridge(value, method);
+                        break;
+                    default:
+                        break;
+                }
+            }
+            return new PropertyAccessors(getName != null ? getName : name, getValue != null ? getValue : value);
+        }
+    };
+
+    private static final ClassValue<MultimapAccessors> MULTIMAP_ACCESSORS = new ClassValue<MultimapAccessors>() {
+        @Override
+        protected MultimapAccessors computeValue(Class<?> cls) {
+            Method get = null;
+            Method put = null;
+            for (Method method : cls.getMethods()) {
+                String methodName = method.getName();
+                int paramCount = method.getParameterCount();
+                if (paramCount == 1 && "get".equals(methodName) && method.getParameterTypes()[0] == Object.class) {
+                    get = preferNonBridge(get, method);
+                } else if (paramCount == 2 && "put".equals(methodName)) {
+                    Class<?>[] params = method.getParameterTypes();
+                    if (params[0] == Object.class && params[1] == Object.class) {
+                        put = preferNonBridge(put, method);
+                    }
+                }
+            }
+            return new MultimapAccessors(get, put);
+        }
+    };
+
+    private static final ClassValue<LoaderCache> LOADER_CACHE_BY_CLASS = new ClassValue<LoaderCache>() {
+        @Override
+        protected LoaderCache computeValue(Class<?> type) {
+            return new LoaderCache(type.getClassLoader());
+        }
+    };
+
+    private static final Map<ClassLoader, WeakReference<LoaderCache>> LOADER_CACHES =
+            Collections.synchronizedMap(new WeakHashMap<ClassLoader, WeakReference<LoaderCache>>());
+
     private OfflineSkinHelper() {}
 
     public static boolean isAllowedOfflineTextureUrl(String url) {
-        String configuredUrl = getConfiguredUrl();
+        String configuredUrl = getConfig().url;
         return configuredUrl != null && configuredUrl.equals(url);
     }
 
     public static Object getOfflinePackedTextures(Object profile) {
         try {
-            String configuredUrl = getConfiguredUrl();
-            if (configuredUrl == null || !isTargetProfile(profile)) {
+            ConfigSnapshot config = getConfig();
+            if (config.url == null || !isTargetProfile(profile, config)) {
                 return null;
             }
             if (hasTexturesProperty(profile)) {
                 return null;
             }
-            UUID uuid = getProfileId(profile);
             String name = getProfileName(profile);
             if (name == null || name.isEmpty()) {
-                name = getConfiguredName();
+                name = config.name;
             }
-            String payload = buildEncodedTexturesPayload(uuid, name, configuredUrl, getConfiguredModel());
-            return createTexturesProperty(resolveClassLoader(profile, null), payload);
+            String payload = buildEncodedTexturesPayload(config.uuid, name, config.url, config.model);
+            return getLoaderCache(profile).createTexturesProperty(payload);
         } catch (Throwable ignored) {
             return null;
         }
@@ -47,8 +162,8 @@ public final class OfflineSkinHelper {
 
     public static Object unpackOfflineTextures(Object property) {
         try {
-            String configuredUrl = getConfiguredUrl();
-            if (configuredUrl == null || property == null) {
+            ConfigSnapshot config = getConfig();
+            if (config.url == null || property == null) {
                 return null;
             }
             String propName = getPropertyName(property);
@@ -60,11 +175,11 @@ public final class OfflineSkinHelper {
                 return null;
             }
             String decoded = decodeBase64Utf8(value);
-            if (decoded == null || !decoded.contains(configuredUrl)) {
+            if (decoded == null || !decoded.contains(config.url)) {
                 return null;
             }
-            String model = decoded.contains("\"model\":\"slim\"") ? "slim" : getConfiguredModel();
-            return createModernProfileTextures(resolveClassLoader(property, null), configuredUrl, model);
+            String model = decoded.contains("\"model\":\"slim\"") ? "slim" : config.model;
+            return getLoaderCache(property).getOrCreateModernProfileTextures(config.url, model);
         } catch (Throwable ignored) {
             return null;
         }
@@ -72,14 +187,14 @@ public final class OfflineSkinHelper {
 
     public static Object getOfflineTexturesModern(Object profile) {
         try {
-            String configuredUrl = getConfiguredUrl();
-            if (configuredUrl == null || !isTargetProfile(profile)) {
+            ConfigSnapshot config = getConfig();
+            if (config.url == null || !isTargetProfile(profile, config)) {
                 return null;
             }
-            if (hasExternalTexturesProperty(profile, configuredUrl)) {
+            if (hasExternalTexturesProperty(profile, config.url)) {
                 return null;
             }
-            return createModernProfileTextures(resolveClassLoader(profile, null), configuredUrl, getConfiguredModel());
+            return getLoaderCache(profile).getOrCreateModernProfileTextures(config.url, config.model);
         } catch (Throwable ignored) {
             return null;
         }
@@ -87,14 +202,14 @@ public final class OfflineSkinHelper {
 
     public static Map<Object, Object> getOfflineTexturesLegacy(Object profile) {
         try {
-            String configuredUrl = getConfiguredUrl();
-            if (configuredUrl == null || !isTargetProfile(profile)) {
+            ConfigSnapshot config = getConfig();
+            if (config.url == null || !isTargetProfile(profile, config)) {
                 return null;
             }
-            if (hasExternalTexturesProperty(profile, configuredUrl)) {
+            if (hasExternalTexturesProperty(profile, config.url)) {
                 return null;
             }
-            return createLegacyTexturesMap(resolveClassLoader(profile, null), configuredUrl, getConfiguredModel());
+            return getLoaderCache(profile).createLegacyTexturesMap(config.url, config.model);
         } catch (Throwable ignored) {
             return null;
         }
@@ -106,26 +221,21 @@ public final class OfflineSkinHelper {
 
     public static Object fetchOfflineProfileModern(Object self, UUID profileId) {
         try {
-            String configuredUrl = getConfiguredUrl();
-            UUID configuredUuid = getConfiguredUuid();
-            if (configuredUrl == null || configuredUuid == null || !configuredUuid.equals(profileId)) {
+            ConfigSnapshot config = getConfig();
+            if (config.url == null || config.uuid == null || !config.uuid.equals(profileId)) {
                 return null;
             }
-            ClassLoader loader = resolveClassLoader(self, null);
-            String name = getConfiguredName();
-            String payload = buildEncodedTexturesPayload(configuredUuid, name, configuredUrl, getConfiguredModel());
-            Object property = createTexturesProperty(loader, payload);
+            LoaderCache cache = getLoaderCache(self);
+            String payload = buildEncodedTexturesPayload(config.uuid, config.name, config.url, config.model);
+            Object property = cache.createTexturesProperty(payload);
             if (property == null) {
                 return null;
             }
-            Object gameProfile = createGameProfileWithProperty(loader, configuredUuid, name, property);
+            Object gameProfile = cache.createGameProfileWithProperty(config.uuid, config.name, property);
             if (gameProfile == null) {
                 return null;
             }
-            Class<?> profileResultClass = Class.forName("com.mojang.authlib.yggdrasil.ProfileResult", true, loader);
-            Class<?> gameProfileClass = Class.forName("com.mojang.authlib.GameProfile", true, loader);
-            Constructor<?> constructor = profileResultClass.getConstructor(gameProfileClass, Set.class);
-            return constructor.newInstance(gameProfile, Collections.emptySet());
+            return cache.createProfileResult(gameProfile);
         } catch (Throwable ignored) {
             return null;
         }
@@ -133,20 +243,19 @@ public final class OfflineSkinHelper {
 
     public static Object fillOfflineProfileLegacy(Object profile) {
         try {
-            String configuredUrl = getConfiguredUrl();
-            if (configuredUrl == null || !isTargetProfile(profile)) {
+            ConfigSnapshot config = getConfig();
+            if (config.url == null || !isTargetProfile(profile, config)) {
                 return null;
             }
             if (hasTexturesProperty(profile)) {
                 return null;
             }
-            UUID uuid = getProfileId(profile);
             String name = getProfileName(profile);
             if (name == null || name.isEmpty()) {
-                name = getConfiguredName();
+                name = config.name;
             }
-            String payload = buildEncodedTexturesPayload(uuid, name, configuredUrl, getConfiguredModel());
-            Object property = createTexturesProperty(resolveClassLoader(profile, null), payload);
+            String payload = buildEncodedTexturesPayload(config.uuid, name, config.url, config.model);
+            Object property = getLoaderCache(profile).createTexturesProperty(payload);
             if (property == null) {
                 return null;
             }
@@ -154,7 +263,7 @@ public final class OfflineSkinHelper {
             if (properties == null) {
                 return null;
             }
-            Method putMethod = findPutMethod(properties.getClass());
+            Method putMethod = MULTIMAP_ACCESSORS.get(properties.getClass()).put;
             if (putMethod == null) {
                 return null;
             }
@@ -165,8 +274,21 @@ public final class OfflineSkinHelper {
         }
     }
 
-    private static String getConfiguredUrl() {
-        String value = System.getProperty(PROP_URL);
+    private static ConfigSnapshot getConfig() {
+        String rawUuid = System.getProperty(PROP_UUID);
+        String rawName = System.getProperty(PROP_NAME);
+        String rawUrl = System.getProperty(PROP_URL);
+        String rawModel = System.getProperty(PROP_MODEL);
+        ConfigSnapshot snapshot = cachedConfig;
+        if (snapshot != null && snapshot.matches(rawUuid, rawName, rawUrl, rawModel)) {
+            return snapshot;
+        }
+        snapshot = new ConfigSnapshot(rawUuid, rawName, rawUrl, rawModel);
+        cachedConfig = snapshot;
+        return snapshot;
+    }
+
+    private static String parseUrl(String value) {
         if (value == null) {
             return null;
         }
@@ -174,8 +296,7 @@ public final class OfflineSkinHelper {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static UUID getConfiguredUuid() {
-        String value = System.getProperty(PROP_UUID);
+    private static UUID parseUuid(String value) {
         if (value == null) {
             return null;
         }
@@ -190,81 +311,83 @@ public final class OfflineSkinHelper {
         }
     }
 
-    private static String getConfiguredName() {
-        String value = System.getProperty(PROP_NAME);
-        return value == null ? "" : value.trim();
+    private static String normalizeModel(String model) {
+        return model != null && "slim".equalsIgnoreCase(model.trim()) ? "slim" : "default";
     }
 
-    private static String getConfiguredModel() {
-        String value = System.getProperty(PROP_MODEL);
-        if (value != null && "slim".equalsIgnoreCase(value.trim())) {
-            return "slim";
-        }
-        return "default";
-    }
-
-    private static boolean isTargetProfile(Object profile) {
-        if (profile == null) {
+    private static boolean isTargetProfile(Object profile, ConfigSnapshot config) {
+        if (profile == null || config.uuid == null) {
             return false;
         }
-        UUID configuredUuid = getConfiguredUuid();
-        if (configuredUuid == null) {
-            return false;
-        }
-        UUID profileId = getProfileId(profile);
-        return configuredUuid.equals(profileId);
+        return config.uuid.equals(getProfileId(profile));
     }
 
     private static UUID getProfileId(Object profile) {
-        Object result = invokeFirstZeroArg(profile, "getId", "id");
+        if (profile == null) {
+            return null;
+        }
+        Object result = invokeZeroArg(PROFILE_ACCESSORS.get(profile.getClass()).id, profile);
         return result instanceof UUID ? (UUID) result : null;
     }
 
     private static String getProfileName(Object profile) {
-        Object result = invokeFirstZeroArg(profile, "getName", "name");
+        if (profile == null) {
+            return null;
+        }
+        Object result = invokeZeroArg(PROFILE_ACCESSORS.get(profile.getClass()).name, profile);
         return result instanceof String ? (String) result : null;
     }
 
     private static Object getProfileProperties(Object profile) {
-        return invokeFirstZeroArg(profile, "getProperties", "properties");
+        if (profile == null) {
+            return null;
+        }
+        return invokeZeroArg(PROFILE_ACCESSORS.get(profile.getClass()).properties, profile);
     }
 
     private static String getPropertyName(Object property) {
-        Object result = invokeFirstZeroArg(property, "getName", "name");
+        if (property == null) {
+            return null;
+        }
+        Object result = invokeZeroArg(PROPERTY_ACCESSORS.get(property.getClass()).name, property);
         return result instanceof String ? (String) result : null;
     }
 
     private static String getPropertyValue(Object property) {
-        Object result = invokeFirstZeroArg(property, "getValue", "value");
+        if (property == null) {
+            return null;
+        }
+        Object result = invokeZeroArg(PROPERTY_ACCESSORS.get(property.getClass()).value, property);
         return result instanceof String ? (String) result : null;
     }
 
-    private static Object invokeFirstZeroArg(Object target, String primary, String fallback) {
-        if (target == null) {
-            return null;
-        }
-        Class<?> cls = target.getClass();
-        Method method = findZeroArgMethod(cls, primary);
-        if (method == null) {
-            method = findZeroArgMethod(cls, fallback);
-        }
-        if (method == null) {
+    private static Object invokeZeroArg(Method method, Object target) {
+        if (method == null || target == null) {
             return null;
         }
         try {
-            method.setAccessible(true);
             return method.invoke(target);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static Method findZeroArgMethod(Class<?> cls, String name) {
-        try {
-            return cls.getMethod(name);
-        } catch (NoSuchMethodException ignored) {
+    private static Method preferNonBridge(Method current, Method candidate) {
+        if (current == null || (current.isBridge() && !candidate.isBridge())) {
+            return candidate;
+        }
+        return current;
+    }
+
+    private static Method makeAccessible(Method method) {
+        if (method == null) {
             return null;
         }
+        try {
+            method.setAccessible(true);
+        } catch (RuntimeException ignored) {
+        }
+        return method;
     }
 
     private static Collection<?> getTexturesProperties(Object profile) {
@@ -272,8 +395,11 @@ public final class OfflineSkinHelper {
         if (properties == null) {
             return Collections.emptyList();
         }
+        Method getMethod = MULTIMAP_ACCESSORS.get(properties.getClass()).get;
+        if (getMethod == null) {
+            return Collections.emptyList();
+        }
         try {
-            Method getMethod = properties.getClass().getMethod("get", Object.class);
             Object result = getMethod.invoke(properties, "textures");
             if (result instanceof Collection<?>) {
                 return (Collection<?>) result;
@@ -384,44 +510,23 @@ public final class OfflineSkinHelper {
         return tccl != null ? tccl : OfflineSkinHelper.class.getClassLoader();
     }
 
-    private static Object createTexturesProperty(ClassLoader loader, String encodedPayload) throws Exception {
-        Class<?> propertyClass = Class.forName("com.mojang.authlib.properties.Property", true, loader);
-        try {
-            Constructor<?> twoArg = propertyClass.getConstructor(String.class, String.class);
-            return twoArg.newInstance("textures", encodedPayload);
-        } catch (NoSuchMethodException ignored) {
-            Constructor<?> threeArg = propertyClass.getConstructor(String.class, String.class, String.class);
-            return threeArg.newInstance("textures", encodedPayload, null);
+    private static LoaderCache getLoaderCache(Object anchor) {
+        if (anchor != null && anchor.getClass().getClassLoader() != null) {
+            return LOADER_CACHE_BY_CLASS.get(anchor.getClass());
         }
+        return getLoaderCacheByLoader(resolveClassLoader(null, null));
     }
 
-    private static Object createSkinTexture(ClassLoader loader, String url, String model) throws Exception {
-        Class<?> textureClass = Class.forName("com.mojang.authlib.minecraft.MinecraftProfileTexture", true, loader);
-        Map<String, String> metadata =
-                "slim".equalsIgnoreCase(model) ? Collections.singletonMap("model", "slim") : Collections.emptyMap();
-        Constructor<?> constructor = textureClass.getConstructor(String.class, Map.class);
-        return constructor.newInstance(url, metadata);
-    }
-
-    private static Object createModernProfileTextures(ClassLoader loader, String url, String model) throws Exception {
-        Class<?> texturesClass = Class.forName("com.mojang.authlib.minecraft.MinecraftProfileTextures", true, loader);
-        Class<?> textureClass = Class.forName("com.mojang.authlib.minecraft.MinecraftProfileTexture", true, loader);
-        Class<?> sigStateClass = Class.forName("com.mojang.authlib.SignatureState", true, loader);
-        Object signedState = getEnumConstant(sigStateClass, "SIGNED");
-        Object skinTexture = createSkinTexture(loader, url, model);
-        Constructor<?> constructor =
-                texturesClass.getConstructor(textureClass, textureClass, textureClass, sigStateClass);
-        return constructor.newInstance(skinTexture, null, null, signedState);
-    }
-
-    private static Map<Object, Object> createLegacyTexturesMap(ClassLoader loader, String url, String model)
-            throws Exception {
-        Class<?> typeClass = Class.forName("com.mojang.authlib.minecraft.MinecraftProfileTexture$Type", true, loader);
-        Object skinType = getEnumConstant(typeClass, "SKIN");
-        Object skinTexture = createSkinTexture(loader, url, model);
-        Map<Object, Object> map = new HashMap<Object, Object>();
-        map.put(skinType, skinTexture);
-        return map;
+    private static LoaderCache getLoaderCacheByLoader(ClassLoader loader) {
+        synchronized (LOADER_CACHES) {
+            WeakReference<LoaderCache> ref = LOADER_CACHES.get(loader);
+            LoaderCache cache = ref != null ? ref.get() : null;
+            if (cache == null) {
+                cache = new LoaderCache(loader);
+                LOADER_CACHES.put(loader, new WeakReference<LoaderCache>(cache));
+            }
+            return cache;
+        }
     }
 
     private static Object getEnumConstant(Class<?> enumClass, String name) {
@@ -437,79 +542,393 @@ public final class OfflineSkinHelper {
         return null;
     }
 
-    private static Object createGameProfileWithProperty(ClassLoader loader, UUID uuid, String name, Object property)
-            throws Exception {
-        Class<?> gameProfileClass = Class.forName("com.mojang.authlib.GameProfile", true, loader);
-        Class<?> propertyMapClass = Class.forName("com.mojang.authlib.properties.PropertyMap", true, loader);
+    private static Class<?> loadClassOrNull(ClassLoader loader, String className) {
+        if (loader == null) {
+            return null;
+        }
+        try {
+            return Class.forName(className, true, loader);
+        } catch (ClassNotFoundException ignored) {
+            return null;
+        }
+    }
 
-        Constructor<?> threeArg = findConstructor(gameProfileClass, UUID.class, String.class, propertyMapClass);
-        if (threeArg != null) {
-            Object propertyMap = createPropertyMapWithProperty(loader, propertyMapClass, property);
-            if (propertyMap != null) {
-                return threeArg.newInstance(uuid, name, propertyMap);
+    private static Constructor<?> findPublicConstructor(Class<?> cls, Class<?>... params) {
+        if (cls == null) {
+            return null;
+        }
+        for (Constructor<?> ctor : cls.getConstructors()) {
+            if (Arrays.equals(ctor.getParameterTypes(), params)) {
+                return ctor;
             }
         }
-
-        Constructor<?> twoArg = findConstructor(gameProfileClass, UUID.class, String.class);
-        if (twoArg != null) {
-            Object gameProfile = twoArg.newInstance(uuid, name);
-            Object properties = getProfileProperties(gameProfile);
-            if (properties != null) {
-                Method putMethod = findPutMethod(properties.getClass());
-                if (putMethod != null) {
-                    putMethod.invoke(properties, "textures", property);
-                }
-            }
-            return gameProfile;
-        }
-
         return null;
     }
 
-    private static Object createPropertyMapWithProperty(
-            ClassLoader loader, Class<?> propertyMapClass, Object property) {
-        try {
-            Class<?> linkedMultimapClass = Class.forName("com.google.common.collect.LinkedHashMultimap", true, loader);
-            Class<?> multimapClass = Class.forName("com.google.common.collect.Multimap", true, loader);
-            Method createMethod = linkedMultimapClass.getMethod("create");
-            Object multimap = createMethod.invoke(null);
-            Method putMethod = findPutMethod(multimap.getClass());
-            if (putMethod != null) {
-                putMethod.invoke(multimap, "textures", property);
-            }
-            Constructor<?> mapFromMultimap = findConstructor(propertyMapClass, multimapClass);
-            if (mapFromMultimap != null) {
-                return mapFromMultimap.newInstance(multimap);
-            }
-        } catch (Throwable ignored) {
+    private static final class ConfigSnapshot {
+        final String rawUuid;
+        final String rawName;
+        final String rawUrl;
+        final String rawModel;
+        final UUID uuid;
+        final String name;
+        final String url;
+        final String model;
+
+        ConfigSnapshot(String rawUuid, String rawName, String rawUrl, String rawModel) {
+            this.rawUuid = rawUuid;
+            this.rawName = rawName;
+            this.rawUrl = rawUrl;
+            this.rawModel = rawModel;
+            this.uuid = parseUuid(rawUuid);
+            this.name = rawName == null ? "" : rawName.trim();
+            this.url = parseUrl(rawUrl);
+            this.model = normalizeModel(rawModel);
         }
 
-        try {
-            Constructor<?> noArg = propertyMapClass.getConstructor();
-            Object propertyMap = noArg.newInstance();
-            Method putMethod = findPutMethod(propertyMap.getClass());
-            if (putMethod != null) {
-                putMethod.invoke(propertyMap, "textures", property);
-            }
-            return propertyMap;
-        } catch (Throwable ignored) {
-            return null;
+        boolean matches(String rawUuid, String rawName, String rawUrl, String rawModel) {
+            return Objects.equals(this.rawUuid, rawUuid)
+                    && Objects.equals(this.rawName, rawName)
+                    && Objects.equals(this.rawUrl, rawUrl)
+                    && Objects.equals(this.rawModel, rawModel);
         }
     }
 
-    private static Constructor<?> findConstructor(Class<?> cls, Class<?>... params) {
-        try {
-            return cls.getConstructor(params);
-        } catch (NoSuchMethodException ignored) {
-            return null;
+    private static final class ProfileAccessors {
+        final Method id;
+        final Method name;
+        final Method properties;
+
+        ProfileAccessors(Method id, Method name, Method properties) {
+            this.id = makeAccessible(id);
+            this.name = makeAccessible(name);
+            this.properties = makeAccessible(properties);
         }
     }
 
-    private static Method findPutMethod(Class<?> cls) {
-        try {
-            return cls.getMethod("put", Object.class, Object.class);
-        } catch (NoSuchMethodException ignored) {
+    private static final class PropertyAccessors {
+        final Method name;
+        final Method value;
+
+        PropertyAccessors(Method name, Method value) {
+            this.name = makeAccessible(name);
+            this.value = makeAccessible(value);
+        }
+    }
+
+    private static final class MultimapAccessors {
+        final Method get;
+        final Method put;
+
+        MultimapAccessors(Method get, Method put) {
+            this.get = makeAccessible(get);
+            this.put = makeAccessible(put);
+        }
+    }
+
+    private static final class LoaderCache {
+        private final WeakReference<ClassLoader> loaderRef;
+        private final Object initLock = new Object();
+        private final ConcurrentHashMap<String, Object> skinTextureCache = new ConcurrentHashMap<String, Object>();
+        private final ConcurrentHashMap<String, Object> modernTexturesCache = new ConcurrentHashMap<String, Object>();
+
+        private volatile boolean propertyInitDone;
+        private Constructor<?> propertyTwoArgCtor;
+        private Constructor<?> propertyThreeArgCtor;
+
+        private volatile boolean textureInitDone;
+        private Class<?> textureClass;
+        private Constructor<?> textureCtor;
+
+        private volatile boolean skinTypeInitDone;
+        private Object skinType;
+
+        private volatile boolean modernTexturesInitDone;
+        private Constructor<?> modernTexturesCtor;
+        private Object signedState;
+
+        private volatile boolean propertyMapInitDone;
+        private Class<?> propertyMapClass;
+        private Constructor<?> propertyMapNoArgCtor;
+        private Constructor<?> propertyMapFromMultimapCtor;
+        private Method linkedMultimapCreate;
+
+        private volatile boolean gameProfileInitDone;
+        private Class<?> gameProfileClass;
+        private Constructor<?> gameProfileTwoArgCtor;
+        private Constructor<?> gameProfileThreeArgCtor;
+
+        private volatile boolean profileResultInitDone;
+        private Constructor<?> profileResultCtor;
+
+        LoaderCache(ClassLoader loader) {
+            this.loaderRef = new WeakReference<ClassLoader>(loader);
+        }
+
+        Object createTexturesProperty(String encodedPayload) throws Exception {
+            ensurePropertyInit();
+            if (propertyTwoArgCtor != null) {
+                return propertyTwoArgCtor.newInstance("textures", encodedPayload);
+            }
+            if (propertyThreeArgCtor != null) {
+                return propertyThreeArgCtor.newInstance("textures", encodedPayload, null);
+            }
             return null;
+        }
+
+        Object getOrCreateModernProfileTextures(String url, String model) throws Exception {
+            String normalizedModel = normalizeModel(model);
+            String key = url + "|" + normalizedModel;
+            Object cached = modernTexturesCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            ensureModernTexturesInit();
+            if (modernTexturesCtor == null || signedState == null) {
+                return null;
+            }
+            Object skinTexture = getOrCreateSkinTexture(url, normalizedModel);
+            if (skinTexture == null) {
+                return null;
+            }
+            Object created = modernTexturesCtor.newInstance(skinTexture, null, null, signedState);
+            Object existing = modernTexturesCache.putIfAbsent(key, created);
+            return existing != null ? existing : created;
+        }
+
+        Map<Object, Object> createLegacyTexturesMap(String url, String model) throws Exception {
+            Object type = getSkinType();
+            Object skinTexture = getOrCreateSkinTexture(url, model);
+            if (type == null || skinTexture == null) {
+                return null;
+            }
+            Map<Object, Object> map = new HashMap<Object, Object>();
+            map.put(type, skinTexture);
+            return map;
+        }
+
+        Object createGameProfileWithProperty(UUID uuid, String name, Object property) throws Exception {
+            ensureGameProfileInit();
+            if (gameProfileThreeArgCtor != null) {
+                Object propertyMap = createPropertyMapWithProperty(property);
+                if (propertyMap != null) {
+                    return gameProfileThreeArgCtor.newInstance(uuid, name, propertyMap);
+                }
+            }
+            if (gameProfileTwoArgCtor != null) {
+                Object gameProfile = gameProfileTwoArgCtor.newInstance(uuid, name);
+                Object properties = getProfileProperties(gameProfile);
+                if (properties != null) {
+                    Method putMethod = MULTIMAP_ACCESSORS.get(properties.getClass()).put;
+                    if (putMethod != null) {
+                        putMethod.invoke(properties, "textures", property);
+                    }
+                }
+                return gameProfile;
+            }
+            return null;
+        }
+
+        Object createProfileResult(Object gameProfile) throws Exception {
+            ensureProfileResultInit();
+            if (profileResultCtor == null) {
+                return null;
+            }
+            return profileResultCtor.newInstance(gameProfile, Collections.emptySet());
+        }
+
+        private Object getOrCreateSkinTexture(String url, String model) throws Exception {
+            String normalizedModel = normalizeModel(model);
+            String key = url + "|" + normalizedModel;
+            Object cached = skinTextureCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            ensureTextureInit();
+            if (textureCtor == null) {
+                return null;
+            }
+            Map<String, String> metadata =
+                    "slim".equals(normalizedModel) ? SLIM_METADATA : Collections.<String, String>emptyMap();
+            Object created = textureCtor.newInstance(url, metadata);
+            Object existing = skinTextureCache.putIfAbsent(key, created);
+            return existing != null ? existing : created;
+        }
+
+        private Object createPropertyMapWithProperty(Object property) {
+            ensurePropertyMapInit();
+            if (linkedMultimapCreate != null && propertyMapFromMultimapCtor != null) {
+                try {
+                    Object multimap = linkedMultimapCreate.invoke(null);
+                    if (multimap != null) {
+                        Method putMethod = MULTIMAP_ACCESSORS.get(multimap.getClass()).put;
+                        if (putMethod != null) {
+                            putMethod.invoke(multimap, "textures", property);
+                        }
+                        return propertyMapFromMultimapCtor.newInstance(multimap);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (propertyMapNoArgCtor != null) {
+                try {
+                    Object propertyMap = propertyMapNoArgCtor.newInstance();
+                    Method putMethod = MULTIMAP_ACCESSORS.get(propertyMap.getClass()).put;
+                    if (putMethod != null) {
+                        putMethod.invoke(propertyMap, "textures", property);
+                    }
+                    return propertyMap;
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+            return null;
+        }
+
+        private Object getSkinType() {
+            if (!skinTypeInitDone) {
+                synchronized (initLock) {
+                    if (!skinTypeInitDone) {
+                        Class<?> typeClass = loadClassOrNull(
+                                loaderRef.get(), "com.mojang.authlib.minecraft.MinecraftProfileTexture$Type");
+                        if (typeClass != null) {
+                            skinType = getEnumConstant(typeClass, "SKIN");
+                        }
+                        skinTypeInitDone = true;
+                    }
+                }
+            }
+            return skinType;
+        }
+
+        private void ensurePropertyInit() {
+            if (propertyInitDone) {
+                return;
+            }
+            synchronized (initLock) {
+                if (propertyInitDone) {
+                    return;
+                }
+                Class<?> propertyClass = loadClassOrNull(loaderRef.get(), "com.mojang.authlib.properties.Property");
+                propertyTwoArgCtor = findPublicConstructor(propertyClass, String.class, String.class);
+                propertyThreeArgCtor = findPublicConstructor(propertyClass, String.class, String.class, String.class);
+                propertyInitDone = true;
+            }
+        }
+
+        private void ensureTextureInit() {
+            if (textureInitDone) {
+                return;
+            }
+            synchronized (initLock) {
+                ensureTextureInitLocked();
+            }
+        }
+
+        private void ensureTextureInitLocked() {
+            if (textureInitDone) {
+                return;
+            }
+            textureClass = loadClassOrNull(loaderRef.get(), "com.mojang.authlib.minecraft.MinecraftProfileTexture");
+            textureCtor = findPublicConstructor(textureClass, String.class, Map.class);
+            textureInitDone = true;
+        }
+
+        private void ensureModernTexturesInit() {
+            if (modernTexturesInitDone) {
+                return;
+            }
+            synchronized (initLock) {
+                if (modernTexturesInitDone) {
+                    return;
+                }
+                Class<?> texturesClass =
+                        loadClassOrNull(loaderRef.get(), "com.mojang.authlib.minecraft.MinecraftProfileTextures");
+                ensureTextureInitLocked();
+                Class<?> sigStateClass = loadClassOrNull(loaderRef.get(), "com.mojang.authlib.SignatureState");
+                if (texturesClass != null && textureClass != null && sigStateClass != null) {
+                    signedState = getEnumConstant(sigStateClass, "SIGNED");
+                    modernTexturesCtor = findPublicConstructor(
+                            texturesClass, textureClass, textureClass, textureClass, sigStateClass);
+                }
+                modernTexturesInitDone = true;
+            }
+        }
+
+        private void ensurePropertyMapInit() {
+            if (propertyMapInitDone) {
+                return;
+            }
+            synchronized (initLock) {
+                ensurePropertyMapInitLocked();
+            }
+        }
+
+        private void ensurePropertyMapInitLocked() {
+            if (propertyMapInitDone) {
+                return;
+            }
+            propertyMapClass = loadClassOrNull(loaderRef.get(), "com.mojang.authlib.properties.PropertyMap");
+            if (propertyMapClass != null) {
+                propertyMapNoArgCtor = findPublicConstructor(propertyMapClass);
+                Class<?> linkedMultimapClass =
+                        loadClassOrNull(loaderRef.get(), "com.google.common.collect.LinkedHashMultimap");
+                Class<?> multimapClass = loadClassOrNull(loaderRef.get(), "com.google.common.collect.Multimap");
+                if (linkedMultimapClass != null && multimapClass != null) {
+                    for (Method method : linkedMultimapClass.getMethods()) {
+                        if (Modifier.isStatic(method.getModifiers())
+                                && method.getParameterCount() == 0
+                                && "create".equals(method.getName())) {
+                            linkedMultimapCreate = makeAccessible(preferNonBridge(linkedMultimapCreate, method));
+                        }
+                    }
+                    propertyMapFromMultimapCtor = findPublicConstructor(propertyMapClass, multimapClass);
+                }
+            }
+            propertyMapInitDone = true;
+        }
+
+        private void ensureGameProfileInit() {
+            if (gameProfileInitDone) {
+                return;
+            }
+            synchronized (initLock) {
+                ensureGameProfileInitLocked();
+            }
+        }
+
+        private void ensureGameProfileInitLocked() {
+            if (gameProfileInitDone) {
+                return;
+            }
+            gameProfileClass = loadClassOrNull(loaderRef.get(), "com.mojang.authlib.GameProfile");
+            ensurePropertyMapInitLocked();
+            if (gameProfileClass != null) {
+                if (propertyMapClass != null) {
+                    gameProfileThreeArgCtor =
+                            findPublicConstructor(gameProfileClass, UUID.class, String.class, propertyMapClass);
+                }
+                gameProfileTwoArgCtor = findPublicConstructor(gameProfileClass, UUID.class, String.class);
+            }
+            gameProfileInitDone = true;
+        }
+
+        private void ensureProfileResultInit() {
+            if (profileResultInitDone) {
+                return;
+            }
+            synchronized (initLock) {
+                if (profileResultInitDone) {
+                    return;
+                }
+                ensureGameProfileInitLocked();
+                Class<?> profileResultClass =
+                        loadClassOrNull(loaderRef.get(), "com.mojang.authlib.yggdrasil.ProfileResult");
+                if (profileResultClass != null && gameProfileClass != null) {
+                    profileResultCtor = findPublicConstructor(profileResultClass, gameProfileClass, Set.class);
+                }
+                profileResultInitDone = true;
+            }
         }
     }
 }

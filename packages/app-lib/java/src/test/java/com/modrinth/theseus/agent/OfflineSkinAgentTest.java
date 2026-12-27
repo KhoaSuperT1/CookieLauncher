@@ -3,7 +3,9 @@ package com.modrinth.theseus.agent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.modrinth.theseus.agent.transformers.AuthlibOfflineSkinTransformer;
@@ -204,6 +206,46 @@ public class OfflineSkinAgentTest {
             assertNull(sessionClass.getMethod("unpackTextures", propertyClass).invoke(session, srProp));
             assertNull(sessionClass.getMethod("getTextures", profileClass).invoke(session, srProfile));
         }
+    }
+
+    @Test
+    void cachesModernTexturesAndRefreshesOnPropertyChange() throws Exception {
+        AuthlibFixtureLoader loader = new AuthlibFixtureLoader(true);
+        Class<?> sessionClass = loader.loadClass("com.mojang.authlib.yggdrasil.YggdrasilMinecraftSessionService");
+        Class<?> profileClass = loader.loadClass("com.mojang.authlib.GameProfile");
+        Class<?> propertyMapClass = loader.loadClass("com.mojang.authlib.properties.PropertyMap");
+        Class<?> texturesClass = loader.loadClass("com.mojang.authlib.minecraft.MinecraftProfileTextures");
+        Class<?> textureClass = loader.loadClass("com.mojang.authlib.minecraft.MinecraftProfileTexture");
+
+        Object session = sessionClass.getConstructor().newInstance();
+        Object profile = profileClass
+                .getConstructor(UUID.class, String.class, propertyMapClass)
+                .newInstance(
+                        TARGET_UUID,
+                        TARGET_NAME,
+                        propertyMapClass.getConstructor().newInstance());
+
+        Object first = sessionClass.getMethod("getTextures", profileClass).invoke(session, profile);
+        Object second = sessionClass.getMethod("getTextures", profileClass).invoke(session, profile);
+        assertNotNull(first);
+        assertSame(first, second);
+        Object firstSkin = texturesClass.getMethod("skin").invoke(first);
+        assertEquals(SKIN_URL, textureClass.getMethod("getUrl").invoke(firstSkin));
+        assertEquals("slim", textureClass.getMethod("getMetadata", String.class).invoke(firstSkin, "model"));
+
+        String updatedUrl = "http://127.0.0.1:54321/textures/updated.png";
+        System.setProperty(OfflineSkinHelper.PROP_URL, updatedUrl);
+        System.setProperty(OfflineSkinHelper.PROP_MODEL, "default");
+
+        Object third = sessionClass.getMethod("getTextures", profileClass).invoke(session, profile);
+        assertNotNull(third);
+        assertNotSame(first, third);
+        Object thirdSkin = texturesClass.getMethod("skin").invoke(third);
+        assertEquals(updatedUrl, textureClass.getMethod("getUrl").invoke(thirdSkin));
+        assertNull(textureClass.getMethod("getMetadata", String.class).invoke(thirdSkin, "model"));
+
+        Object fourth = sessionClass.getMethod("getTextures", profileClass).invoke(session, profile);
+        assertSame(third, fourth);
     }
 
     private static Object buildLegacyProfileWithProp(Class<?> profileClass, Object prop) throws Exception {

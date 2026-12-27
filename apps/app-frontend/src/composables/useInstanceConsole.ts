@@ -20,11 +20,23 @@ interface InstanceConsoleEntry {
 	logList: LogEntry[] | null
 }
 
+const MAX_CACHED_INSTANCE_CONSOLES = 4
 const instances = new Map<string, InstanceConsoleEntry>()
+
+function clearEntry(entry: InstanceConsoleEntry): void {
+	entry.liveConsole.clear()
+	entry.historicalConsole.clear()
+	entry.historicalCache.clear()
+	entry.logList = null
+}
 
 function getOrCreate(instanceId: string): InstanceConsoleEntry {
 	let entry = instances.get(instanceId)
-	if (entry) return entry
+	if (entry) {
+		instances.delete(instanceId)
+		instances.set(instanceId, entry)
+		return entry
+	}
 
 	entry = {
 		liveConsole: createConsoleState(),
@@ -73,6 +85,33 @@ function invalidate(instanceId: string): void {
 	entry.logList = null
 }
 
+function releaseHistorical(instanceId: string): void {
+	const entry = instances.get(instanceId)
+	if (entry) {
+		entry.historicalConsole.clear()
+		entry.historicalCache.clear()
+		entry.logList = null
+	}
+
+	if (instances.size <= MAX_CACHED_INSTANCE_CONSOLES) return
+
+	for (const [id, candidate] of Array.from(instances.entries())) {
+		if (instances.size <= MAX_CACHED_INSTANCE_CONSOLES) break
+		if (id === instanceId) continue
+		if (candidate.liveConsole.output.value.length === 0) {
+			clearEntry(candidate)
+			instances.delete(id)
+		}
+	}
+
+	for (const [id, candidate] of Array.from(instances.entries())) {
+		if (instances.size <= MAX_CACHED_INSTANCE_CONSOLES) break
+		if (id === instanceId) continue
+		clearEntry(candidate)
+		instances.delete(id)
+	}
+}
+
 async function clearLive(instanceId: string): Promise<void> {
 	const entry = getOrCreate(instanceId)
 	entry.liveConsole.clear()
@@ -93,6 +132,7 @@ export function useInstanceConsole(instanceId: string) {
 		getHistoricalLogs: () => getHistoricalLogs(instanceId),
 		getHistoricalContent: (filename: string) => getHistoricalContent(instanceId, filename),
 		invalidate: () => invalidate(instanceId),
+		releaseHistorical: () => releaseHistorical(instanceId),
 		clearLive: () => clearLive(instanceId),
 		destroy: () => destroy(instanceId),
 	}

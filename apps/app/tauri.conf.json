@@ -86,7 +86,8 @@
 				"minWidth": 1100,
 				"visible": false,
 				"zoomHotkeysEnabled": false,
-				"decorations": false
+				"decorations": false,
+				"additionalBrowserArgs": "--renderer-process-limit=1 --process-per-site --disable-features=SpareRendererForSitePerProcess,BackForwardCache,Translate,msWebOOUI,msPdfOOUI,MediaRouter,OptimizationHints --disk-cache-size=33554432 --media-cache-size=16777216"
 			}
 		],
 		"security": {

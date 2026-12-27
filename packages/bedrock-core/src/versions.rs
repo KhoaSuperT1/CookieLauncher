@@ -10,6 +10,7 @@ use crate::paths::{
 };
 use crate::wu_soap::validate_update_id;
 use chrono::Utc;
+use futures_util::StreamExt;
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use sqlx::sqlite::SqliteRow;
@@ -587,6 +588,19 @@ pub(crate) async fn fetch_gdk_urls(pool: &SqlitePool, uuid: &str) -> Result<Vec<
     Ok(urls)
 }
 
+#[cfg(windows)]
+static STORE_GDK_SYNC_EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+#[cfg(windows)]
+static LAST_STORE_GDK_SYNC_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+const STORE_GDK_SYNC_TTL_MS: u64 = 5_000;
+
+pub(crate) fn invalidate_store_gdk_sync_cache() {
+    #[cfg(windows)]
+    LAST_STORE_GDK_SYNC_MS.store(0, std::sync::atomic::Ordering::Release);
+}
+
 pub async fn sync_installed_store_gdk_into_db(
     pool: &SqlitePool,
     paths: &BedrockPaths,
@@ -604,6 +618,14 @@ pub async fn sync_installed_store_gdk_into_db(
             parse_gdk_package_identity_from_full_name, stable_gdk_uuid_for_channel,
         };
         use crate::system::{MINECRAFT_PREVIEW_PFN, MINECRAFT_RELEASE_PFN};
+
+        let epoch = *STORE_GDK_SYNC_EPOCH.get_or_init(std::time::Instant::now);
+        let now_ms = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let stamp = now_ms.saturating_add(1);
+        let last = LAST_STORE_GDK_SYNC_MS.load(std::sync::atomic::Ordering::Acquire);
+        if last != 0 && stamp.saturating_sub(last) < STORE_GDK_SYNC_TTL_MS {
+            return Ok(());
+        }
 
         let mut discovered_packages = Vec::new();
         for (channel, family_name) in [
@@ -770,6 +792,7 @@ pub async fn sync_installed_store_gdk_into_db(
         }
 
         tx.commit().await?;
+        LAST_STORE_GDK_SYNC_MS.store(stamp, std::sync::atomic::Ordering::Release);
         Ok(())
     }
 }
@@ -869,8 +892,30 @@ pub async fn list_versions(
         .filter(|value| !value.is_empty())
         .map(str::to_ascii_lowercase);
 
-    let rows = match needle {
-        Some(ref q) => {
+    let rows = match (needle, installed_filter) {
+        (Some(ref q), true) => {
+            let escaped = q
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let pattern = format!("%{escaped}%");
+            sqlx::query(
+                "SELECT uuid, version_name, update_id, revision_number, channel, package_format,
+                        status, install_dir, package_size_bytes, installed_at, updated_at,
+                        package_full_name, architecture
+                 FROM bedrock_versions
+                 WHERE status = 'installed'
+                   AND (LOWER(version_name) LIKE ? ESCAPE '\\'
+                    OR LOWER(uuid) LIKE ? ESCAPE '\\'
+                    OR LOWER(COALESCE(package_full_name, '')) LIKE ? ESCAPE '\\')",
+            )
+            .bind(&pattern)
+            .bind(&pattern)
+            .bind(&pattern)
+            .fetch_all(pool)
+            .await?
+        }
+        (Some(ref q), false) => {
             let escaped = q
                 .replace('\\', "\\\\")
                 .replace('%', "\\%")
@@ -891,7 +936,18 @@ pub async fn list_versions(
             .fetch_all(pool)
             .await?
         }
-        None => {
+        (None, true) => {
+            sqlx::query(
+                "SELECT uuid, version_name, update_id, revision_number, channel, package_format,
+                        status, install_dir, package_size_bytes, installed_at, updated_at,
+                        package_full_name, architecture
+                 FROM bedrock_versions
+                 WHERE status = 'installed'",
+            )
+            .fetch_all(pool)
+            .await?
+        }
+        (None, false) => {
             sqlx::query(
                 "SELECT uuid, version_name, update_id, revision_number, channel, package_format,
                         status, install_dir, package_size_bytes, installed_at, updated_at,
@@ -905,11 +961,7 @@ pub async fn list_versions(
 
     let mut versions = Vec::with_capacity(rows.len());
     for row in rows {
-        let version = row_to_version(row)?;
-        if installed_filter && version.status != BedrockVersionStatus::Installed {
-            continue;
-        }
-        versions.push(version);
+        versions.push(row_to_version(row)?);
     }
 
     sort_versions(&mut versions);
@@ -981,10 +1033,7 @@ fn has_valid_installed_manifest(install_dir_str: &str) -> bool {
     if is_reparse_point_or_symlink(&dir_meta) || !dir_meta.is_dir() {
         return false;
     }
-    let manifest_path = dir.join("AppxManifest.xml");
-    let long_manifest = to_windows_long_path(&manifest_path);
-    std::fs::symlink_metadata(&long_manifest)
-        .is_ok_and(|meta| !is_reparse_point_or_symlink(&meta) && meta.is_file())
+    has_package_manifest_marker(dir)
 }
 
 fn has_package_manifest_marker(dir: &Path) -> bool {
@@ -1005,7 +1054,7 @@ pub async fn resolve_concrete_version(pool: &SqlitePool, uuid: &str) -> Result<B
         _ => return Ok(version),
     };
 
-    let rows = sqlx::query(
+    let mut rows = sqlx::query(
         "SELECT uuid, version_name, update_id, revision_number, channel, package_format,
                 status, install_dir, package_size_bytes, installed_at, updated_at,
                 package_full_name, architecture
@@ -1016,16 +1065,14 @@ pub async fn resolve_concrete_version(pool: &SqlitePool, uuid: &str) -> Result<B
     .bind(LATEST_RELEASE_UUID)
     .bind(LATEST_PREVIEW_UUID)
     .bind(LATEST_BETA_UUID)
-    .fetch_all(pool)
-    .await?;
+    .fetch(pool);
 
-    let mut concrete: Vec<BedrockVersion> = rows
-        .into_iter()
-        .map(row_to_version)
-        .collect::<Result<_>>()?;
-    sort_versions(&mut concrete);
+    let mut best: Option<(VersionSortKey, BedrockVersion)> = None;
+    while let Some(row_result) = rows.next().await {
+        update_best_version(&mut best, row_to_version(row_result?)?);
+    }
 
-    concrete.into_iter().next().ok_or_else(|| {
+    best.map(|(_, version)| version).ok_or_else(|| {
         BedrockError::NetworkError(format!(
             "Version catalog has no {} builds. Refresh the version catalog before using Latest {}.",
             target_channel.label(),
@@ -1065,7 +1112,7 @@ pub async fn remove_version_files(
         )));
     }
 
-    if crate::system::is_bedrock_running() {
+    if crate::system::is_bedrock_running_async().await {
         return Err(BedrockError::GameAlreadyRunning(
             "Close Minecraft Bedrock Edition before removing version files".to_string(),
         ));
@@ -1123,6 +1170,7 @@ pub async fn remove_version_files(
         .bind(trimmed)
         .execute(pool)
         .await?;
+        invalidate_store_gdk_sync_cache();
         return Ok(());
     }
 
@@ -1287,6 +1335,7 @@ pub async fn remove_version_files(
     if !settings.keep_downloaded_packages {
         remove_cached_package(paths, trimmed).await;
     }
+    invalidate_store_gdk_sync_cache();
     Ok(())
 }
 
@@ -1372,17 +1421,43 @@ fn channel_rank(channel: BedrockChannel) -> u8 {
     }
 }
 
+type VersionSortKey = (u8, Reverse<Vec<u32>>, Reverse<String>, u8, bool, String);
+
+fn version_sort_key(version: &BedrockVersion) -> VersionSortKey {
+    (
+        synthetic_rank(&version.uuid),
+        Reverse(parse_version_sort_key(&version.version_name)),
+        Reverse(version.version_name.clone()),
+        channel_rank(version.channel),
+        version.package_format != BedrockPackageFormat::GdkMsixvc,
+        version.uuid.clone(),
+    )
+}
+
+fn update_best_version(
+    best: &mut Option<(VersionSortKey, BedrockVersion)>,
+    candidate: BedrockVersion,
+) {
+    let key = version_sort_key(&candidate);
+    if best.as_ref().is_none_or(|(best_key, _)| key < *best_key) {
+        *best = Some((key, candidate));
+    }
+}
+
+#[cfg(test)]
+fn select_best_version<I>(versions: I) -> Option<BedrockVersion>
+where
+    I: IntoIterator<Item = BedrockVersion>,
+{
+    let mut best: Option<(VersionSortKey, BedrockVersion)> = None;
+    for version in versions {
+        update_best_version(&mut best, version);
+    }
+    best.map(|(_, version)| version)
+}
+
 fn sort_versions(versions: &mut [BedrockVersion]) {
-    versions.sort_by_cached_key(|version| {
-        (
-            synthetic_rank(&version.uuid),
-            Reverse(parse_version_sort_key(&version.version_name)),
-            Reverse(version.version_name.clone()),
-            channel_rank(version.channel),
-            version.package_format != BedrockPackageFormat::GdkMsixvc,
-            version.uuid.clone(),
-        )
-    });
+    versions.sort_by_cached_key(version_sort_key);
 }
 
 fn row_to_version(row: SqliteRow) -> Result<BedrockVersion> {
@@ -1460,5 +1535,116 @@ fn map_version_io_error(path: &Path, err: std::io::Error) -> BedrockError {
             "Failed to access version path '{}': {err}",
             path.display()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn has_valid_installed_manifest_accepts_microsoft_game_config_only()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let gdk_dir = tmp.path().join("gdk-pkg");
+        std::fs::create_dir_all(&gdk_dir)?;
+        assert!(!has_valid_installed_manifest(
+            gdk_dir.to_string_lossy().as_ref()
+        ));
+        std::fs::write(gdk_dir.join("MicrosoftGame.config"), b"<Game/>")?;
+        assert!(has_valid_installed_manifest(
+            gdk_dir.to_string_lossy().as_ref()
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn list_versions_installed_only_filters_in_sql()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let state = crate::BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let installed_uuid = "aaaaaaaa-1111-2222-3333-444444444444";
+        let remote_uuid = "bbbbbbbb-1111-2222-3333-444444444444";
+        upsert_version_entries(
+            state.db.pool(),
+            &[
+                ParsedVersionEntry {
+                    uuid: installed_uuid.to_string(),
+                    version_name: "1.21.50.1".to_string(),
+                    update_id: installed_uuid.to_string(),
+                    revision_number: 1,
+                    channel: BedrockChannel::Release,
+                    package_format: BedrockPackageFormat::UwpAppx,
+                },
+                ParsedVersionEntry {
+                    uuid: remote_uuid.to_string(),
+                    version_name: "1.21.51.1".to_string(),
+                    update_id: remote_uuid.to_string(),
+                    revision_number: 1,
+                    channel: BedrockChannel::Release,
+                    package_format: BedrockPackageFormat::UwpAppx,
+                },
+            ],
+        )
+        .await?;
+        sqlx::query("UPDATE bedrock_versions SET status = 'installed' WHERE uuid = ?")
+            .bind(installed_uuid)
+            .execute(state.db.pool())
+            .await?;
+
+        let installed = list_versions(state.db.pool(), None, Some(true)).await?;
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].uuid, installed_uuid);
+
+        let matching = list_versions(
+            state.db.pool(),
+            Some("1.21.50".to_string()),
+            Some(true),
+        )
+        .await?;
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].uuid, installed_uuid);
+
+        let non_matching = list_versions(
+            state.db.pool(),
+            Some("1.21.51".to_string()),
+            Some(true),
+        )
+        .await?;
+        assert!(non_matching.is_empty());
+
+        state.db.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn select_best_version_matches_sort_versions() {
+        let make = |uuid: &str, name: &str, format: BedrockPackageFormat| BedrockVersion {
+            uuid: uuid.to_string(),
+            version_name: name.to_string(),
+            update_id: uuid.to_string(),
+            revision_number: 1,
+            channel: BedrockChannel::Release,
+            package_format: format,
+            status: BedrockVersionStatus::Remote,
+            install_dir: None,
+            package_size_bytes: None,
+            installed_at: None,
+            updated_at: String::new(),
+            package_full_name: None,
+            architecture: "x64".to_string(),
+        };
+        let versions = vec![
+            make("u1", "1.21.50.1", BedrockPackageFormat::UwpAppx),
+            make("u2", "1.21.120.4", BedrockPackageFormat::UwpAppx),
+            make("u3", "1.21.120.4", BedrockPackageFormat::GdkMsixvc),
+            make("u4", "1.21.90.2", BedrockPackageFormat::UwpAppx),
+            make("u5", "1.21.120.4", BedrockPackageFormat::GdkMsixvc),
+        ];
+        let mut sorted = versions.clone();
+        sort_versions(&mut sorted);
+        assert_eq!(select_best_version(versions), sorted.into_iter().next());
+        assert_eq!(select_best_version(Vec::new()), None);
     }
 }

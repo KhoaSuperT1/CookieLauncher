@@ -2,7 +2,7 @@
 	<div
 		ref="skinPreviewContainer"
 		class="relative w-full h-full overflow-visible cursor-grab"
-		@click="onCanvasClick"
+		@click="handleCanvasClick"
 	>
 		<div
 			data-skin-preview-debug="controls"
@@ -47,10 +47,10 @@
 			ref="previewCanvas"
 			class="block size-full touch-none transition-opacity duration-500"
 			:class="{ 'opacity-0': !isPreviewVisible, 'opacity-100': isPreviewVisible }"
-			@pointerdown="onPointerDown"
-			@pointermove="onPointerMove"
-			@pointerup="onPointerUp"
-			@pointerleave="onPointerUp"
+			@pointerdown="handlePointerDown"
+			@pointermove="handlePointerMove"
+			@pointerup="handlePointerUp"
+			@pointerleave="handlePointerUp"
 		/>
 
 		<div v-if="showLoading" class="absolute inset-0 flex items-center justify-center">
@@ -215,6 +215,7 @@ const {
 	initializeAnimations,
 	playAnimation,
 	playClickInteraction,
+	setPaused,
 	stopAnimations,
 	updateAnimations,
 } = useSkinPreviewAnimation(toRef(props, 'animationConfig'))
@@ -342,7 +343,7 @@ const animatedModelGroupScale = computed<SkinPreviewTuple>(() => {
 	return [x * clickImpulseScaleX.value, y * clickImpulseScaleY.value, z]
 })
 
-useSkinPreviewRenderer({
+const { markInteractive } = useSkinPreviewRenderer({
 	canvasElement: computed(() => previewCanvas.value),
 	scene,
 	cameraConfig,
@@ -353,7 +354,40 @@ useSkinPreviewRenderer({
 	spotlightPosition,
 	spotlightScale,
 	onBeforeRender: updateAnimations,
+	onPauseStateChange: setPaused,
 })
+
+let isPointerActive = false
+
+function handlePointerDown(event: PointerEvent) {
+	markInteractive()
+	onPointerDown(event)
+	isPointerActive = true
+}
+
+function handlePointerMove(event: PointerEvent) {
+	if (isPointerActive) {
+		markInteractive()
+	}
+	onPointerMove(event)
+}
+
+function handlePointerUp(event: PointerEvent) {
+	isPointerActive = false
+	onPointerUp(event)
+}
+
+function handleCanvasClick() {
+	markInteractive()
+	onCanvasClick()
+}
+
+watch(
+	() => [props.textureSrc, props.capeSrc, props.earsTextureSrc, props.variant],
+	() => {
+		markInteractive()
+	},
+)
 
 defineExpose({
 	playAnimation,
