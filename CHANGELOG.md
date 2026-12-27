@@ -1,6 +1,6 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.4.1`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.1`, updated `2026-12-28`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
 
 ## What's New in v1.4.1
 
