@@ -248,7 +248,7 @@ pub struct LocalUploadResponse {
     body: String,
 }
 
-fn is_loopback_host(host: Option<&str>) -> bool {
+pub(crate) fn is_loopback_host(host: Option<&str>) -> bool {
     let Some(host) = host else {
         return false;
     };
@@ -656,8 +656,12 @@ pub async fn files_save_external<R: Runtime>(
     };
     let url = url::Url::parse(&request.url)
         .map_err(|_| ExternalSaveError::new("Invalid download URL"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(ExternalSaveError::new("Unsupported download URL"));
+    let allowed_scheme = url.scheme() == "https"
+        || (cfg!(debug_assertions)
+            && url.scheme() == "http"
+            && is_loopback_host(url.host_str()));
+    if !allowed_scheme {
+        return Err(ExternalSaveError::new("Download URL must use HTTPS"));
     }
     tokio::select! {
         _ = session.cancel.cancelled() => Err(ExternalSaveError::new("Download cancelled")),

@@ -53,6 +53,13 @@ pub async fn shutdown_if_initialized() {
     }
 }
 
+pub fn is_busy_if_initialized() -> bool {
+    let Some(state) = BEDROCK_STATE.get() else {
+        return false;
+    };
+    state.task_manager.has_active_tasks() || state.launch_lock.try_lock().is_err()
+}
+
 async fn get_state() -> std::result::Result<Arc<BedrockState>, BedrockErrorPayload> {
     BEDROCK_STATE
         .get_or_try_init(|| async { BedrockState::init_default().await.map(Arc::new) })

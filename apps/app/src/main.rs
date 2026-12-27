@@ -139,8 +139,26 @@ async fn set_restart_after_pending_update(
     Ok(())
 }
 
-// if Tauri app is called with arguments, then those arguments will be treated as commands
-// ie: deep links or filepaths for .mrpacks
+fn run_graceful_shutdown() {
+    static SHUTDOWN_DONE: AtomicBool = AtomicBool::new(false);
+    if SHUTDOWN_DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if let Err(error) = tauri::async_runtime::block_on(
+        theseus::minecraft_skins::flush_pending_skin_change(),
+    ) {
+        tracing::warn!(
+            "Failed to flush pending Minecraft skin change before exit: {error}"
+        );
+    }
+    if !tauri::async_runtime::block_on(theseus::analytics::drain_events(
+        std::time::Duration::from_secs(2),
+    )) {
+        tracing::warn!("Failed to send queued analytics events before exit");
+    }
+    tauri::async_runtime::block_on(bedrock_core::shutdown_if_initialized());
+}
+
 fn main() {
     match modrinth_sandbox::helper::run_default() {
         Ok(true) => return,
@@ -423,32 +441,11 @@ fn main() {
                 #[cfg(not(any(feature = "updater", target_os = "macos")))]
                 let _ = app;
 
-                if matches!(&event, tauri::RunEvent::ExitRequested { .. })
-                    && let Err(error) = tauri::async_runtime::block_on(
-                        theseus::minecraft_skins::flush_pending_skin_change(),
-                    )
-                {
-                    tracing::warn!(
-                        "Failed to flush pending Minecraft skin change before exit: {error}"
-                    );
-                }
-
-                if matches!(&event, tauri::RunEvent::ExitRequested { .. })
-                    && !tauri::async_runtime::block_on(
-                        theseus::analytics::drain_events(
-                            std::time::Duration::from_secs(2),
-                        ),
-                    )
-                {
-                    tracing::warn!(
-                        "Failed to send queued analytics events before exit"
-                    );
-                }
-
-                if matches!(&event, tauri::RunEvent::ExitRequested { .. }) {
-                    tauri::async_runtime::block_on(
-                        bedrock_core::shutdown_if_initialized(),
-                    );
+                if matches!(
+                    &event,
+                    tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+                ) {
+                    run_graceful_shutdown();
                 }
 
                 #[cfg(feature = "updater")]

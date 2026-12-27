@@ -74,16 +74,95 @@ pub(crate) fn wait_for_previous_process_if_needed() {
 #[cfg(not(windows))]
 pub(crate) fn wait_for_previous_process_if_needed() {}
 
+#[cfg(windows)]
+const UPDATE_SPACE_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
+const RENAME_RETRY_ATTEMPTS: usize = 8;
+const RENAME_RETRY_DELAY_MS: u64 = 150;
+const CLEANUP_RETRY_ATTEMPTS: usize = 3;
+const CLEANUP_RETRY_DELAY_MS: u64 = 200;
+
+fn is_retryable_rename_error(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(err.raw_os_error(), Some(5 | 32))
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..RENAME_RETRY_ATTEMPTS {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if is_retryable_rename_error(&err)
+                    && attempt + 1 < RENAME_RETRY_ATTEMPTS =>
+            {
+                last_err = Some(err);
+                std::thread::sleep(Duration::from_millis(RENAME_RETRY_DELAY_MS));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("rename failed")))
+}
+
+#[cfg(windows)]
+fn check_free_disk_space(dir: &Path, required_bytes: u64) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows_core::PCWSTR;
+
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut available: u64 = 0;
+    let mut total: u64 = 0;
+    let mut total_free: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR::from_raw(wide.as_ptr()),
+            Some(&raw mut available),
+            Some(&raw mut total),
+            Some(&raw mut total_free),
+        )
+    };
+    if ok.is_err() {
+        return Ok(());
+    }
+    if available < required_bytes {
+        return Err(format!(
+            "Insufficient free disk space to apply update: need at least {required_bytes} bytes, found {available} bytes."
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn swap_executable_files(
     target_exe: &Path,
     staged_exe: &Path,
     backup_exe: &Path,
 ) -> Result<(), String> {
-    fs::rename(target_exe, backup_exe)
+    rename_with_retry(target_exe, backup_exe)
         .map_err(|err| format!("Failed to move current executable to backup: {err}"))?;
-    if let Err(err) = fs::rename(staged_exe, target_exe) {
-        let _ = fs::rename(backup_exe, target_exe);
+    if let Err(err) = rename_with_retry(staged_exe, target_exe) {
+        let _ = rename_with_retry(backup_exe, target_exe);
         return Err(format!("Failed to move staged executable into place: {err}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_portable_update_with_spawner(
+    target_exe: &Path,
+    staged_exe: &Path,
+    backup_exe: &Path,
+    current_pid: &str,
+    spawn_fn: impl FnOnce(&Path, &str) -> std::io::Result<()>,
+) -> Result<(), String> {
+    swap_executable_files(target_exe, staged_exe, backup_exe)?;
+    if let Err(err) = spawn_fn(target_exe, current_pid) {
+        let _ = rename_with_retry(target_exe, staged_exe);
+        let _ = rename_with_retry(backup_exe, target_exe);
+        return Err(format!("Failed to launch updated executable: {err}"));
     }
     Ok(())
 }
@@ -180,6 +259,8 @@ pub struct GithubUpdateInfo {
     pub asset_size: u64,
     pub download_url: String,
     pub checksum_url: Option<String>,
+    #[serde(default)]
+    pub expected_sha256: Option<String>,
     pub is_installer: bool,
 }
 
@@ -225,6 +306,8 @@ pub(crate) struct GithubReleaseAsset {
     pub(crate) name: String,
     #[serde(default)]
     pub(crate) size: u64,
+    #[serde(default)]
+    pub(crate) digest: Option<String>,
     pub(crate) browser_download_url: String,
 }
 
@@ -374,6 +457,24 @@ pub(crate) fn parse_semver(raw: &str) -> Option<SemVer> {
     })
 }
 
+fn is_hotfix_prerelease(prerelease: &[PrereleaseIdent]) -> bool {
+    matches!(
+        prerelease.first(),
+        Some(PrereleaseIdent::AlphaNumeric(ident))
+            if ident.to_ascii_lowercase().starts_with("hotfix")
+    )
+}
+
+fn suffix_rank(prerelease: &[PrereleaseIdent]) -> u8 {
+    if prerelease.is_empty() {
+        1
+    } else if is_hotfix_prerelease(prerelease) {
+        2
+    } else {
+        0
+    }
+}
+
 pub(crate) fn is_newer_version(current: &str, latest: &str) -> bool {
     let Some(cur) = parse_semver(current) else {
         return false;
@@ -381,7 +482,9 @@ pub(crate) fn is_newer_version(current: &str, latest: &str) -> bool {
     let Some(lat) = parse_semver(latest) else {
         return false;
     };
-    if cur.prerelease.is_empty() && !lat.prerelease.is_empty() {
+    let cur_rank = suffix_rank(&cur.prerelease);
+    let lat_rank = suffix_rank(&lat.prerelease);
+    if cur_rank >= 1 && lat_rank == 0 {
         return false;
     }
     let cur_core = (cur.major, cur.minor, cur.patch);
@@ -389,12 +492,7 @@ pub(crate) fn is_newer_version(current: &str, latest: &str) -> bool {
     if lat_core != cur_core {
         return lat_core > cur_core;
     }
-    match (cur.prerelease.is_empty(), lat.prerelease.is_empty()) {
-        (true, true) => false,
-        (false, true) => true,
-        (true, false) => false,
-        (false, false) => lat.prerelease > cur.prerelease,
-    }
+    (lat_rank, &lat.prerelease) > (cur_rank, &cur.prerelease)
 }
 
 pub(crate) fn is_same_version(a: &str, b: &str) -> bool {
@@ -533,7 +631,7 @@ pub(crate) fn select_windows_asset(
         }
         let explicit_arch = (is_x64 && mentions_x64) || (is_arm64 && mentions_arm64);
         let is_installer = lower.contains("setup") || lower.contains("installer");
-        let score = (u8::from(explicit_arch), u8::from(is_installer == prefer_installer));
+        let score = (u8::from(is_installer == prefer_installer), u8::from(explicit_arch));
         if best.as_ref().is_none_or(|(best_score, _, _)| score > *best_score) {
             best = Some((score, asset.clone(), is_installer));
         }
@@ -596,6 +694,81 @@ fn is_exact_checksum_url_for_asset(checksum_url: &Url, asset_name: &str) -> bool
 
 fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(crate) fn parse_github_asset_digest(digest: Option<&str>) -> Option<String> {
+    let raw = digest?.trim();
+    let hex = raw.get(7..).filter(|_| {
+        raw.get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sha256:"))
+    })?;
+    is_sha256_hex(hex).then(|| hex.to_ascii_lowercase())
+}
+
+pub(crate) fn verify_update_sha256(
+    actual_sha256: &str,
+    api_digest: Option<&str>,
+    checksum_file_sha256: Option<&str>,
+) -> Result<(), String> {
+    if api_digest.is_none() && checksum_file_sha256.is_none() {
+        return Err(
+            "Release is missing a SHA-256 checksum or GitHub asset digest; aborting update for safety."
+                .to_string(),
+        );
+    }
+    if let Some(expected) = api_digest
+        && expected != actual_sha256
+    {
+        return Err(format!(
+            "SHA-256 digest mismatch against GitHub release metadata: expected {expected}, got {actual_sha256}."
+        ));
+    }
+    if let Some(expected) = checksum_file_sha256
+        && expected != actual_sha256
+    {
+        return Err(format!(
+            "SHA-256 verification failed against release checksum file: expected {expected}, got {actual_sha256}."
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_pe_file(path: &Path) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = fs::File::open(path)
+        .map_err(|err| format!("Failed to open downloaded update for verification: {err}"))?;
+    let file_len = file
+        .metadata()
+        .map_err(|err| format!("Failed to inspect downloaded update: {err}"))?
+        .len();
+    if file_len < 64 {
+        return Err("Downloaded file is too small to be a valid Windows executable.".to_string());
+    }
+    let mut dos_header = [0_u8; 64];
+    file.read_exact(&mut dos_header)
+        .map_err(|err| format!("Failed to read Windows executable header: {err}"))?;
+    if !is_valid_pe_header(&dos_header[..2]) {
+        return Err("Downloaded file is not a valid Windows executable.".to_string());
+    }
+    let pe_offset = u32::from_le_bytes([
+        dos_header[0x3c],
+        dos_header[0x3d],
+        dos_header[0x3e],
+        dos_header[0x3f],
+    ]) as u64;
+    if pe_offset < 64 || pe_offset.checked_add(4).is_none_or(|end| end > file_len) {
+        return Err("Downloaded file has an invalid Windows PE header offset.".to_string());
+    }
+    file.seek(SeekFrom::Start(pe_offset))
+        .map_err(|err| format!("Failed to seek to Windows PE header: {err}"))?;
+    let mut pe_sig = [0_u8; 4];
+    file.read_exact(&mut pe_sig)
+        .map_err(|err| format!("Failed to read Windows PE signature: {err}"))?;
+    if &pe_sig != b"PE\0\0" {
+        return Err("Downloaded file is missing a valid Windows PE signature.".to_string());
+    }
+    Ok(())
 }
 
 fn checksum_filename_matches(candidate: &str, target_lower: &str) -> bool {
@@ -748,7 +921,18 @@ fn cleanup_matching_artifacts_in(dir: &Path, matcher: fn(&str) -> bool) {
         if is_reparse_point(&path) {
             continue;
         }
-        let _ = fs::remove_file(path);
+        for attempt in 0..CLEANUP_RETRY_ATTEMPTS {
+            match fs::remove_file(&path) {
+                Ok(()) => break,
+                Err(err)
+                    if is_retryable_rename_error(&err)
+                        && attempt + 1 < CLEANUP_RETRY_ATTEMPTS =>
+                {
+                    std::thread::sleep(Duration::from_millis(CLEANUP_RETRY_DELAY_MS));
+                }
+                Err(_) => break,
+            }
+        }
     }
 }
 
@@ -966,6 +1150,7 @@ async fn fetch_latest_verified_update(
     let download_url = validate_repo_release_url(&asset.browser_download_url)?.to_string();
     let checksum_url =
         find_checksum_asset_url(&release.assets, &asset.name).map(|(url, _)| url);
+    let expected_sha256 = parse_github_asset_digest(asset.digest.as_deref());
     let release_url = release
         .html_url
         .as_deref()
@@ -996,6 +1181,7 @@ async fn fetch_latest_verified_update(
         asset_size: asset.size,
         download_url,
         checksum_url,
+        expected_sha256,
         is_installer,
     }))
 }
@@ -1083,6 +1269,12 @@ pub async fn github_download_and_install_update(
     update: GithubUpdateInfo,
 ) -> Result<(), String> {
     let (cancel_token, _update_guard) = manager.try_begin()?;
+    if crate::bedrock_core::is_busy_if_initialized() {
+        return Err(
+            "Wait for active Bedrock downloads, migrations, or launches to finish before updating."
+                .to_string(),
+        );
+    }
     let current_version = app.package_info().version.to_string();
     let client = manager.client(&format!("CookieLauncher/{current_version}"))?;
 
@@ -1131,8 +1323,15 @@ pub async fn github_download_and_install_update(
         use tokio::time::Instant;
 
         let update_id = Uuid::new_v4();
+        let required_space = verified
+            .asset_size
+            .saturating_add(UPDATE_SPACE_HEADROOM_BYTES);
         let (part_path, staged_path, target_exe, backup_path) = if verified.is_installer {
             let temp_dir = std::env::temp_dir();
+            let space_dir = temp_dir.clone();
+            tokio::task::spawn_blocking(move || check_free_disk_space(&space_dir, required_space))
+                .await
+                .map_err(|err| format!("Failed to check disk space: {err}"))??;
             (
                 temp_dir.join(format!("CookieLauncher-setup-{update_id}.exe.part")),
                 temp_dir.join(format!("CookieLauncher-setup-{update_id}.exe")),
@@ -1142,14 +1341,29 @@ pub async fn github_download_and_install_update(
         } else {
             let current_exe = std::env::current_exe()
                 .map_err(|err| format!("Failed to locate current executable: {err}"))?;
+            let target_check = current_exe.clone();
+            tokio::task::spawn_blocking(move || {
+                if is_reparse_point(&target_check) {
+                    return Err(
+                        "Cannot auto-update through a symlinked or reparse executable path."
+                            .to_string(),
+                    );
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|err| format!("Failed to inspect current executable: {err}"))??;
             let exe_dir = current_exe
                 .parent()
                 .ok_or_else(|| "Failed to resolve executable directory.".to_string())?
                 .to_path_buf();
             let probe_dir = exe_dir.clone();
-            tokio::task::spawn_blocking(move || probe_directory_writable(&probe_dir))
-                .await
-                .map_err(|err| format!("Failed to verify directory permissions: {err}"))??;
+            tokio::task::spawn_blocking(move || {
+                probe_directory_writable(&probe_dir)?;
+                check_free_disk_space(&probe_dir, required_space)
+            })
+            .await
+            .map_err(|err| format!("Failed to verify directory permissions: {err}"))??;
             let part_path =
                 exe_dir.join(format!(".cookielauncher-update-{update_id}.exe.part"));
             let staged_path =
@@ -1293,11 +1507,19 @@ pub async fn github_download_and_install_update(
         if !is_valid_pe_header(&prefix) {
             return Err("Downloaded file is not a valid Windows executable.".to_string());
         }
+        let pe_verify_path = part_path.clone();
+        tokio::task::spawn_blocking(move || validate_pe_file(&pe_verify_path))
+            .await
+            .map_err(|err| format!("Failed to verify Windows executable structure: {err}"))??;
 
-        if let Some(checksum_url) = checksum_url {
+        let actual_sha256 = bytes_to_hex(hasher.finalize().as_slice());
+        let api_digest = verified
+            .expected_sha256
+            .as_deref()
+            .filter(|digest| is_sha256_hex(digest));
+        let checksum_file_sha256 = if let Some(checksum_url) = checksum_url {
             let allow_bare_hash =
                 is_exact_checksum_url_for_asset(&checksum_url, &verified.asset_name);
-            let actual_sha256 = bytes_to_hex(hasher.finalize().as_slice());
             let checksum_text =
                 download_checksum_text(client, checksum_url, &cancel_token).await?;
             let expected_sha256 = parse_sha256_for_asset(
@@ -1311,21 +1533,33 @@ pub async fn github_download_and_install_update(
                     verified.asset_name
                 )
             })?;
-            if expected_sha256 != actual_sha256 {
-                return Err(format!(
-                    "SHA-256 verification failed: expected {expected_sha256}, got {actual_sha256}."
-                ));
-            }
-        }
+            Some(expected_sha256)
+        } else {
+            None
+        };
+        verify_update_sha256(
+            &actual_sha256,
+            api_digest,
+            checksum_file_sha256.as_deref(),
+        )?;
 
         let rename_from = part_path.clone();
         let rename_to = staged_path.clone();
-        tokio::task::spawn_blocking(move || fs::rename(&rename_from, &rename_to))
+        tokio::task::spawn_blocking(move || rename_with_retry(&rename_from, &rename_to))
             .await
             .map_err(|err| format!("Failed to finalize staged update executable: {err}"))?
             .map_err(|err| format!("Failed to finalize staged update executable: {err}"))?;
 
         emit_progress(&app, "installing", downloaded_bytes, total_bytes, 100, 0);
+
+        if crate::bedrock_core::is_busy_if_initialized() {
+            return Err(
+                "A Bedrock operation started while downloading; please retry the update once it finishes."
+                    .to_string(),
+            );
+        }
+        let _ = theseus::minecraft_skins::flush_pending_skin_change().await;
+        crate::bedrock_core::shutdown_if_initialized().await;
 
         if verified.is_installer {
             let installer_path = staged_path.clone();
@@ -1349,26 +1583,22 @@ pub async fn github_download_and_install_update(
             let current_pid = std::process::id().to_string();
 
             tokio::task::spawn_blocking(move || {
-                swap_executable_files(
+                apply_portable_update_with_spawner(
                     &target_exe,
                     &spawn_staged_path,
                     &backup_path,
-                )?;
-                let spawn_result = Command::new(&target_exe)
-                    .env(WAIT_PID_ENV_VAR, current_pid)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .creation_flags(CREATE_NEW_PROCESS_GROUP)
-                    .spawn();
-                if let Err(err) = spawn_result {
-                    let _ = fs::rename(&target_exe, &spawn_staged_path);
-                    let _ = fs::rename(&backup_path, &target_exe);
-                    return Err(format!(
-                        "Failed to launch updated executable: {err}"
-                    ));
-                }
-                Ok(())
+                    &current_pid,
+                    |exe, pid| {
+                        Command::new(exe)
+                            .env(WAIT_PID_ENV_VAR, pid)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .creation_flags(CREATE_NEW_PROCESS_GROUP)
+                            .spawn()
+                            .map(|_| ())
+                    },
+                )
             })
             .await
             .map_err(|err| format!("Failed to apply portable update: {err}"))??;
@@ -1400,6 +1630,7 @@ mod tests {
         GithubReleaseAsset {
             name: name.to_string(),
             size: 1024,
+            digest: None,
             browser_download_url: url.to_string(),
         }
     }
@@ -1476,6 +1707,14 @@ mod tests {
         assert!(is_newer_version("1.4.0-1", "1.4.0-alpha"));
         assert!(is_newer_version("1.4.0-alpha", "1.4.0-alpha.1"));
         assert!(!is_newer_version("1.4.0-beta.2", "1.4.0-beta.1"));
+        assert!(is_newer_version("1.4.1", "1.4.1-hotfix"));
+        assert!(is_newer_version("1.4.1-hotfix", "1.4.1-hotfix.2"));
+        assert!(is_newer_version("1.4.1-hotfix", "1.4.2"));
+        assert!(is_newer_version("1.4.1", "1.4.2-hotfix"));
+        assert!(is_newer_version("1.4.1", "1.5.0"));
+        assert!(!is_newer_version("1.4.1", "1.5.0-rc.1"));
+        assert!(!is_newer_version("1.4.1-hotfix", "1.4.1"));
+        assert!(is_newer_version("1.3.4", "1.3.4-hotfix"));
         assert!(is_same_version("1.4", "v1.4.0"));
         assert!(is_same_version("1.4.0-beta.1+b1", "1.4.0-beta.1+b2"));
         assert!(!is_same_version("1.4.0-beta.1", "1.4.0-beta.2"));
@@ -1700,6 +1939,21 @@ mod tests {
             find_checksum_asset_url(&generic_sha, "CookieLauncher_1.4.0_x64.exe"),
             None
         );
+
+        let portable_without_arch = vec![
+            asset(
+                "CookieLauncher_1.4.2_x64-setup.exe",
+                "https://github.com/KhoaSuperT1/CookieLauncher/releases/download/v1.4.2/CookieLauncher_1.4.2_x64-setup.exe",
+            ),
+            asset(
+                "CookieLauncher.exe",
+                "https://github.com/KhoaSuperT1/CookieLauncher/releases/download/v1.4.2/CookieLauncher.exe",
+            ),
+        ];
+        let (preferred, is_installer) =
+            select_windows_asset(&portable_without_arch, "x86_64", false).unwrap();
+        assert_eq!(preferred.name, "CookieLauncher.exe");
+        assert!(!is_installer);
     }
 
     #[test]
@@ -1822,6 +2076,112 @@ mod tests {
         assert!(!stale_setup_exe.exists());
         assert!(!stale_setup_part.exists());
         assert!(keep_other.exists());
+    }
+
+    #[test]
+    fn github_asset_digest_and_verification_policy() {
+        let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let other = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+        assert_eq!(
+            parse_github_asset_digest(Some(&format!("sha256:{}", hash.to_ascii_uppercase()))),
+            Some(hash.to_string())
+        );
+        assert_eq!(parse_github_asset_digest(Some("sha512:abc")), None);
+        assert_eq!(parse_github_asset_digest(Some("sha256:short")), None);
+        assert_eq!(parse_github_asset_digest(None), None);
+
+        assert!(verify_update_sha256(hash, Some(hash), None).is_ok());
+        assert!(verify_update_sha256(hash, None, Some(hash)).is_ok());
+        assert!(verify_update_sha256(hash, Some(hash), Some(hash)).is_ok());
+        assert!(verify_update_sha256(hash, Some(other), None).is_err());
+        assert!(verify_update_sha256(hash, None, Some(other)).is_err());
+        assert!(verify_update_sha256(hash, Some(hash), Some(other)).is_err());
+        assert!(verify_update_sha256(hash, None, None).is_err());
+    }
+
+    #[test]
+    fn validate_pe_file_accepts_real_exe_and_rejects_corrupt_files() {
+        let current_exe = std::env::current_exe().unwrap();
+        assert!(validate_pe_file(&current_exe).is_ok());
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let valid_pe = temp_dir.path().join("valid.exe");
+        let mut pe_bytes = vec![0_u8; 128];
+        pe_bytes[0..2].copy_from_slice(b"MZ");
+        pe_bytes[0x3c..0x40].copy_from_slice(&64_u32.to_le_bytes());
+        pe_bytes[64..68].copy_from_slice(b"PE\0\0");
+        fs::write(&valid_pe, &pe_bytes).unwrap();
+        assert!(validate_pe_file(&valid_pe).is_ok());
+
+        let mz_only = temp_dir.path().join("mz_only.exe");
+        fs::write(&mz_only, b"MZ").unwrap();
+        assert!(validate_pe_file(&mz_only).is_err());
+
+        let bad_offset = temp_dir.path().join("bad_offset.exe");
+        let mut bad_bytes = vec![0_u8; 128];
+        bad_bytes[0..2].copy_from_slice(b"MZ");
+        bad_bytes[0x3c..0x40].copy_from_slice(&512_u32.to_le_bytes());
+        fs::write(&bad_offset, &bad_bytes).unwrap();
+        assert!(validate_pe_file(&bad_offset).is_err());
+
+        let html_file = temp_dir.path().join("error.exe");
+        fs::write(&html_file, vec![b'a'; 128]).unwrap();
+        assert!(validate_pe_file(&html_file).is_err());
+    }
+
+    #[test]
+    fn portable_update_preserves_user_data_and_rolls_back_on_spawn_failure() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let app_db = root.join("app.db");
+        let bedrock_db = root.join("bedrock").join("bedrock.db");
+        let world_level = root.join("instances").join("World1").join("level.dat");
+        fs::create_dir_all(bedrock_db.parent().unwrap()).unwrap();
+        fs::create_dir_all(world_level.parent().unwrap()).unwrap();
+        fs::write(&app_db, b"sqlite-app-data").unwrap();
+        fs::write(&bedrock_db, b"sqlite-bedrock-data").unwrap();
+        fs::write(&world_level, b"world-level-bytes").unwrap();
+
+        let target = root.join("CookieLauncher.exe");
+        let staged = root.join(".cookielauncher-update-1.exe");
+        let backup = root.join(".cookielauncher-old-1.bak");
+        fs::write(&target, b"old-exe").unwrap();
+        fs::write(&staged, b"new-exe").unwrap();
+
+        let failed = apply_portable_update_with_spawner(
+            &target,
+            &staged,
+            &backup,
+            "1234",
+            |_, _| Err(std::io::Error::other("simulated spawn error")),
+        );
+        assert!(failed.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"old-exe");
+        assert_eq!(fs::read(&staged).unwrap(), b"new-exe");
+        assert!(!backup.exists());
+        assert_eq!(fs::read(&app_db).unwrap(), b"sqlite-app-data");
+        assert_eq!(fs::read(&bedrock_db).unwrap(), b"sqlite-bedrock-data");
+        assert_eq!(fs::read(&world_level).unwrap(), b"world-level-bytes");
+
+        let succeeded = apply_portable_update_with_spawner(
+            &target,
+            &staged,
+            &backup,
+            "1234",
+            |exe, pid| {
+                assert_eq!(exe, target.as_path());
+                assert_eq!(pid, "1234");
+                Ok(())
+            },
+        );
+        assert!(succeeded.is_ok());
+        assert_eq!(fs::read(&target).unwrap(), b"new-exe");
+        assert_eq!(fs::read(&backup).unwrap(), b"old-exe");
+        assert!(!staged.exists());
+        assert_eq!(fs::read(&app_db).unwrap(), b"sqlite-app-data");
+        assert_eq!(fs::read(&bedrock_db).unwrap(), b"sqlite-bedrock-data");
+        assert_eq!(fs::read(&world_level).unwrap(), b"world-level-bytes");
     }
 
     #[cfg(windows)]
