@@ -1,11 +1,11 @@
 use bedrock_core::{
-    BedrockBackup, BedrockDirectoryKind, BedrockDirectoryMigrationPlan,
+    BedrockBackup, BedrockClearCacheResult, BedrockDirectoryKind, BedrockDirectoryMigrationPlan,
     BedrockDirectoryMigrationProgressEvent, BedrockDirectoryMigrationResult,
     BedrockDownloadProgressEvent, BedrockErrorPayload, BedrockExtractProgressEvent,
-    BedrockInstallation, BedrockLaunchResult, BedrockPackageProgressEvent,
-    BedrockProgressSink, BedrockSettings, BedrockSettingsPatch, BedrockState,
-    BedrockSystemStatus, BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockVersion,
-    CreateInstallationInput, UpdateInstallationInput,
+    BedrockInstallation, BedrockLaunchResult, BedrockPackageCacheStats,
+    BedrockPackageProgressEvent, BedrockProgressSink, BedrockSettings, BedrockSettingsPatch,
+    BedrockState, BedrockSystemStatus, BedrockTaskFinishedEvent, BedrockTaskHandle,
+    BedrockVersion, CreateInstallationInput, UpdateInstallationInput,
 };
 use std::sync::Arc;
 use tauri::Emitter;
@@ -200,6 +200,26 @@ pub async fn bedrock_remove_version_files(
     let state = get_state().await?;
     state
         .remove_version_files(&uuid)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_get_package_cache_stats()
+-> std::result::Result<BedrockPackageCacheStats, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .get_package_cache_stats()
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_clear_package_cache()
+-> std::result::Result<BedrockClearCacheResult, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .clear_package_cache()
         .await
         .map_err(BedrockErrorPayload::from)
 }

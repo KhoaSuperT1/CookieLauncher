@@ -398,6 +398,8 @@ fn main() {
             bedrock_core::bedrock_download_and_extract_version,
             bedrock_core::bedrock_cancel_task,
             bedrock_core::bedrock_remove_version_files,
+            bedrock_core::bedrock_get_package_cache_stats,
+            bedrock_core::bedrock_clear_package_cache,
             bedrock_core::bedrock_launch_installation,
             bedrock_core::bedrock_list_backups,
             bedrock_core::bedrock_create_com_mojang_backup,

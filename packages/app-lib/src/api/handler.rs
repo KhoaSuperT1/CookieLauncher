@@ -131,7 +131,10 @@ pub async fn parse_command(
 
     // modrinth://some-command
     // This occurs when following a web redirect link
-    if let Some(sublink) = command_string.strip_prefix("modrinth://") {
+    if let Some(sublink) = command_string
+        .strip_prefix("cookielauncher://")
+        .or_else(|| command_string.strip_prefix("modrinth://"))
+    {
         Ok(handle_url(sublink).await?)
     } else {
         // We assume anything else is a filepath to an .mrpack file
@@ -160,4 +163,64 @@ pub async fn parse_and_emit_command(command_string: &str) -> crate::Result<()> {
     let command = parse_command(command_string).await?;
     emit_command(command).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unwrap_launch(
+        payload: CommandPayload,
+    ) -> (String, Option<String>, Option<String>) {
+        match payload {
+            CommandPayload::LaunchInstance {
+                id,
+                server,
+                singleplayer_world,
+            } => (id, server, singleplayer_world),
+            _ => panic!("expected CommandPayload::LaunchInstance"),
+        }
+    }
+
+    #[tokio::test]
+    async fn parse_command_accepts_cookielauncher_and_legacy_modrinth_schemes() {
+        let cases = [
+            (
+                "launch/instance/plain-id",
+                ("plain-id".to_string(), None, None),
+            ),
+            (
+                "launch/instance/my%20instance?server=play.example.com",
+                (
+                    "my instance".to_string(),
+                    Some("play.example.com".to_string()),
+                    None,
+                ),
+            ),
+            (
+                "launch/instance/test-id?singleplayer_world=My+World",
+                (
+                    "test-id".to_string(),
+                    None,
+                    Some("My World".to_string()),
+                ),
+            ),
+        ];
+
+        for (sublink, expected) in cases {
+            let modern = unwrap_launch(
+                parse_command(&format!("cookielauncher://{sublink}"))
+                    .await
+                    .unwrap(),
+            );
+            let legacy = unwrap_launch(
+                parse_command(&format!("modrinth://{sublink}"))
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(modern, expected);
+            assert_eq!(legacy, expected);
+            assert_eq!(modern, legacy);
+        }
+    }
 }

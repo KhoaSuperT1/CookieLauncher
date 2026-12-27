@@ -38,10 +38,11 @@ pub use mojang_data::{
     resolve_active_com_mojang_dir_for_channel,
 };
 pub use models::{
-    BedrockBackup, BedrockChannel, BedrockDirectoryKind, BedrockDirectoryMigrationPlan,
-    BedrockDirectoryMigrationProgressEvent, BedrockDirectoryMigrationResult,
-    BedrockDownloadPhase, BedrockDownloadProgressEvent, BedrockExtractProgressEvent,
-    BedrockInstallation, BedrockLaunchResult, BedrockMigrationStage, BedrockPackageFormat,
+    BedrockBackup, BedrockChannel, BedrockClearCacheResult, BedrockDirectoryKind,
+    BedrockDirectoryMigrationPlan, BedrockDirectoryMigrationProgressEvent,
+    BedrockDirectoryMigrationResult, BedrockDownloadPhase, BedrockDownloadProgressEvent,
+    BedrockExtractProgressEvent, BedrockInstallation, BedrockLaunchResult,
+    BedrockMigrationStage, BedrockPackageCacheStats, BedrockPackageFormat,
     BedrockPackageProgressEvent, BedrockPackageStage, BedrockSettings, BedrockSettingsPatch,
     BedrockSystemStatus, BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockTaskStatus,
     BedrockVersion, BedrockVersionStatus, CreateInstallationInput, UpdateInstallationInput,
@@ -217,6 +218,33 @@ impl BedrockState {
             uuid,
         )
         .await
+    }
+
+    pub async fn get_package_cache_stats(&self) -> Result<BedrockPackageCacheStats> {
+        let settings = self.get_settings().await?;
+        versions::get_package_cache_stats(&self.paths, &settings).await
+    }
+
+    pub async fn clear_package_cache(&self) -> Result<BedrockClearCacheResult> {
+        let _guard = self.launch_lock.try_lock().map_err(|_| {
+            BedrockError::IoLocked(
+                "Another Bedrock launch, backup, restore, or file operation is already in progress"
+                    .to_string(),
+            )
+        })?;
+        if self.task_manager.has_active_tasks() {
+            return Err(BedrockError::IoLocked(
+                "Wait for active Bedrock download or file operations to finish before clearing the package cache"
+                    .to_string(),
+            ));
+        }
+        if system::is_bedrock_running_async().await {
+            return Err(BedrockError::GameAlreadyRunning(
+                "Close Minecraft Bedrock Edition before clearing the package cache".to_string(),
+            ));
+        }
+        let settings = self.get_settings().await?;
+        versions::clear_package_cache(&self.paths, &settings).await
     }
 
     pub async fn launch_installation(
@@ -3239,6 +3267,149 @@ mod tests {
                 BedrockChannel::Preview,
                 BedrockPackageFormat::GdkMsixvc,
             )
+        );
+
+        state.db.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn package_cache_stats_and_clear_removes_only_cached_archives() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let uuid = "11111111-2222-3333-4444-555555555555";
+
+        let appx_path = state.paths.downloads_dir().join(format!("{uuid}.appx"));
+        let appx_bytes = b"cached-appx-archive-data";
+        std::fs::write(&appx_path, appx_bytes)?;
+
+        let version_dir = state.paths.versions_dir().join(uuid);
+        std::fs::create_dir_all(&version_dir)?;
+        let msixvc_path = version_dir.join("pkg.msixvc");
+        let msixvc_bytes = b"cached-msixvc-archive-payload";
+        std::fs::write(&msixvc_path, msixvc_bytes)?;
+
+        let manifest_path = version_dir.join("AppxManifest.xml");
+        let manifest_bytes = b"<Package><Identity Name=\"Microsoft.MinecraftUWP\"/></Package>";
+        std::fs::write(&manifest_path, manifest_bytes)?;
+
+        let world_file = state
+            .paths
+            .installations_dir()
+            .join("surv")
+            .join("com.mojang")
+            .join("minecraftWorlds")
+            .join("W1")
+            .join("level.dat");
+        if let Some(parent) = world_file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let world_bytes = b"precious-world-level-dat";
+        std::fs::write(&world_file, world_bytes)?;
+
+        let expected_bytes = (appx_bytes.len() + msixvc_bytes.len()) as u64;
+        let stats = state.get_package_cache_stats().await?;
+        assert_eq!(stats.file_count, 2);
+        assert_eq!(stats.total_bytes, expected_bytes);
+
+        let cleared = state.clear_package_cache().await?;
+        assert_eq!(cleared.removed_files, 2);
+        assert_eq!(cleared.freed_bytes, expected_bytes);
+
+        assert!(!appx_path.exists());
+        assert!(!msixvc_path.exists());
+        assert_eq!(std::fs::read(&manifest_path)?, manifest_bytes);
+        assert_eq!(std::fs::read(&world_file)?, world_bytes);
+
+        let after_stats = state.get_package_cache_stats().await?;
+        assert_eq!(after_stats.file_count, 0);
+        assert_eq!(after_stats.total_bytes, 0);
+
+        state.db.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_active_installation_flushes_modified_live_world_data() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let settings = state.get_settings().await?;
+
+        let uwp_uuid = "22222222-3333-4444-5555-666666666666";
+        versions::upsert_version_entries(
+            state.db.pool(),
+            &[versions::ParsedVersionEntry {
+                uuid: uwp_uuid.to_string(),
+                version_name: "1.21.114.1".to_string(),
+                update_id: uwp_uuid.to_string(),
+                revision_number: 1,
+                channel: BedrockChannel::Release,
+                package_format: BedrockPackageFormat::UwpAppx,
+            }],
+        )
+        .await?;
+
+        let active_inst = state
+            .create_installation(CreateInstallationInput {
+                name: "Active Survival".to_string(),
+                version_uuid: uwp_uuid.to_string(),
+                icon: None,
+                directory_name: Some("active-survival".to_string()),
+            })
+            .await?;
+        let other_inst = state
+            .create_installation(CreateInstallationInput {
+                name: "Other Survival".to_string(),
+                version_uuid: uwp_uuid.to_string(),
+                icon: None,
+                directory_name: Some("other-survival".to_string()),
+            })
+            .await?;
+
+        let live_dir = tmp.path().join("simulated-live").join("com.mojang");
+        let live_world_dir = live_dir.join("minecraftWorlds").join("Survival");
+        let live_db_dir = live_world_dir.join("db");
+        std::fs::create_dir_all(&live_db_dir)?;
+        std::fs::write(live_world_dir.join("level.dat"), b"initial-level-bytes")?;
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.db.pool(),
+            &state.paths,
+            &settings,
+            &active_inst,
+            &live_dir,
+            false,
+        )
+        .await?;
+
+        let modified_level = b"modified-survival-level-dat-v2";
+        let modified_ldb = b"leveldb-chunk-record-000001-verified";
+        std::fs::write(live_world_dir.join("level.dat"), modified_level)?;
+        std::fs::write(live_db_dir.join("000001.ldb"), modified_ldb)?;
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.db.pool(),
+            &state.paths,
+            &settings,
+            &other_inst,
+            &live_dir,
+            false,
+        )
+        .await?;
+
+        state.delete_installation(active_inst.id.clone(), false).await?;
+
+        let flushed_world_dir = state
+            .paths
+            .installations_dir()
+            .join(&active_inst.directory_name)
+            .join("com.mojang")
+            .join("minecraftWorlds")
+            .join("Survival");
+        assert_eq!(std::fs::read(flushed_world_dir.join("level.dat"))?, modified_level);
+        assert_eq!(
+            std::fs::read(flushed_world_dir.join("db").join("000001.ldb"))?,
+            modified_ldb
         );
 
         state.db.close().await;

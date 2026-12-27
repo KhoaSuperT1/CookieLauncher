@@ -2258,4 +2258,42 @@ mod tests {
         ));
         Ok(())
     }
+
+    #[test]
+    fn dev_mode_package_relocation_maps_only_children_of_source() {
+        #[cfg(windows)]
+        let (source_dir, target_dir, child_loc, sibling_loc, outside_loc) = (
+            PathBuf::from(r"C:\Bedrock\Versions"),
+            PathBuf::from(r"D:\Custom\Versions"),
+            PathBuf::from(r"C:\Bedrock\Versions\11111111-2222-3333-4444-555555555555"),
+            PathBuf::from(r"C:\Bedrock\VersionsBackup\11111111-2222-3333-4444-555555555555"),
+            PathBuf::from(r"E:\Other\Package"),
+        );
+        #[cfg(not(windows))]
+        let (source_dir, target_dir, child_loc, sibling_loc, outside_loc) = (
+            PathBuf::from("/bedrock/versions"),
+            PathBuf::from("/custom/versions"),
+            PathBuf::from("/bedrock/versions/11111111-2222-3333-4444-555555555555"),
+            PathBuf::from("/bedrock/versions-backup/11111111-2222-3333-4444-555555555555"),
+            PathBuf::from("/other/package"),
+        );
+
+        let relocate = |loc: &Path| {
+            strip_path_prefix(loc, &source_dir).map(|rel| {
+                if rel.as_os_str().is_empty() {
+                    target_dir.clone()
+                } else {
+                    target_dir.join(rel)
+                }
+            })
+        };
+
+        assert_eq!(
+            relocate(&child_loc),
+            Some(target_dir.join("11111111-2222-3333-4444-555555555555"))
+        );
+        assert_eq!(relocate(&source_dir), Some(target_dir.clone()));
+        assert_eq!(relocate(&sibling_loc), None);
+        assert_eq!(relocate(&outside_loc), None);
+    }
 }

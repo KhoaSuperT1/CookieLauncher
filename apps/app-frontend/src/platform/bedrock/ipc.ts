@@ -4,6 +4,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 
 import type {
 	BedrockBackup,
+	BedrockClearCacheResult,
 	BedrockDirectoryKind,
 	BedrockDirectoryMigrationPlan,
 	BedrockDirectoryMigrationProgressEvent,
@@ -12,6 +13,7 @@ import type {
 	BedrockExtractProgressEvent,
 	BedrockInstallation,
 	BedrockLaunchResult,
+	BedrockPackageCacheStats,
 	BedrockPackageProgressEvent,
 	BedrockSettings,
 	BedrockSettingsPatch,
@@ -91,6 +93,14 @@ export function bedrockCancelTask(taskId: string): Promise<void> {
 
 export function bedrockRemoveVersionFiles(uuid: string): Promise<void> {
 	return invoke<void>('bedrock_remove_version_files', { uuid })
+}
+
+export function bedrockGetPackageCacheStats(): Promise<BedrockPackageCacheStats> {
+	return invoke<BedrockPackageCacheStats>('bedrock_get_package_cache_stats')
+}
+
+export function bedrockClearPackageCache(): Promise<BedrockClearCacheResult> {
+	return invoke<BedrockClearCacheResult>('bedrock_clear_package_cache')
 }
 
 export function bedrockLaunchInstallation(installationId: string): Promise<BedrockLaunchResult> {

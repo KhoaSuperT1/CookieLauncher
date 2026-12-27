@@ -3,7 +3,8 @@ use crate::downloader::{BedrockTaskManager, resolve_versions_root};
 use crate::error::{BedrockError, Result, is_io_locked_or_access_denied};
 use crate::installations::is_reparse_point_or_symlink;
 use crate::models::{
-    BedrockChannel, BedrockPackageFormat, BedrockSettings, BedrockVersion, BedrockVersionStatus,
+    BedrockChannel, BedrockClearCacheResult, BedrockPackageCacheStats, BedrockPackageFormat,
+    BedrockSettings, BedrockVersion, BedrockVersionStatus,
 };
 use crate::paths::{
     BedrockPaths, to_windows_long_path, validate_directory_name, validate_no_parent_traversal,
@@ -1337,6 +1338,147 @@ pub async fn remove_version_files(
     }
     invalidate_store_gdk_sync_cache();
     Ok(())
+}
+
+fn collect_cached_package_files(
+    paths: &BedrockPaths,
+    settings: &BedrockSettings,
+) -> Result<Vec<(PathBuf, u64)>> {
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+
+    let downloads_dir = paths.downloads_dir();
+    let long_downloads_dir = to_windows_long_path(&downloads_dir);
+    if let Ok(downloads_meta) = std::fs::symlink_metadata(&long_downloads_dir)
+        && !is_reparse_point_or_symlink(&downloads_meta)
+        && downloads_meta.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&long_downloads_dir)
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let lower = name.to_string_lossy().to_ascii_lowercase();
+            let is_cached_download = lower.ends_with(".appx")
+                || lower.ends_with(".appxbundle")
+                || lower.ends_with(".msixvc")
+                || lower.ends_with(".eappx")
+                || lower.ends_with(".part");
+            if !is_cached_download {
+                continue;
+            }
+            let path = downloads_dir.join(name);
+            let long_path = to_windows_long_path(&path);
+            if let Ok(entry_meta) = std::fs::symlink_metadata(&long_path)
+                && !is_reparse_point_or_symlink(&entry_meta)
+                && entry_meta.is_file()
+                && seen.insert(normalize_path_for_compare(&path))
+            {
+                files.push((path, entry_meta.len()));
+            }
+        }
+    }
+
+    let versions_root = resolve_versions_root(paths, settings)?;
+    let default_versions_dir = paths.versions_dir();
+    let mut version_roots = vec![versions_root];
+    if normalize_path_for_compare(&version_roots[0])
+        != normalize_path_for_compare(&default_versions_dir)
+    {
+        version_roots.push(default_versions_dir);
+    }
+
+    for root in version_roots {
+        let long_root = to_windows_long_path(&root);
+        let Ok(root_meta) = std::fs::symlink_metadata(&long_root) else {
+            continue;
+        };
+        if is_reparse_point_or_symlink(&root_meta) || !root_meta.is_dir() {
+            continue;
+        }
+        let Ok(children) = std::fs::read_dir(&long_root) else {
+            continue;
+        };
+        for child_entry in children.flatten() {
+            let child_path = root.join(child_entry.file_name());
+            let long_child = to_windows_long_path(&child_path);
+            let Ok(child_meta) = std::fs::symlink_metadata(&long_child) else {
+                continue;
+            };
+            if is_reparse_point_or_symlink(&child_meta) || !child_meta.is_dir() {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&long_child) else {
+                continue;
+            };
+            for file_entry in entries.flatten() {
+                let name = file_entry.file_name();
+                let lower = name.to_string_lossy().to_ascii_lowercase();
+                if !lower.ends_with(".msixvc") && !lower.ends_with(".msixvc.part") {
+                    continue;
+                }
+                let file_path = child_path.join(name);
+                let long_file = to_windows_long_path(&file_path);
+                if let Ok(file_meta) = std::fs::symlink_metadata(&long_file)
+                    && !is_reparse_point_or_symlink(&file_meta)
+                    && file_meta.is_file()
+                    && seen.insert(normalize_path_for_compare(&file_path))
+                {
+                    files.push((file_path, file_meta.len()));
+                }
+            }
+        }
+    }
+
+    Ok(files)
+}
+
+pub(crate) async fn get_package_cache_stats(
+    paths: &BedrockPaths,
+    settings: &BedrockSettings,
+) -> Result<BedrockPackageCacheStats> {
+    let paths_owned = paths.clone();
+    let settings_owned = settings.clone();
+    tokio::task::spawn_blocking(move || {
+        let files = collect_cached_package_files(&paths_owned, &settings_owned)?;
+        let file_count = files.len() as u64;
+        let total_bytes = files
+            .into_iter()
+            .fold(0_u64, |acc, (_, len)| acc.saturating_add(len));
+        Ok(BedrockPackageCacheStats {
+            file_count,
+            total_bytes,
+        })
+    })
+    .await
+    .map_err(|err| BedrockError::WinRtError(format!("Package cache scan worker failed: {err}")))?
+}
+
+pub(crate) async fn clear_package_cache(
+    paths: &BedrockPaths,
+    settings: &BedrockSettings,
+) -> Result<BedrockClearCacheResult> {
+    let paths_owned = paths.clone();
+    let settings_owned = settings.clone();
+    tokio::task::spawn_blocking(move || {
+        let files = collect_cached_package_files(&paths_owned, &settings_owned)?;
+        let mut removed_files = 0_u64;
+        let mut freed_bytes = 0_u64;
+        for (path, size) in files {
+            match std::fs::remove_file(to_windows_long_path(&path)) {
+                Ok(()) => {
+                    removed_files = removed_files.saturating_add(1);
+                    freed_bytes = freed_bytes.saturating_add(size);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(map_version_io_error(&path, err)),
+            }
+        }
+        Ok(BedrockClearCacheResult {
+            removed_files,
+            freed_bytes,
+        })
+    })
+    .await
+    .map_err(|err| BedrockError::WinRtError(format!("Package cache cleanup worker failed: {err}")))?
 }
 
 async fn remove_cached_package(paths: &BedrockPaths, uuid: &str) {

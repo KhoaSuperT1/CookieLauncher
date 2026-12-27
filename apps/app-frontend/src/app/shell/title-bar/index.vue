@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ChevronLeftIcon, ChevronRightIcon, RightArrowIcon } from '@modrinth/assets'
 import { defineMessages, IconButton, useVIntl } from '@modrinth/ui'
+import { defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
 
 import CookieLogo from '@/app/shell/CookieLogo.vue'
 
-import AppActionBar from './action-bar.vue'
-import Breadcrumbs from './breadcrumbs.vue'
 import WindowControls from './window-controls.vue'
+
+const AppActionBar = defineAsyncComponent(() => import('./action-bar.vue'))
+const Breadcrumbs = defineAsyncComponent(() => import('./breadcrumbs.vue'))
 
 withDefaults(
 	defineProps<{

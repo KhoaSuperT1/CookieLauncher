@@ -121,6 +121,21 @@ impl<R: Runtime> Drop for SigninWindowGuard<R> {
     }
 }
 
+fn extract_oauth_code_from_url(url: &url::Url) -> Option<String> {
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.host_str() != Some("login.live.com")
+        || url.port().is_some()
+        || url.path() != "/oauth20_desktop.srf"
+    {
+        return None;
+    }
+    url.query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, code)| code.into_owned())
+}
+
 async fn sign_in<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> theseus::Result<SignInOutcome> {
@@ -150,18 +165,13 @@ async fn sign_in<R: Runtime>(
     .focused(true)
     .center()
     .on_navigation(move |url| {
-        if url
-            .as_str()
-            .starts_with("https://login.live.com/oauth20_desktop.srf")
-            && let Some((_, code)) =
-                url.query_pairs().find(|(k, _)| k == "code")
-        {
+        if let Some(code) = extract_oauth_code_from_url(url) {
             if let Some(sender) = nav_tx
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take()
             {
-                let _ = sender.send(Some(code.into_owned()));
+                let _ = sender.send(Some(code));
             }
             return false;
         }
@@ -246,4 +256,73 @@ pub async fn set_default_user(user: uuid::Uuid) -> Result<()> {
 #[tauri::command]
 pub async fn get_users() -> Result<Vec<Credentials>> {
     Ok(minecraft_auth::users().await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_oauth_code_from_url;
+
+    #[test]
+    fn extract_oauth_code_valid_and_percent_decoded() {
+        let simple = url::Url::parse(
+            "https://login.live.com/oauth20_desktop.srf?code=M.R3_BAY.abc123&lc=1033",
+        )
+        .unwrap();
+        assert_eq!(
+            extract_oauth_code_from_url(&simple),
+            Some("M.R3_BAY.abc123".to_string())
+        );
+
+        let encoded = url::Url::parse(
+            "https://login.live.com/oauth20_desktop.srf?state=xyz&code=abc%2Bdef%2F123%3D",
+        )
+        .unwrap();
+        assert_eq!(
+            extract_oauth_code_from_url(&encoded),
+            Some("abc+def/123=".to_string())
+        );
+    }
+
+    #[test]
+    fn extract_oauth_code_rejects_invalid_urls_and_missing_code() {
+        let wrong_host = url::Url::parse(
+            "https://evil.example/oauth20_desktop.srf?code=abc",
+        )
+        .unwrap();
+        assert_eq!(extract_oauth_code_from_url(&wrong_host), None);
+
+        let wrong_path =
+            url::Url::parse("https://login.live.com/other?code=abc").unwrap();
+        assert_eq!(extract_oauth_code_from_url(&wrong_path), None);
+
+        let suffix_spoof = url::Url::parse(
+            "https://login.live.com/oauth20_desktop.srf.evil?code=abc",
+        )
+        .unwrap();
+        assert_eq!(extract_oauth_code_from_url(&suffix_spoof), None);
+
+        let wrong_scheme = url::Url::parse(
+            "http://login.live.com/oauth20_desktop.srf?code=abc",
+        )
+        .unwrap();
+        assert_eq!(extract_oauth_code_from_url(&wrong_scheme), None);
+
+        let wrong_port = url::Url::parse(
+            "https://login.live.com:8443/oauth20_desktop.srf?code=abc",
+        )
+        .unwrap();
+        assert_eq!(extract_oauth_code_from_url(&wrong_port), None);
+
+        let with_userinfo = url::Url::parse(
+            "https://user@login.live.com/oauth20_desktop.srf?code=abc",
+        )
+        .unwrap();
+        assert_eq!(extract_oauth_code_from_url(&with_userinfo), None);
+
+        let missing_code = url::Url::parse(
+            "https://login.live.com/oauth20_desktop.srf?error=access_denied",
+        )
+        .unwrap();
+        assert_eq!(extract_oauth_code_from_url(&missing_code), None);
+    }
 }

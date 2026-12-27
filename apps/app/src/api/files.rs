@@ -743,3 +743,66 @@ pub async fn files_release_external<R: Runtime>(
     state.0.remove(&save_id);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_paths_records_dedups_evicts_fifo_and_clears() {
+        let dropped = DroppedPaths::default();
+        for i in 0..MAX_DROPPED_PATHS {
+            dropped.record(PathBuf::from(format!("file-{i}")));
+        }
+        assert!(dropped.contains(Path::new("file-0")));
+        assert!(dropped.contains(Path::new(&format!(
+            "file-{}",
+            MAX_DROPPED_PATHS - 1
+        ))));
+
+        dropped.record(PathBuf::from("file-0"));
+        {
+            let inner = dropped.0.lock().unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(inner.order.len(), MAX_DROPPED_PATHS);
+            assert_eq!(inner.set.len(), MAX_DROPPED_PATHS);
+        }
+
+        let extra_first = PathBuf::from(format!("file-{MAX_DROPPED_PATHS}"));
+        dropped.record(extra_first.clone());
+        assert!(!dropped.contains(Path::new("file-0")));
+        assert!(dropped.contains(Path::new("file-1")));
+        assert!(dropped.contains(&extra_first));
+
+        let extra_second =
+            PathBuf::from(format!("file-{}", MAX_DROPPED_PATHS + 1));
+        dropped.record(extra_second.clone());
+        assert!(!dropped.contains(Path::new("file-1")));
+        assert!(dropped.contains(Path::new("file-2")));
+        assert!(dropped.contains(&extra_second));
+
+        dropped.clear();
+        assert!(!dropped.contains(Path::new("file-2")));
+        assert!(!dropped.contains(&extra_second));
+        let inner = dropped.0.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(inner.order.is_empty());
+        assert!(inner.set.is_empty());
+    }
+
+    #[test]
+    fn is_loopback_host_accepts_only_loopback_hosts() {
+        assert!(is_loopback_host(Some("localhost")));
+        assert!(is_loopback_host(Some("LOCALHOST")));
+        assert!(is_loopback_host(Some("LocalHost")));
+        assert!(is_loopback_host(Some("127.0.0.1")));
+        assert!(is_loopback_host(Some("::1")));
+        assert!(is_loopback_host(Some("[::1]")));
+
+        assert!(!is_loopback_host(None));
+        assert!(!is_loopback_host(Some("")));
+        assert!(!is_loopback_host(Some("example.com")));
+        assert!(!is_loopback_host(Some("127.0.0.2")));
+        assert!(!is_loopback_host(Some("192.168.1.1")));
+        assert!(!is_loopback_host(Some("localhost.example.com")));
+        assert!(!is_loopback_host(Some("[::2]")));
+    }
+}

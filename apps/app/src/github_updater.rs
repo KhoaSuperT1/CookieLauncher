@@ -38,30 +38,37 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 pub(crate) const WAIT_PID_ENV_VAR: &str = "COOKIELAUNCHER_WAIT_PID";
 
 #[cfg(windows)]
-pub(crate) fn wait_for_previous_process_if_needed() {
+fn wait_for_pid(pid: u32, timeout_ms: u32) -> bool {
     use windows::Win32::{
-        Foundation::CloseHandle,
+        Foundation::{CloseHandle, WAIT_OBJECT_0},
         System::Threading::{
             OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
         },
     };
 
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+            return false;
+        };
+        let wait_result = WaitForSingleObject(handle, timeout_ms);
+        let _ = CloseHandle(handle);
+        wait_result == WAIT_OBJECT_0
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn wait_for_previous_process_if_needed() {
     let Ok(raw_pid) = std::env::var(WAIT_PID_ENV_VAR) else {
         return;
     };
     let Ok(pid) = raw_pid.trim().parse::<u32>() else {
         return;
     };
-    if pid == 0 || pid == std::process::id() {
-        return;
-    }
-
-    unsafe {
-        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            let _ = WaitForSingleObject(handle, 30_000);
-            let _ = CloseHandle(handle);
-        }
-    }
+    let _ = wait_for_pid(pid, 30_000);
 }
 
 #[cfg(not(windows))]
@@ -1815,5 +1822,22 @@ mod tests {
         assert!(!stale_setup_exe.exists());
         assert!(!stale_setup_part.exists());
         assert!(keep_other.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wait_for_pid_waits_for_exiting_child_process() {
+        assert!(!wait_for_pid(0, 100));
+        assert!(!wait_for_pid(std::process::id(), 100));
+
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/C", "ping -n 2 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        let waited = wait_for_pid(child.id(), 10_000);
+        let exited = matches!(child.try_wait(), Ok(Some(_)));
+        let _ = child.wait();
+        assert!(waited);
+        assert!(exited);
     }
 }

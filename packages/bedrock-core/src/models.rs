@@ -461,3 +461,15 @@ pub struct BedrockDirectoryMigrationResult {
     pub settings: BedrockSettings,
     pub cleanup_warning: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BedrockPackageCacheStats {
+    pub file_count: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BedrockClearCacheResult {
+    pub removed_files: u64,
+    pub freed_bytes: u64,
+}

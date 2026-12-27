@@ -63,7 +63,7 @@ fn instance_launch_url(
     server: Option<String>,
     singleplayer_world: Option<String>,
 ) -> Url {
-    let mut launch_url = Url::parse("modrinth://launch/instance")
+    let mut launch_url = Url::parse("cookielauncher://launch/instance")
         .expect("static launch URL should parse");
 
     launch_url
@@ -115,6 +115,37 @@ async fn cleanup_shortcut_artifact(path: &Path, existed: bool) {
             "failed to clean up shortcut artifact {}: {}",
             path.display(),
             error
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::instance_launch_url;
+
+    #[test]
+    fn instance_launch_url_uses_cookielauncher_scheme() {
+        let plain = instance_launch_url("inst-1".to_string(), None, None);
+        assert_eq!(plain.as_str(), "cookielauncher://launch/instance/inst-1");
+
+        let server = instance_launch_url(
+            "my inst".to_string(),
+            Some("play.example.com".to_string()),
+            None,
+        );
+        assert_eq!(
+            server.as_str(),
+            "cookielauncher://launch/instance/my%20inst?server=play.example.com"
+        );
+
+        let world = instance_launch_url(
+            "inst-2".to_string(),
+            None,
+            Some("My World".to_string()),
+        );
+        assert_eq!(
+            world.as_str(),
+            "cookielauncher://launch/instance/inst-2?singleplayer_world=My+World"
         );
     }
 }

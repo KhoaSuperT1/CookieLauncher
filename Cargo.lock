@@ -14609,7 +14609,7 @@ dependencies = [
 
 [[package]]
 name = "theseus_gui"
-version = "1.4.0"
+version = "1.4.1-hotfix"
 dependencies = [
  "anyhow",
  "bedrock-core",
@@ -14649,7 +14649,6 @@ dependencies = [
  "webview2-com",
  "windows 0.61.3",
  "windows-core 0.61.2",
- "zip",
 ]
 
 [[package]]

@@ -2,10 +2,12 @@ import { computed, ref, watch } from 'vue'
 
 import {
 	bedrockCancelTask,
+	bedrockClearPackageCache,
 	bedrockCreateComMojangBackup,
 	bedrockCreateInstallation,
 	bedrockDeleteInstallation,
 	bedrockDownloadAndExtractVersion,
+	bedrockGetPackageCacheStats,
 	bedrockGetSettings,
 	bedrockGetSystemStatus,
 	bedrockLaunchInstallation,
@@ -27,6 +29,7 @@ import {
 	type BedrockActiveTaskState,
 	type BedrockBackup,
 	type BedrockChannel,
+	type BedrockClearCacheResult,
 	type BedrockDirectoryKind,
 	type BedrockDirectoryMigrationPlan,
 	type BedrockDirectoryMigrationProgressEvent,
@@ -37,6 +40,7 @@ import {
 	type BedrockGlobalProgress,
 	type BedrockInstallation,
 	type BedrockLaunchResult,
+	type BedrockPackageCacheStats,
 	type BedrockPackageProgressEvent,
 	type BedrockPackageStage,
 	type BedrockSettings,
@@ -134,6 +138,8 @@ const lastLaunchResult = ref<BedrockLaunchResult | null>(null)
 const refreshingStatus = ref(false)
 const refreshingVersions = ref(false)
 const removingVersionUuids = ref<Set<string>>(new Set())
+const packageCacheStats = ref<BedrockPackageCacheStats | null>(null)
+const clearingPackageCache = ref(false)
 const savingSettings = ref(false)
 const error = ref<BedrockErrorPayload | string | null>(null)
 const autoCatalogRefreshed = ref(false)
@@ -604,6 +610,32 @@ async function removeVersionFiles(
 	}
 }
 
+async function refreshPackageCacheStats(): Promise<BedrockPackageCacheStats | null> {
+	try {
+		const stats = await bedrockGetPackageCacheStats()
+		packageCacheStats.value = stats
+		return stats
+	} catch (err) {
+		captureError(err)
+		return null
+	}
+}
+
+async function clearPackageCache(): Promise<BedrockClearCacheResult> {
+	clearingPackageCache.value = true
+	error.value = null
+	try {
+		const result = await bedrockClearPackageCache()
+		await refreshPackageCacheStats()
+		return result
+	} catch (err) {
+		captureError(err)
+		throw err
+	} finally {
+		clearingPackageCache.value = false
+	}
+}
+
 async function loadBackups(installationId?: string | null): Promise<BedrockBackup[] | null> {
 	const generation = ++backupsGeneration
 	loadingBackups.value = true
@@ -1058,6 +1090,8 @@ export function useBedrockStore() {
 		autoCatalogRefreshed,
 		removingVersionUuids,
 		isRemovingVersion,
+		packageCacheStats,
+		clearingPackageCache,
 		savingSettings,
 		error,
 		attachTaskListeners,
@@ -1070,6 +1104,8 @@ export function useBedrockStore() {
 		cancelTask,
 		cancelActiveTask,
 		removeVersionFiles,
+		refreshPackageCacheStats,
+		clearPackageCache,
 		launchInstallation,
 		playInstallation,
 		createBackup,

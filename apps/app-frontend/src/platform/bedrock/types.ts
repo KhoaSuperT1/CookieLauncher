@@ -129,6 +129,16 @@ export interface BedrockDirectoryMigrationResult {
 	cleanup_warning: string | null
 }
 
+export interface BedrockPackageCacheStats {
+	file_count: number
+	total_bytes: number
+}
+
+export interface BedrockClearCacheResult {
+	removed_files: number
+	freed_bytes: number
+}
+
 export interface BedrockVersion {
 	uuid: string
 	version_name: string

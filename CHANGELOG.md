@@ -1,6 +1,15 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of the key differences between **CookieLauncher (`v1.4.0`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of the key differences between **CookieLauncher (`v1.4.1-hotfix`)** and upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.1-hotfix
+
+- **Lazy `JavaEditionShell.vue` Split:** Extracted all Java Edition providers, modals, sidebar, clients, and hooks out of root `App.vue` into a lazy-loaded `JavaEditionShell.vue` chunk, plus lazy `AppActionBar`/`Breadcrumbs` inside `AppTitleBar` so `/` and `/bedrock/*` no longer eagerly evaluate the Java shell.
+- **Native `cookielauncher://` Deep Link:** Switched desktop deep-link registration (`tauri.conf.json`) and new instance shortcuts to `cookielauncher://launch/instance/...` while retaining `modrinth://` fallback parsing in `handler.rs` for existing shortcuts.
+- **Bedrock Package Cache Management UI:** Added `bedrock_get_package_cache_stats` / `bedrock_clear_package_cache` (locked, non-running, regular archive-only cleanup preserving extracted game files and `com.mojang` worlds) plus a **Downloaded package cache** row and **Clear cache** button under Bedrock Settings.
+- **Dependency Hygiene & Expanded Verification:** Removed unused `zip` dependency from `apps/app/Cargo.toml` (all orphan files preserved as requested); added unit tests covering `DroppedPaths` FIFO eviction, `is_loopback_host`, Microsoft OAuth `extract_oauth_code_from_url`, `wait_for_pid` Win32 process synchronization, `cookielauncher://` + legacy `modrinth://` parsing, Bedrock package cache stats/cleanup, simulated live-world flush before delete, and dev-mode relocation mapping.
+- **Live GUI Minimize/Restore Verification:** Tested `CookieLauncher.exe` cold-idle → minimize (12s) → restore (4s) on Windows with isolated `THESEUS_CONFIG_DIR`.
+- **Version bumped** to `1.4.1-hotfix` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`).
 
 ## What's New in v1.4.0
 

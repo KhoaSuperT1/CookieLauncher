@@ -62,6 +62,9 @@ const form = reactive({
 const validationError = ref<string | null>(null)
 const savedNotice = ref(false)
 const pickingDirKind = ref<BedrockDirectoryKind | null>(null)
+const loadingCacheStats = ref(false)
+const cacheNotice = ref<string | null>(null)
+const cacheError = ref<BedrockErrorPayload | string | null>(null)
 
 const migrationModalOpen = ref(false)
 const migrationLoadingPlan = ref(false)
@@ -87,6 +90,30 @@ const backupsDirDisplay = computed(
 		store.systemStatus.value?.default_backups_dir ??
 		'Default backups folder',
 )
+
+const packageCacheSummary = computed(() => {
+	const stats = store.packageCacheStats.value
+	if (!stats) {
+		return loadingCacheStats.value ? 'Checking...' : 'Unavailable'
+	}
+	if (stats.file_count === 0) {
+		return 'Empty'
+	}
+	const fileLabel = stats.file_count === 1 ? 'file' : 'files'
+	return `${stats.file_count} ${fileLabel} · ${formatBytes(stats.total_bytes)}`
+})
+
+const isClearCacheDisabled = computed(() => {
+	const stats = store.packageCacheStats.value
+	return (
+		!stats ||
+		stats.file_count === 0 ||
+		store.clearingPackageCache.value ||
+		store.systemStatus.value?.bedrock_running === true ||
+		store.migratingDirectory.value ||
+		store.activeTaskCount.value > 0
+	)
+})
 
 const backupLabel = ref('')
 const backupScope = ref('')
@@ -423,8 +450,31 @@ async function handleSave() {
 	}
 }
 
+async function handleClearPackageCache() {
+	if (isClearCacheDisabled.value) {
+		return
+	}
+	cacheNotice.value = null
+	cacheError.value = null
+	try {
+		const result = await store.clearPackageCache()
+		if (result.removed_files === 0) {
+			cacheNotice.value = 'Package cache is already empty.'
+		} else {
+			const fileLabel = result.removed_files === 1 ? 'file' : 'files'
+			cacheNotice.value = `Cleared ${result.removed_files} cached ${fileLabel} (${formatBytes(result.freed_bytes)}).`
+		}
+	} catch (err) {
+		cacheError.value = isBedrockErrorPayload(err) ? err : formatBedrockError(err)
+	}
+}
+
 onMounted(() => {
 	window.addEventListener('keydown', handleEscapeKey)
+	loadingCacheStats.value = true
+	void store.refreshPackageCacheStats().finally(() => {
+		loadingCacheStats.value = false
+	})
 })
 
 onUnmounted(() => {
@@ -612,6 +662,58 @@ onUnmounted(() => {
 							@click.stop="form.keep_downloaded_packages = !form.keep_downloaded_packages"
 						>
 							<span class="bedrock-switch-thumb" aria-hidden="true"></span>
+						</button>
+					</div>
+
+					<div class="cache-row">
+						<div class="cache-info">
+							<strong class="toggle-title">Downloaded package cache</strong>
+							<span class="cache-meta">{{ packageCacheSummary }}</span>
+						</div>
+						<button
+							type="button"
+							class="bedrock-btn"
+							:disabled="isClearCacheDisabled"
+							@click="handleClearPackageCache"
+						>
+							<RefreshCwIcon
+								v-if="store.clearingPackageCache.value"
+								class="btn-icon bedrock-spin"
+								aria-hidden="true"
+							/>
+							<span>{{ store.clearingPackageCache.value ? 'Clearing...' : 'Clear cache' }}</span>
+						</button>
+					</div>
+
+					<div v-if="cacheNotice" class="status-banner status-amber" role="status">
+						<CheckCircleIcon class="status-icon icon-amber" aria-hidden="true" />
+						<span class="status-message-flex">{{ cacheNotice }}</span>
+						<button
+							type="button"
+							class="inline-dismiss"
+							aria-label="Dismiss cache notice"
+							@click="cacheNotice = null"
+						>
+							<XIcon class="btn-icon" aria-hidden="true" />
+						</button>
+					</div>
+
+					<div v-if="cacheError" class="status-banner status-error" role="alert">
+						<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
+						<div class="inline-error-copy status-message-flex">
+							<strong v-if="getErrorCode(cacheError)">{{ getErrorCode(cacheError) }}</strong>
+							<span>{{ getErrorMessage(cacheError) }}</span>
+							<span v-if="getErrorHint(cacheError)" class="inline-error-hint">
+								{{ getErrorHint(cacheError) }}
+							</span>
+						</div>
+						<button
+							type="button"
+							class="inline-dismiss"
+							aria-label="Dismiss cache error"
+							@click="cacheError = null"
+						>
+							<XIcon class="btn-icon" aria-hidden="true" />
 						</button>
 					</div>
 
@@ -1370,6 +1472,29 @@ onUnmounted(() => {
 .toggle-title {
 	font-size: 0.86rem;
 	color: var(--bedrock-text-primary);
+}
+
+.cache-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.85rem 1rem;
+	border-radius: 10px;
+	border: 1px solid var(--bedrock-border);
+	background-color: var(--bedrock-surface-soft);
+}
+
+.cache-info {
+	display: flex;
+	flex-direction: column;
+	gap: 0.16rem;
+	min-width: 0;
+}
+
+.cache-meta {
+	font-size: 0.78rem;
+	color: var(--bedrock-text-secondary);
 }
 
 .quick-open-row {
