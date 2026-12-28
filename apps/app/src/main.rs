@@ -425,6 +425,7 @@ fn main() {
             bedrock_core::bedrock_open_data_folder,
             bedrock_core::bedrock_preview_directory_migration,
             bedrock_core::bedrock_migrate_directory,
+            bedrock_core::bedrock_import_content,
             github_updater::github_check_for_update,
             github_updater::github_skip_update_version,
             github_updater::github_clear_skipped_update,

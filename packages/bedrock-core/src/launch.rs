@@ -364,7 +364,8 @@ async fn launch_gdk_installation(
     };
     use crate::mojang_data::{
         default_gdk_com_mojang_dir_for_channel, ensure_live_com_mojang_not_reparse,
-        installation_has_com_mojang_data, maybe_auto_backup_live_com_mojang_with_progress,
+        gdk_user_com_mojang_dirs_for_channel, installation_has_com_mojang_data,
+        maybe_auto_backup_live_com_mojang_with_progress,
         sync_com_mojang_for_installation_with_progress,
     };
     use crate::paths::to_windows_long_path;
@@ -404,6 +405,9 @@ async fn launch_gdk_installation(
     let versions_root = resolve_versions_root(paths, &settings)?;
     let live_com_mojang_dir = default_gdk_com_mojang_dir_for_channel(version.channel)?;
 
+    let live_gdk_user_dirs = gdk_user_com_mojang_dirs_for_channel(version.channel)?;
+    let has_live_gdk_data = live_com_mojang_dir.exists() || !live_gdk_user_dirs.is_empty();
+
     let mut backup_id: Option<String> = None;
     let active_pkg = if eval == GdkInstallStatus::Exact {
         let exact = installed_packages[0].clone();
@@ -426,7 +430,7 @@ async fn launch_gdk_installation(
         .execute(db.pool())
         .await;
 
-        if live_com_mojang_dir.exists() {
+        if has_live_gdk_data {
             emit_stage(
                 sink.as_ref(),
                 &installation.id,
@@ -546,7 +550,7 @@ async fn launch_gdk_installation(
             .map(|meta| i64::try_from(meta.len()).unwrap_or(i64::MAX))
             .ok();
 
-        if live_com_mojang_dir.exists() {
+        if has_live_gdk_data {
             emit_stage(
                 sink.as_ref(),
                 &installation.id,
@@ -610,7 +614,7 @@ async fn launch_gdk_installation(
     ensure_live_com_mojang_not_reparse(&live_com_mojang_dir)?;
     let has_profile_data =
         installation_has_com_mojang_data(paths, &installation.directory_name);
-    if live_com_mojang_dir.exists() || has_profile_data {
+    if has_live_gdk_data || has_profile_data {
         emit_stage(
             sink.as_ref(),
             &installation.id,

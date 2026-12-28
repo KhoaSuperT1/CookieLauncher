@@ -141,6 +141,26 @@ export interface BedrockClearCacheResult {
 	freed_bytes: number
 }
 
+export type BedrockContentKind =
+	| 'world'
+	| 'resource_pack'
+	| 'behavior_pack'
+	| 'skin_pack'
+	| 'world_template'
+
+export interface BedrockImportedItem {
+	kind: BedrockContentKind
+	name: string
+	destination_path: string
+	file_count: number
+	total_bytes: number
+}
+
+export interface BedrockImportResult {
+	installation_id: string
+	imported: BedrockImportedItem[]
+}
+
 export interface BedrockVersion {
 	uuid: string
 	version_name: string
@@ -281,6 +301,35 @@ export function isBedrockErrorPayload(err: unknown): err is BedrockErrorPayload 
 		typeof candidate.message === 'string' &&
 		typeof candidate.recoverable === 'boolean'
 	)
+}
+
+export function formatBedrockImportSummary(
+	result: BedrockImportResult,
+	installationName: string,
+): string {
+	const count = result.imported.length
+	if (count === 0) {
+		return `Imported into ${installationName}.`
+	}
+	if (count === 1) {
+		const item = result.imported[0]
+		return `Imported ${item.name} into ${installationName} → ${item.destination_path}`
+	}
+	const names = result.imported.map((entry) => entry.name).join(', ')
+	const parentDirs = Array.from(
+		new Set(
+			result.imported.map((entry) => {
+				const lastSep = Math.max(
+					entry.destination_path.lastIndexOf('\\'),
+					entry.destination_path.lastIndexOf('/'),
+				)
+				return lastSep > 0
+					? entry.destination_path.slice(0, lastSep)
+					: entry.destination_path
+			}),
+		),
+	).join(', ')
+	return `Imported ${count} items into ${installationName}: ${names} (${parentDirs})`
 }
 
 export function formatBedrockError(err: unknown): string {

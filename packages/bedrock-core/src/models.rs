@@ -478,3 +478,28 @@ pub struct BedrockClearCacheResult {
     pub removed_files: u64,
     pub freed_bytes: u64,
 }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BedrockContentKind {
+    World,
+    ResourcePack,
+    BehaviorPack,
+    SkinPack,
+    WorldTemplate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BedrockImportedItem {
+    pub kind: BedrockContentKind,
+    pub name: String,
+    pub destination_path: String,
+    pub file_count: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BedrockImportResult {
+    pub installation_id: String,
+    pub imported: Vec<BedrockImportedItem>,
+}

@@ -6,6 +6,7 @@ import {
 	CubeIcon,
 	ExternalIcon,
 	FolderOpenIcon,
+	ImportIcon,
 	PlusIcon,
 	RefreshCwIcon,
 	TagIcon,
@@ -23,6 +24,7 @@ import {
 	type BedrockPackageStage,
 	type BedrockVersion,
 	formatBedrockError,
+	formatBedrockImportSummary,
 	formatBedrockVersionDisplayName,
 	isBedrockErrorPayload,
 } from '@/platform/bedrock/types'
@@ -45,8 +47,11 @@ const store = useBedrockStore()
 const selectorOpen = ref(false)
 const selectorRef = ref<HTMLElement | null>(null)
 const launchError = ref<BedrockErrorPayload | string | null>(null)
+const importError = ref<BedrockErrorPayload | string | null>(null)
+const importSuccess = ref<string | null>(null)
 const dismissedLaunchKey = ref<string | null>(null)
 let successTimer: ReturnType<typeof setTimeout> | null = null
+let importSuccessTimer: ReturnType<typeof setTimeout> | null = null
 
 const activeInstallation = computed(() => store.selectedInstallation.value)
 const isLaunching = computed(() => store.launchingInstallationId.value !== null)
@@ -119,7 +124,9 @@ const activeVersionTask = computed(() => {
 	return store.activeTasks.value[concrete.uuid] ?? null
 })
 
-const isBusy = computed(() => isLaunching.value || activeVersionTask.value !== null)
+const isBusy = computed(
+	() => isLaunching.value || activeVersionTask.value !== null || store.importingContent.value,
+)
 
 const playButtonLabel = computed(() => {
 	const task = activeVersionTask.value
@@ -138,6 +145,9 @@ const playButtonLabel = computed(() => {
 	if (isLaunching.value) {
 		const stage = store.packageProgress.value?.stage
 		return stage ? STAGE_CTA[stage] : 'LAUNCHING...'
+	}
+	if (store.importingContent.value) {
+		return 'IMPORTING...'
 	}
 	if (!activeInstallation.value) {
 		return 'PLAY'
@@ -187,6 +197,19 @@ const showLaunchToast = computed(
 	() => activeLaunchResult.value !== null && activeLaunchKey.value !== dismissedLaunchKey.value,
 )
 
+const importErrorCode = computed(() =>
+	isBedrockErrorPayload(importError.value) ? importError.value.code : null,
+)
+
+const importErrorMessage = computed(() => {
+	if (!importError.value) {
+		return null
+	}
+	return isBedrockErrorPayload(importError.value)
+		? importError.value.message
+		: formatBedrockError(importError.value)
+})
+
 const showRefreshingCatalogPill = computed(
 	() => store.refreshingVersions.value && concreteVersions.value.length <= 1,
 )
@@ -198,10 +221,20 @@ function clearSuccessTimer() {
 	}
 }
 
+function clearImportSuccessTimer() {
+	if (importSuccessTimer !== null) {
+		clearTimeout(importSuccessTimer)
+		importSuccessTimer = null
+	}
+}
+
 watch(
 	() => store.selectedInstallationId.value,
 	() => {
 		launchError.value = null
+		importError.value = null
+		importSuccess.value = null
+		clearImportSuccessTimer()
 	},
 )
 
@@ -250,6 +283,9 @@ async function handlePlayClick() {
 	}
 	selectorOpen.value = false
 	launchError.value = null
+	importError.value = null
+	importSuccess.value = null
+	clearImportSuccessTimer()
 	dismissedLaunchKey.value = null
 	const outcome = await store.playInstallation(active.id)
 	if (outcome.error) {
@@ -260,6 +296,35 @@ async function handlePlayClick() {
 function handleOpenFolder() {
 	const active = activeInstallation.value
 	void store.openDataFolder(active ? `installation:${active.id}` : 'root')
+}
+
+async function handleImportContent() {
+	const active = activeInstallation.value
+	if (!active || isBusy.value) {
+		return
+	}
+	selectorOpen.value = false
+	launchError.value = null
+	importError.value = null
+	importSuccess.value = null
+	clearImportSuccessTimer()
+	const outcome = await store.pickAndImportContent(active.id)
+	if (outcome.cancelled) {
+		return
+	}
+	if (outcome.result) {
+		importSuccess.value = formatBedrockImportSummary(outcome.result, active.name)
+		importSuccessTimer = setTimeout(() => {
+			importSuccess.value = null
+		}, 6000)
+	} else {
+		importError.value = outcome.error ?? 'Failed to import content.'
+	}
+}
+
+function dismissImportSuccess() {
+	clearImportSuccessTimer()
+	importSuccess.value = null
 }
 
 function dismissLaunchToast() {
@@ -274,6 +339,7 @@ onMounted(() => {
 
 onUnmounted(() => {
 	clearSuccessTimer()
+	clearImportSuccessTimer()
 	document.removeEventListener('pointerdown', handleDocumentPointerDown)
 	document.removeEventListener('keydown', handleDocumentKeydown)
 })
@@ -439,6 +505,42 @@ onUnmounted(() => {
 				</button>
 			</div>
 
+			<div v-else-if="importErrorMessage" class="floating-toast toast-danger" role="alert">
+				<TriangleAlertIcon class="toast-icon toast-icon-danger" aria-hidden="true" />
+				<div class="toast-body">
+					<strong class="toast-title">{{ importErrorCode ?? 'Import Failed' }}</strong>
+					<span class="toast-text">{{ importErrorMessage }}</span>
+				</div>
+				<button
+					type="button"
+					class="toast-close"
+					aria-label="Dismiss import error"
+					@click="importError = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
+			<div
+				v-else-if="importSuccess"
+				class="floating-toast toast-success"
+				role="status"
+			>
+				<CheckCircleIcon class="toast-icon toast-icon-amber" aria-hidden="true" />
+				<div class="toast-body">
+					<strong class="toast-title">Content Imported</strong>
+					<span class="toast-text">{{ importSuccess }}</span>
+				</div>
+				<button
+					type="button"
+					class="toast-close"
+					aria-label="Dismiss import notification"
+					@click="dismissImportSuccess"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
 			<div
 				v-else-if="showLaunchToast && activeLaunchResult"
 				class="floating-toast"
@@ -587,6 +689,16 @@ onUnmounted(() => {
 						Latest
 					</span>
 				</div>
+				<button
+					type="button"
+					class="bedrock-btn bedrock-btn-icon"
+					:disabled="!activeInstallation || isBusy"
+					aria-label="Import World / Pack"
+					title="Import World / Pack (.mcworld, .mcpack, .mcaddon, .mctemplate)"
+					@click="handleImportContent"
+				>
+					<ImportIcon class="btn-icon" aria-hidden="true" />
+				</button>
 				<button
 					type="button"
 					class="bedrock-btn bedrock-btn-icon"

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {
+	CheckCircleIcon,
 	CheckIcon,
 	CopyIcon,
 	CubeIcon,
 	EditIcon,
 	FolderOpenIcon,
+	ImportIcon,
 	LayersIcon,
 	MoreHorizontalIcon,
 	PlayIcon,
@@ -22,6 +24,7 @@ import {
 	type BedrockInstallation,
 	type BedrockVersion,
 	formatBedrockError,
+	formatBedrockImportSummary,
 	formatBedrockVersionDisplayName,
 	isBedrockErrorPayload,
 } from '@/platform/bedrock/types'
@@ -46,6 +49,7 @@ const showBetas = ref(true)
 const installedOnly = ref(false)
 const openMenuId = ref<string | null>(null)
 const actionError = ref<BedrockErrorPayload | string | null>(null)
+const importSuccessMessage = ref<string | null>(null)
 const duplicatingId = ref<string | null>(null)
 
 const showCreateModal = ref(false)
@@ -81,6 +85,7 @@ const concreteVersions = computed(() =>
 )
 
 const isLaunching = computed(() => store.launchingInstallationId.value !== null)
+const isBusy = computed(() => isLaunching.value || store.importingContent.value)
 
 const defaultVersionUuid = computed(
 	() =>
@@ -339,11 +344,12 @@ function handleDocumentPointerDown(event: PointerEvent) {
 }
 
 async function handlePlay(item: BedrockInstallation) {
-	if (isLaunching.value) {
+	if (isBusy.value) {
 		return
 	}
 	openMenuId.value = null
 	actionError.value = null
+	importSuccessMessage.value = null
 	const outcome = await store.playInstallation(item.id)
 	if (outcome.error) {
 		actionError.value = outcome.error
@@ -353,6 +359,24 @@ async function handlePlay(item: BedrockInstallation) {
 function handleOpenFolder(item: BedrockInstallation) {
 	openMenuId.value = null
 	void store.openDataFolder(`installation:${item.id}`)
+}
+
+async function handleImportContent(item: BedrockInstallation) {
+	if (isBusy.value) {
+		return
+	}
+	openMenuId.value = null
+	actionError.value = null
+	importSuccessMessage.value = null
+	const outcome = await store.pickAndImportContent(item.id)
+	if (outcome.cancelled) {
+		return
+	}
+	if (outcome.result) {
+		importSuccessMessage.value = formatBedrockImportSummary(outcome.result, item.name)
+	} else {
+		actionError.value = outcome.error ?? 'Failed to import content.'
+	}
 }
 
 async function handleDuplicate(item: BedrockInstallation) {
@@ -642,6 +666,21 @@ onUnmounted(() => {
 				</button>
 			</div>
 
+			<div v-if="importSuccessMessage" class="inline-banner is-success" role="status">
+				<CheckCircleIcon class="banner-icon" aria-hidden="true" />
+				<div class="banner-copy">
+					<span>{{ importSuccessMessage }}</span>
+				</div>
+				<button
+					type="button"
+					class="banner-close"
+					aria-label="Dismiss message"
+					@click="importSuccessMessage = null"
+				>
+					<XIcon class="btn-icon" aria-hidden="true" />
+				</button>
+			</div>
+
 			<div
 				v-if="store.loading.value && store.installations.value.length === 0"
 				class="bedrock-card empty-panel"
@@ -702,6 +741,12 @@ onUnmounted(() => {
 									{{ formatChannelLabel(resolveVersionInfo(item.version_uuid).channel) }}
 								</span>
 								<span
+									v-if="store.importingInstallationId.value === item.id"
+									class="bedrock-badge bedrock-badge-amber"
+								>
+									Importing...
+								</span>
+								<span
 									v-if="store.selectedInstallationId.value === item.id"
 									class="bedrock-badge bedrock-badge-amber"
 								>
@@ -728,7 +773,7 @@ onUnmounted(() => {
 						<button
 							type="button"
 							class="bedrock-btn bedrock-btn-primary"
-							:disabled="isLaunching"
+							:disabled="isBusy"
 							:aria-label="`Play ${item.name}`"
 							@click="handlePlay(item)"
 						>
@@ -759,7 +804,23 @@ onUnmounted(() => {
 							</button>
 
 							<div v-if="openMenuId === item.id" class="more-popover" role="menu">
-								<button type="button" role="menuitem" class="menu-item" @click="openEditModal(item)">
+								<button
+									type="button"
+									role="menuitem"
+									class="menu-item"
+									:disabled="isBusy"
+									@click="handleImportContent(item)"
+								>
+									<ImportIcon class="btn-icon" aria-hidden="true" />
+									<span>{{ store.importingInstallationId.value === item.id ? 'Importing...' : 'Import World / Pack' }}</span>
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									class="menu-item"
+									:disabled="isBusy"
+									@click="openEditModal(item)"
+								>
 									<EditIcon class="btn-icon" aria-hidden="true" />
 									<span>Edit</span>
 								</button>
@@ -767,7 +828,7 @@ onUnmounted(() => {
 									type="button"
 									role="menuitem"
 									class="menu-item"
-									:disabled="duplicatingId === item.id"
+									:disabled="isBusy || duplicatingId === item.id"
 									@click="handleDuplicate(item)"
 								>
 									<CopyIcon class="btn-icon" aria-hidden="true" />
@@ -778,6 +839,7 @@ onUnmounted(() => {
 									type="button"
 									role="menuitem"
 									class="menu-item is-danger"
+									:disabled="isBusy"
 									@click="openDeleteModal(item)"
 								>
 									<TrashIcon class="btn-icon" aria-hidden="true" />
@@ -1304,6 +1366,16 @@ onUnmounted(() => {
 	padding: 0.6rem 0.75rem;
 }
 
+.inline-banner.is-success {
+	border-color: var(--bedrock-brand-border);
+	background-color: var(--bedrock-brand-soft);
+	color: var(--bedrock-brand-hover);
+}
+
+.inline-banner.is-success .banner-close {
+	color: var(--bedrock-brand-hover);
+}
+
 .banner-icon {
 	width: 15px;
 	height: 15px;
@@ -1499,7 +1571,7 @@ onUnmounted(() => {
 	top: calc(100% + 6px);
 	right: 0;
 	z-index: 40;
-	min-width: 164px;
+	min-width: 196px;
 	padding: 0.35rem;
 	border-radius: 12px;
 	border: 1px solid var(--bedrock-border);

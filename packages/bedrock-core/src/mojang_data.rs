@@ -16,7 +16,7 @@ use crate::versions::is_strict_child_of;
 use chrono::Utc;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -58,7 +58,7 @@ pub fn active_synced_key_for_channel_and_format(
     }
 }
 
-async fn resolve_installation_target(
+pub(crate) async fn resolve_installation_target(
     pool: &SqlitePool,
     installation: &BedrockInstallation,
 ) -> (BedrockChannel, BedrockPackageFormat) {
@@ -91,6 +91,15 @@ async fn resolve_installation_target(
     }
 }
 pub const AUTO_BACKUP_LABEL_PREFIX: &str = "Auto backup before ";
+const GDK_USERS_ZIP_PREFIX: &str = "__gdk_users__";
+const TEMP_DIR_PREFIXES: &[&str] = &[
+    ".staging-",
+    ".restoring-",
+    ".rollback-",
+    ".revert-",
+    ".migrating-",
+    ".deleting-",
+];
 
 const MAX_BACKUP_LABEL_CHARS: usize = 120;
 const MIN_BACKUP_FREE_DISK_BYTES: u64 = 256 * 1024 * 1024;
@@ -240,21 +249,359 @@ pub(crate) fn resolve_backups_root(
     }
 }
 
-pub(crate) fn detect_live_com_mojang_dir() -> Result<PathBuf> {
-    let gdk_dir = default_gdk_com_mojang_dir()?;
-    let uwp_dir = default_uwp_com_mojang_dir()?;
-    if gdk_dir.exists() {
-        return Ok(gdk_dir);
-    }
-    if uwp_dir.exists() {
-        return Ok(uwp_dir);
-    }
-    if crate::system::detect_installed_package_format_best_effort()
-        == Some(BedrockPackageFormat::GdkMsixvc)
+pub fn default_gdk_users_dir_for_channel(channel: BedrockChannel) -> Result<PathBuf> {
+    #[cfg(windows)]
     {
-        Ok(gdk_dir)
+        let app_data = dirs::data_dir().ok_or_else(|| {
+            BedrockError::InvalidPathOrTraversal(
+                "Unable to resolve Windows Roaming AppData directory".to_string(),
+            )
+        })?;
+        Ok(app_data.join(channel.gdk_data_folder_name()).join("Users"))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = channel;
+        Err(BedrockError::UnsupportedPlatform(
+            "Default Minecraft Bedrock GDK Users path is only available on Windows".to_string(),
+        ))
+    }
+}
+
+pub(crate) fn gdk_users_dir_from_shared_com_mojang(live_com_mojang_dir: &Path) -> Option<PathBuf> {
+    let name = live_com_mojang_dir.file_name()?.to_str()?;
+    if !name.eq_ignore_ascii_case("com.mojang") {
+        return None;
+    }
+    let games = live_com_mojang_dir.parent()?;
+    if !games.file_name()?.to_str()?.eq_ignore_ascii_case("games") {
+        return None;
+    }
+    let shared = games.parent()?;
+    if !shared.file_name()?.to_str()?.eq_ignore_ascii_case("Shared") {
+        return None;
+    }
+    let users = shared.parent()?;
+    if !users.file_name()?.to_str()?.eq_ignore_ascii_case("Users") {
+        return None;
+    }
+    Some(users.to_path_buf())
+}
+
+fn is_temp_dir_name(name: &str) -> bool {
+    TEMP_DIR_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+pub(crate) fn discover_gdk_user_com_mojang_dirs(users_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let long_users = to_windows_long_path(users_dir);
+    let users_meta = match std::fs::symlink_metadata(&long_users) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(map_data_io_error(users_dir, err)),
+    };
+    if is_reparse_point_or_symlink(&users_meta) || !users_meta.is_dir() {
+        return Err(BedrockError::InvalidPathOrTraversal(format!(
+            "GDK Users directory '{}' must be a regular directory",
+            users_dir.display()
+        )));
+    }
+
+    let mut found = Vec::new();
+    let entries = std::fs::read_dir(&long_users).map_err(|err| map_data_io_error(users_dir, err))?;
+    for item in entries {
+        let entry = item.map_err(|err| map_data_io_error(users_dir, err))?;
+        let name_os = entry.file_name();
+        let Some(uid) = name_os.to_str() else {
+            continue;
+        };
+        if uid.eq_ignore_ascii_case("Shared") || is_temp_dir_name(uid) {
+            continue;
+        }
+        if validate_directory_name(uid).is_err() {
+            tracing::warn!("Skipping GDK user folder with unexpected name '{uid}'");
+            continue;
+        }
+        let user_root = users_dir.join(uid);
+        let Ok(user_meta) = std::fs::symlink_metadata(to_windows_long_path(&user_root)) else {
+            continue;
+        };
+        if is_reparse_point_or_symlink(&user_meta) || !user_meta.is_dir() {
+            continue;
+        }
+        let games_dir = user_root.join("games");
+        let games_meta = match std::fs::symlink_metadata(to_windows_long_path(&games_dir)) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(map_data_io_error(&games_dir, err)),
+        };
+        if is_reparse_point_or_symlink(&games_meta) || !games_meta.is_dir() {
+            return Err(BedrockError::InvalidPathOrTraversal(format!(
+                "Refusing to access symlink or reparse point '{}'",
+                games_dir.display()
+            )));
+        }
+        let com_mojang = games_dir.join("com.mojang");
+        ensure_live_com_mojang_not_reparse(&com_mojang)?;
+        found.push((uid.to_string(), com_mojang));
+    }
+
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(found)
+}
+
+pub(crate) fn gdk_user_com_mojang_dirs_for_channel(
+    channel: BedrockChannel,
+) -> Result<Vec<(String, PathBuf)>> {
+    let users_dir = default_gdk_users_dir_for_channel(channel)?;
+    discover_gdk_user_com_mojang_dirs(&users_dir)
+}
+
+pub(crate) fn pick_preferred_gdk_user_dir(
+    dirs: &[(String, PathBuf)],
+) -> Option<(String, PathBuf)> {
+    let mut existing: Vec<(Option<std::time::SystemTime>, &String, &PathBuf)> = dirs
+        .iter()
+        .filter(|(_, path)| path.is_dir())
+        .map(|(uid, path)| {
+            let worlds = path.join("minecraftWorlds");
+            let mtime = std::fs::symlink_metadata(to_windows_long_path(&worlds))
+                .and_then(|meta| meta.modified())
+                .ok()
+                .or_else(|| {
+                    std::fs::symlink_metadata(to_windows_long_path(path))
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                });
+            (mtime, uid, path)
+        })
+        .collect();
+    if existing.is_empty() {
+        return dirs.first().cloned();
+    }
+    existing.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    existing
+        .first()
+        .map(|(_, uid, path)| ((*uid).clone(), (*path).clone()))
+}
+
+pub(crate) fn installation_gdk_users_dir(
+    paths: &BedrockPaths,
+    directory_name: &str,
+) -> Result<PathBuf> {
+    validate_directory_name(directory_name)?;
+    let installations_root = paths.installations_dir();
+    let inst_dir = installations_root.join(directory_name);
+    if inst_dir.parent() != Some(installations_root.as_path()) {
+        return Err(BedrockError::InvalidPathOrTraversal(format!(
+            "Installation directory '{}' escapes installations root",
+            inst_dir.display()
+        )));
+    }
+    ensure_not_reparse_if_exists(&inst_dir)?;
+    let gdk_users = inst_dir.join("gdk-users");
+    if gdk_users.parent() != Some(inst_dir.as_path()) {
+        return Err(BedrockError::InvalidPathOrTraversal(format!(
+            "Profile GDK users directory '{}' escapes installation directory",
+            gdk_users.display()
+        )));
+    }
+    ensure_not_reparse_if_exists(&gdk_users)?;
+    Ok(gdk_users)
+}
+
+pub(crate) fn installation_gdk_user_com_mojang_dir(
+    paths: &BedrockPaths,
+    directory_name: &str,
+    user_id: &str,
+) -> Result<PathBuf> {
+    validate_directory_name(user_id)?;
+    if user_id.eq_ignore_ascii_case("Shared") {
+        return Err(BedrockError::InvalidPathOrTraversal(
+            "GDK user ID cannot be 'Shared'".to_string(),
+        ));
+    }
+    let gdk_users = installation_gdk_users_dir(paths, directory_name)?;
+    let user_dir = gdk_users.join(user_id);
+    if user_dir.parent() != Some(gdk_users.as_path()) {
+        return Err(BedrockError::InvalidPathOrTraversal(format!(
+            "Profile GDK user directory '{}' escapes gdk-users root",
+            user_dir.display()
+        )));
+    }
+    ensure_not_reparse_if_exists(&user_dir)?;
+    let profile_dir = user_dir.join("com.mojang");
+    if profile_dir.parent() != Some(user_dir.as_path()) {
+        return Err(BedrockError::InvalidPathOrTraversal(format!(
+            "Profile GDK com.mojang directory '{}' escapes user directory",
+            profile_dir.display()
+        )));
+    }
+    ensure_not_reparse_if_exists(&profile_dir)?;
+    Ok(profile_dir)
+}
+
+pub(crate) fn discover_profile_gdk_user_dirs(
+    paths: &BedrockPaths,
+    directory_name: &str,
+) -> Result<Vec<(String, PathBuf)>> {
+    let gdk_users = installation_gdk_users_dir(paths, directory_name)?;
+    let long_root = to_windows_long_path(&gdk_users);
+    if !long_root.exists() {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    let entries = std::fs::read_dir(&long_root).map_err(|err| map_data_io_error(&gdk_users, err))?;
+    for item in entries {
+        let entry = item.map_err(|err| map_data_io_error(&gdk_users, err))?;
+        let name_os = entry.file_name();
+        let Some(uid) = name_os.to_str() else {
+            continue;
+        };
+        if uid.eq_ignore_ascii_case("Shared") || is_temp_dir_name(uid) {
+            continue;
+        }
+        if validate_directory_name(uid).is_err() {
+            continue;
+        }
+        let com_mojang = installation_gdk_user_com_mojang_dir(paths, directory_name, uid)?;
+        if com_mojang.is_dir() {
+            found.push((uid.to_string(), com_mojang));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(found)
+}
+
+struct LiveComMojangCandidates {
+    release_gdk_users: Vec<(String, PathBuf)>,
+    release_gdk_shared: PathBuf,
+    release_uwp: PathBuf,
+    preview_gdk_users: Vec<(String, PathBuf)>,
+    preview_gdk_shared: PathBuf,
+    preview_uwp: PathBuf,
+    installed_format: Option<BedrockPackageFormat>,
+}
+
+fn discover_live_com_mojang_candidates() -> Result<LiveComMojangCandidates> {
+    Ok(LiveComMojangCandidates {
+        release_gdk_users: gdk_user_com_mojang_dirs_for_channel(BedrockChannel::Release)?,
+        release_gdk_shared: default_gdk_com_mojang_dir_for_channel(BedrockChannel::Release)?,
+        release_uwp: default_uwp_com_mojang_dir_for_channel(BedrockChannel::Release)?,
+        preview_gdk_users: gdk_user_com_mojang_dirs_for_channel(BedrockChannel::Preview)?,
+        preview_gdk_shared: default_gdk_com_mojang_dir_for_channel(BedrockChannel::Preview)?,
+        preview_uwp: default_uwp_com_mojang_dir_for_channel(BedrockChannel::Preview)?,
+        installed_format: crate::system::detect_installed_package_format_best_effort(),
+    })
+}
+
+pub(crate) fn detect_live_com_mojang_dir() -> Result<PathBuf> {
+    let c = discover_live_com_mojang_candidates()?;
+    Ok(pick_live_com_mojang_dir(
+        &c.release_gdk_users,
+        &c.release_gdk_shared,
+        &c.release_uwp,
+        &c.preview_gdk_users,
+        &c.preview_gdk_shared,
+        &c.preview_uwp,
+        c.installed_format,
+    ))
+}
+
+pub(crate) fn detect_live_backup_root_dir() -> Result<PathBuf> {
+    let c = discover_live_com_mojang_candidates()?;
+    Ok(pick_live_backup_root_dir(
+        &c.release_gdk_users,
+        &c.release_gdk_shared,
+        &c.release_uwp,
+        &c.preview_gdk_users,
+        &c.preview_gdk_shared,
+        &c.preview_uwp,
+        c.installed_format,
+    ))
+}
+
+pub(crate) fn pick_live_backup_root_dir(
+    release_gdk_users: &[(String, PathBuf)],
+    release_gdk_shared: &Path,
+    release_uwp: &Path,
+    preview_gdk_users: &[(String, PathBuf)],
+    preview_gdk_shared: &Path,
+    preview_uwp: &Path,
+    installed_format: Option<BedrockPackageFormat>,
+) -> PathBuf {
+    if release_gdk_shared.is_dir() || release_gdk_users.iter().any(|(_, p)| p.is_dir()) {
+        return release_gdk_shared.to_path_buf();
+    }
+    if release_uwp.is_dir() {
+        return release_uwp.to_path_buf();
+    }
+    if preview_gdk_shared.is_dir() || preview_gdk_users.iter().any(|(_, p)| p.is_dir()) {
+        return preview_gdk_shared.to_path_buf();
+    }
+    if preview_uwp.is_dir() {
+        return preview_uwp.to_path_buf();
+    }
+    if installed_format == Some(BedrockPackageFormat::GdkMsixvc) {
+        release_gdk_shared.to_path_buf()
     } else {
-        Ok(uwp_dir)
+        release_uwp.to_path_buf()
+    }
+}
+
+async fn detect_live_backup_root_dir_async() -> Result<PathBuf> {
+    tokio::task::spawn_blocking(detect_live_backup_root_dir)
+        .await
+        .map_err(|err| {
+            BedrockError::WinRtError(format!("Backup root detection worker failed: {err}"))
+        })?
+}
+
+pub(crate) fn pick_live_com_mojang_dir(
+    release_gdk_users: &[(String, PathBuf)],
+    release_gdk_shared: &Path,
+    release_uwp: &Path,
+    preview_gdk_users: &[(String, PathBuf)],
+    preview_gdk_shared: &Path,
+    preview_uwp: &Path,
+    installed_format: Option<BedrockPackageFormat>,
+) -> PathBuf {
+    if let Some((_, dir)) = pick_preferred_gdk_user_dir(
+        &release_gdk_users
+            .iter()
+            .filter(|(_, p)| p.is_dir())
+            .cloned()
+            .collect::<Vec<_>>(),
+    ) {
+        return dir;
+    }
+    if release_gdk_shared.is_dir() {
+        return release_gdk_shared.to_path_buf();
+    }
+    if release_uwp.is_dir() {
+        return release_uwp.to_path_buf();
+    }
+    if let Some((_, dir)) = pick_preferred_gdk_user_dir(
+        &preview_gdk_users
+            .iter()
+            .filter(|(_, p)| p.is_dir())
+            .cloned()
+            .collect::<Vec<_>>(),
+    ) {
+        return dir;
+    }
+    if preview_gdk_shared.is_dir() {
+        return preview_gdk_shared.to_path_buf();
+    }
+    if preview_uwp.is_dir() {
+        return preview_uwp.to_path_buf();
+    }
+    if installed_format == Some(BedrockPackageFormat::GdkMsixvc) {
+        release_gdk_shared.to_path_buf()
+    } else {
+        release_uwp.to_path_buf()
     }
 }
 
@@ -270,6 +617,9 @@ pub(crate) fn installation_has_com_mojang_data(paths: &BedrockPaths, directory_n
     installation_com_mojang_dir(paths, directory_name)
         .ok()
         .is_some_and(|dir| dir.exists())
+        || discover_profile_gdk_user_dirs(paths, directory_name)
+            .ok()
+            .is_some_and(|dirs| !dirs.is_empty())
 }
 
 pub fn default_uwp_com_mojang_dir() -> Result<PathBuf> {
@@ -354,7 +704,7 @@ fn copy_dir_streaming_with_progress(
                 .map_err(|err| map_data_io_error(&entry_path, err))?;
             if is_reparse_point_or_symlink(&entry_meta) {
                 return Err(BedrockError::InvalidPathOrTraversal(format!(
-                    "Refusing to follow symlink or reparse point '{}'",
+                    "Refusing to follow symlink or reparse point '{}'. Remove the symlink or replace it with a real folder/file inside your external world or pack.",
                     entry_path.display()
                 )));
             }
@@ -515,10 +865,16 @@ pub async fn maybe_auto_backup_live_com_mojang_with_progress(
     on_progress: Option<ProgressCallback>,
 ) -> Result<Option<String>> {
     ensure_live_com_mojang_not_reparse(live_com_mojang_dir)?;
-    if !settings.auto_backup_before_switch
-        || !live_com_mojang_dir.exists()
-        || !dir_has_entries(live_com_mojang_dir)?
-    {
+    let live_has_shared =
+        live_com_mojang_dir.exists() && dir_has_entries(live_com_mojang_dir)?;
+    let live_gdk_users = gdk_users_dir_from_shared_com_mojang(live_com_mojang_dir)
+        .map(|users_dir| discover_gdk_user_com_mojang_dirs(&users_dir))
+        .transpose()?
+        .unwrap_or_default();
+    let live_has_users = live_gdk_users
+        .iter()
+        .any(|(_, dir)| dir.is_dir() && dir_has_entries(dir).unwrap_or(false));
+    if !settings.auto_backup_before_switch || (!live_has_shared && !live_has_users) {
         if let Some(cb) = on_progress {
             cb(30);
         }
@@ -536,9 +892,7 @@ pub async fn maybe_auto_backup_live_com_mojang_with_progress(
                 .map(|inst| inst.id)
         }
         None => {
-            let target_profile_dir =
-                installation_com_mojang_dir(paths, &target_installation.directory_name)?;
-            if !target_profile_dir.exists() {
+            if !installation_has_com_mojang_data(paths, &target_installation.directory_name) {
                 Some(target_installation.id.clone())
             } else {
                 None
@@ -558,6 +912,7 @@ pub async fn maybe_auto_backup_live_com_mojang_with_progress(
         pool,
         &backups_dir,
         live_com_mojang_dir,
+        live_gdk_users,
         owner_id,
         label,
         buffer_bytes,
@@ -602,20 +957,41 @@ pub async fn sync_com_mojang_for_installation_with_progress(
     let active_id =
         get_active_synced_installation_id_for_channel_and_format(pool, channel, format).await?;
     let target_profile_dir = installation_com_mojang_dir(paths, &target_installation.directory_name)?;
-    ensure_live_com_mojang_not_reparse(live_com_mojang_dir)?;
-    if let Some(live_parent) = live_com_mojang_dir.parent() {
-        ensure_not_reparse_if_exists(live_parent)?;
-    }
+    ensure_com_mojang_ancestors_not_reparse(live_com_mojang_dir)?;
+
+    let gdk_users_dir = if format == BedrockPackageFormat::GdkMsixvc {
+        gdk_users_dir_from_shared_com_mojang(live_com_mojang_dir)
+    } else {
+        None
+    };
 
     if active_id.is_none() {
         let live_exists = live_com_mojang_dir.exists();
         let target_exists = target_profile_dir.exists();
+        let live_user_dirs = gdk_users_dir
+            .as_deref()
+            .map(discover_gdk_user_com_mojang_dirs)
+            .transpose()?
+            .unwrap_or_default();
+        let target_user_dirs = if format == BedrockPackageFormat::GdkMsixvc {
+            discover_profile_gdk_user_dirs(paths, &target_installation.directory_name)?
+        } else {
+            Vec::new()
+        };
+        let live_has_any = live_exists
+            || live_user_dirs.iter().any(|(_, dir)| dir.is_dir());
+        let target_has_any = target_exists || !target_user_dirs.is_empty();
 
-        if !target_exists && live_exists {
+        if !target_has_any && live_has_any {
             let mut backup_id = None;
+            let live_has_shared_entries =
+                live_exists && dir_has_entries(live_com_mojang_dir)?;
+            let live_has_user_entries = live_user_dirs
+                .iter()
+                .any(|(_, dir)| dir.is_dir() && dir_has_entries(dir).unwrap_or(false));
             if allow_auto_backup
                 && settings.auto_backup_before_switch
-                && dir_has_entries(live_com_mojang_dir)?
+                && (live_has_shared_entries || live_has_user_entries)
             {
                 let label = format_auto_backup_label(&target_installation.name);
                 let backups_dir = resolve_backups_root(paths, settings)?;
@@ -623,6 +999,7 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                     pool,
                     &backups_dir,
                     live_com_mojang_dir,
+                    live_user_dirs.clone(),
                     Some(target_installation.id.clone()),
                     label,
                     buffer_bytes,
@@ -633,29 +1010,79 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                 backup_id = Some(backup.id);
             }
 
-            stage_and_swap_copy(
-                live_com_mojang_dir,
-                &target_profile_dir,
-                buffer_bytes,
-                on_progress.map(|cb| (cb, 72, 88)),
-            )
-            .await?;
-            set_active_synced_installation_id_for_channel_and_format(
+            let mut staged_items: Vec<(PathBuf, PathBuf, CleanupDirGuard)> = Vec::new();
+            let existing_live_users: Vec<(String, PathBuf)> = if gdk_users_dir.is_some() {
+                live_user_dirs
+                    .into_iter()
+                    .filter(|(_, dir)| dir.is_dir())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let total_ops_u8 = usize::from(live_exists)
+                .saturating_add(existing_live_users.len())
+                .max(1) as u8;
+            let mut op_idx: u8 = 0;
+
+            if live_exists {
+                let (start, end) = progress_slice(72, 88, op_idx, total_ops_u8);
+                let (staged, guard) = stage_dir_copy(
+                    live_com_mojang_dir,
+                    &target_profile_dir,
+                    buffer_bytes,
+                    on_progress.as_ref().map(|cb| (Arc::clone(cb), start, end)),
+                )
+                .await?;
+                staged_items.push((staged, target_profile_dir.clone(), guard));
+                op_idx = op_idx.saturating_add(1);
+            }
+            for (uid, live_user_dir) in existing_live_users {
+                ensure_com_mojang_ancestors_not_reparse(&live_user_dir)?;
+                let dst = installation_gdk_user_com_mojang_dir(
+                    paths,
+                    &target_installation.directory_name,
+                    &uid,
+                )?;
+                let (start, end) = progress_slice(72, 88, op_idx, total_ops_u8);
+                let (staged, guard) = stage_dir_copy(
+                    &live_user_dir,
+                    &dst,
+                    buffer_bytes,
+                    on_progress.as_ref().map(|cb| (Arc::clone(cb), start, end)),
+                )
+                .await?;
+                staged_items.push((staged, dst, guard));
+                op_idx = op_idx.saturating_add(1);
+            }
+            let committed = commit_staged_swaps_async(&mut staged_items).await?;
+            if let Err(err) = set_active_synced_installation_id_for_channel_and_format(
                 pool,
                 channel,
                 format,
                 &target_installation.id,
             )
-            .await?;
+            .await
+            {
+                rollback_swaps_async(committed).await;
+                return Err(err);
+            }
+            finalize_swaps_async(committed).await;
+            if let Some(cb) = on_progress {
+                cb(88);
+            }
             return Ok(backup_id);
         }
 
-        if target_exists {
+        if target_has_any {
             let mut backup_id = None;
+            let live_has_shared_entries =
+                live_exists && dir_has_entries(live_com_mojang_dir)?;
+            let live_has_user_entries = live_user_dirs
+                .iter()
+                .any(|(_, dir)| dir.is_dir() && dir_has_entries(dir).unwrap_or(false));
             if allow_auto_backup
-                && live_exists
                 && settings.auto_backup_before_switch
-                && dir_has_entries(live_com_mojang_dir)?
+                && (live_has_shared_entries || live_has_user_entries)
             {
                 let label = format_auto_backup_label(&target_installation.name);
                 let backups_dir = resolve_backups_root(paths, settings)?;
@@ -663,6 +1090,7 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                     pool,
                     &backups_dir,
                     live_com_mojang_dir,
+                    live_user_dirs.clone(),
                     None,
                     label,
                     buffer_bytes,
@@ -673,20 +1101,74 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                 backup_id = Some(backup.id);
             }
 
-            stage_and_swap_copy(
-                &target_profile_dir,
-                live_com_mojang_dir,
-                buffer_bytes,
-                on_progress.map(|cb| (cb, 72, 88)),
-            )
-            .await?;
-            set_active_synced_installation_id_for_channel_and_format(
+            let mut staged_items: Vec<(PathBuf, PathBuf, CleanupDirGuard)> = Vec::new();
+            let mut total_ops = usize::from(target_exists || live_exists);
+            let live_map: BTreeMap<String, PathBuf> = live_user_dirs.into_iter().collect();
+            let target_user_map: BTreeMap<String, PathBuf> = target_user_dirs.into_iter().collect();
+            let mut all_uids = BTreeSet::new();
+            if gdk_users_dir.is_some() {
+                all_uids.extend(live_map.keys().cloned());
+                all_uids.extend(target_user_map.keys().cloned());
+                total_ops = total_ops.saturating_add(all_uids.len());
+            }
+            let total_ops_u8 = total_ops.max(1) as u8;
+            let mut op_idx: u8 = 0;
+
+            if target_exists {
+                let (start, end) = progress_slice(72, 88, op_idx, total_ops_u8);
+                let (staged, guard) = stage_dir_copy(
+                    &target_profile_dir,
+                    live_com_mojang_dir,
+                    buffer_bytes,
+                    on_progress.as_ref().map(|cb| (Arc::clone(cb), start, end)),
+                )
+                .await?;
+                staged_items.push((staged, live_com_mojang_dir.to_path_buf(), guard));
+                op_idx = op_idx.saturating_add(1);
+            } else if live_exists {
+                let (staged, guard) = stage_empty_dir(live_com_mojang_dir).await?;
+                staged_items.push((staged, live_com_mojang_dir.to_path_buf(), guard));
+                op_idx = op_idx.saturating_add(1);
+            }
+
+            if let Some(ref users_dir) = gdk_users_dir {
+                for uid in all_uids {
+                    let live_user_dir = users_dir.join(&uid).join("games").join("com.mojang");
+                    ensure_com_mojang_ancestors_not_reparse(&live_user_dir)?;
+                    let (start, end) = progress_slice(72, 88, op_idx, total_ops_u8);
+                    if let Some(target_user_dir) = target_user_map.get(&uid) {
+                        let (staged, guard) = stage_dir_copy(
+                            target_user_dir,
+                            &live_user_dir,
+                            buffer_bytes,
+                            on_progress.as_ref().map(|cb| (Arc::clone(cb), start, end)),
+                        )
+                        .await?;
+                        staged_items.push((staged, live_user_dir, guard));
+                    } else if live_user_dir.exists() {
+                        let (staged, guard) = stage_empty_dir(&live_user_dir).await?;
+                        staged_items.push((staged, live_user_dir, guard));
+                    }
+                    op_idx = op_idx.saturating_add(1);
+                }
+            }
+
+            let committed = commit_staged_swaps_async(&mut staged_items).await?;
+            if let Err(err) = set_active_synced_installation_id_for_channel_and_format(
                 pool,
                 channel,
                 format,
                 &target_installation.id,
             )
-            .await?;
+            .await
+            {
+                rollback_swaps_async(committed).await;
+                return Err(err);
+            }
+            finalize_swaps_async(committed).await;
+            if let Some(cb) = on_progress {
+                cb(88);
+            }
             return Ok(backup_id);
         }
 
@@ -709,10 +1191,23 @@ pub async fn sync_com_mojang_for_installation_with_progress(
                 &target_profile_dir,
                 live_com_mojang_dir,
                 buffer_bytes,
-                on_progress.map(|cb| (cb, 72, 88)),
+                on_progress.as_ref().map(|cb| (Arc::clone(cb), 72, 80)),
             )
             .await?;
-        } else if let Some(cb) = on_progress {
+        }
+        if let Some(ref users_dir) = gdk_users_dir {
+            let target_user_dirs =
+                discover_profile_gdk_user_dirs(paths, &target_installation.directory_name)?;
+            for (uid, profile_user_dir) in target_user_dirs {
+                let live_user_dir = users_dir.join(&uid).join("games").join("com.mojang");
+                ensure_com_mojang_ancestors_not_reparse(&live_user_dir)?;
+                if !live_user_dir.exists() {
+                    stage_and_swap_copy(&profile_user_dir, &live_user_dir, buffer_bytes, None)
+                        .await?;
+                }
+            }
+        }
+        if let Some(cb) = on_progress {
             cb(88);
         }
         return Ok(None);
@@ -720,12 +1215,21 @@ pub async fn sync_com_mojang_for_installation_with_progress(
 
     let prev_id = active_id.unwrap_or_default();
     let prev_installation = find_installation_optional(pool, &prev_id).await?;
+    let live_user_dirs = gdk_users_dir
+        .as_deref()
+        .map(discover_gdk_user_com_mojang_dirs)
+        .transpose()?
+        .unwrap_or_default();
 
     let mut backup_id = None;
+    let live_has_shared_entries =
+        live_com_mojang_dir.exists() && dir_has_entries(live_com_mojang_dir)?;
+    let live_has_user_entries = live_user_dirs
+        .iter()
+        .any(|(_, dir)| dir.is_dir() && dir_has_entries(dir).unwrap_or(false));
     if allow_auto_backup
         && settings.auto_backup_before_switch
-        && live_com_mojang_dir.exists()
-        && dir_has_entries(live_com_mojang_dir)?
+        && (live_has_shared_entries || live_has_user_entries)
     {
         let label = format_auto_backup_label(&target_installation.name);
         let backups_dir = resolve_backups_root(paths, settings)?;
@@ -733,6 +1237,7 @@ pub async fn sync_com_mojang_for_installation_with_progress(
             pool,
             &backups_dir,
             live_com_mojang_dir,
+            live_user_dirs.clone(),
             prev_installation.as_ref().map(|inst| inst.id.clone()),
             label,
             buffer_bytes,
@@ -743,36 +1248,95 @@ pub async fn sync_com_mojang_for_installation_with_progress(
         backup_id = Some(backup.id);
     }
 
-    let mut saved_prev_dir: Option<PathBuf> = None;
     let will_copy_prev = prev_installation.is_some() && live_com_mojang_dir.exists();
     let will_copy_target = target_profile_dir.exists();
-    if let Some(prev) = prev_installation
-        && live_com_mojang_dir.exists()
-    {
-        let prev_profile_dir = installation_com_mojang_dir(paths, &prev.directory_name)?;
-        let prev_range = on_progress.as_ref().map(|cb| {
-            let end = if will_copy_target { 80 } else { 88 };
-            (Arc::clone(cb), 72, end)
-        });
-        stage_and_swap_copy(live_com_mojang_dir, &prev_profile_dir, buffer_bytes, prev_range)
-            .await?;
-        saved_prev_dir = Some(prev_profile_dir);
-    }
-
-    if will_copy_target {
-        let target_range = on_progress.as_ref().map(|cb| {
-            let start = if will_copy_prev { 80 } else { 72 };
-            (Arc::clone(cb), start, 88)
-        });
-        stage_and_swap_copy(&target_profile_dir, live_com_mojang_dir, buffer_bytes, target_range)
-            .await?;
+    let target_user_dirs = if gdk_users_dir.is_some() {
+        discover_profile_gdk_user_dirs(paths, &target_installation.directory_name)?
     } else {
-        swap_empty_directory(live_com_mojang_dir).await?;
-        if let Some(cb) = on_progress {
-            cb(88);
+        Vec::new()
+    };
+
+    if let Some(ref prev) = prev_installation {
+        if live_com_mojang_dir.exists() {
+            let prev_profile_dir = installation_com_mojang_dir(paths, &prev.directory_name)?;
+            let prev_range = on_progress.as_ref().map(|cb| {
+                let end = if will_copy_target || !target_user_dirs.is_empty() {
+                    80
+                } else {
+                    88
+                };
+                (Arc::clone(cb), 72, end)
+            });
+            stage_and_swap_copy(live_com_mojang_dir, &prev_profile_dir, buffer_bytes, prev_range)
+                .await?;
+        }
+        if gdk_users_dir.is_some() {
+            for (uid, live_user_dir) in &live_user_dirs {
+                if live_user_dir.is_dir() {
+                    ensure_com_mojang_ancestors_not_reparse(live_user_dir)?;
+                    let prev_user_dir =
+                        installation_gdk_user_com_mojang_dir(paths, &prev.directory_name, uid)?;
+                    stage_and_swap_copy(live_user_dir, &prev_user_dir, buffer_bytes, None).await?;
+                }
+            }
         }
     }
 
+    let live_map: BTreeMap<String, PathBuf> = live_user_dirs.into_iter().collect();
+    let target_user_map: BTreeMap<String, PathBuf> = target_user_dirs.into_iter().collect();
+    let mut all_uids = BTreeSet::new();
+    if gdk_users_dir.is_some() {
+        all_uids.extend(live_map.keys().cloned());
+        all_uids.extend(target_user_map.keys().cloned());
+    }
+
+    let stage_start: u8 = if will_copy_prev { 80 } else { 72 };
+    let total_stage_ops = (usize::from(will_copy_target || live_com_mojang_dir.exists())
+        .saturating_add(all_uids.len()))
+    .max(1) as u8;
+    let mut stage_idx: u8 = 0;
+    let mut staged_items: Vec<(PathBuf, PathBuf, CleanupDirGuard)> = Vec::new();
+
+    if will_copy_target {
+        let (start, end) = progress_slice(stage_start, 88, stage_idx, total_stage_ops);
+        let (staged, guard) = stage_dir_copy(
+            &target_profile_dir,
+            live_com_mojang_dir,
+            buffer_bytes,
+            on_progress.as_ref().map(|cb| (Arc::clone(cb), start, end)),
+        )
+        .await?;
+        staged_items.push((staged, live_com_mojang_dir.to_path_buf(), guard));
+        stage_idx = stage_idx.saturating_add(1);
+    } else if live_com_mojang_dir.exists() {
+        let (staged, guard) = stage_empty_dir(live_com_mojang_dir).await?;
+        staged_items.push((staged, live_com_mojang_dir.to_path_buf(), guard));
+        stage_idx = stage_idx.saturating_add(1);
+    }
+
+    if let Some(ref users_dir) = gdk_users_dir {
+        for uid in all_uids {
+            let live_user_dir = users_dir.join(&uid).join("games").join("com.mojang");
+            ensure_com_mojang_ancestors_not_reparse(&live_user_dir)?;
+            let (start, end) = progress_slice(stage_start, 88, stage_idx, total_stage_ops);
+            if let Some(target_user_dir) = target_user_map.get(&uid) {
+                let (staged, guard) = stage_dir_copy(
+                    target_user_dir,
+                    &live_user_dir,
+                    buffer_bytes,
+                    on_progress.as_ref().map(|cb| (Arc::clone(cb), start, end)),
+                )
+                .await?;
+                staged_items.push((staged, live_user_dir, guard));
+            } else if live_user_dir.exists() {
+                let (staged, guard) = stage_empty_dir(&live_user_dir).await?;
+                staged_items.push((staged, live_user_dir, guard));
+            }
+            stage_idx = stage_idx.saturating_add(1);
+        }
+    }
+
+    let committed = commit_staged_swaps_async(&mut staged_items).await?;
     if let Err(err) = set_active_synced_installation_id_for_channel_and_format(
         pool,
         channel,
@@ -781,16 +1345,12 @@ pub async fn sync_com_mojang_for_installation_with_progress(
     )
     .await
     {
-        if let Some(prev_profile_dir) = saved_prev_dir
-            && let Err(restore_err) =
-                stage_and_swap_copy(&prev_profile_dir, live_com_mojang_dir, buffer_bytes, None)
-                    .await
-        {
-            tracing::warn!(
-                "Failed to roll back live com.mojang after DB update error: {restore_err}"
-            );
-        }
+        rollback_swaps_async(committed).await;
         return Err(err);
+    }
+    finalize_swaps_async(committed).await;
+    if let Some(cb) = on_progress {
+        cb(88);
     }
     Ok(backup_id)
 }
@@ -830,7 +1390,7 @@ pub async fn create_com_mojang_backup(
             let (channel, format) = resolve_installation_target(db.pool(), &inst).await;
             resolve_active_com_mojang_dir_for_channel(channel, format)?
         }
-        None => detect_live_com_mojang_dir_async().await?,
+        None => detect_live_backup_root_dir_async().await?,
     };
     create_com_mojang_backup_with_live_dir(
         db.pool(),
@@ -857,16 +1417,17 @@ pub async fn create_com_mojang_backup_with_live_dir(
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     });
 
-    let source_dir = match normalized_installation_id {
+    let (source_dir, extra_user_dirs) = match normalized_installation_id {
         None => {
-            ensure_live_com_mojang_not_reparse(live_com_mojang_dir)?;
-            if !live_com_mojang_dir.exists() {
+            ensure_com_mojang_ancestors_not_reparse(live_com_mojang_dir)?;
+            let extra_users = discover_existing_live_gdk_user_dirs(live_com_mojang_dir)?;
+            if !live_com_mojang_dir.exists() && extra_users.is_empty() {
                 return Err(BedrockError::DataDirMissing(
                     "No com.mojang folder was found yet. Launch Minecraft Bedrock Edition once before backing up."
                         .to_string(),
                 ));
             }
-            live_com_mojang_dir.to_path_buf()
+            (live_com_mojang_dir.to_path_buf(), extra_users)
         }
         Some(ref inst_id) => {
             let mut conn = pool.acquire().await?;
@@ -877,18 +1438,40 @@ pub async fn create_com_mojang_backup_with_live_dir(
             let active_id =
                 get_active_synced_installation_id_for_channel_and_format(pool, channel, format)
                     .await?;
-            if active_id.as_deref() == Some(inst_id.as_str()) && live_com_mojang_dir.exists() {
-                ensure_live_com_mojang_not_reparse(live_com_mojang_dir)?;
-                live_com_mojang_dir.to_path_buf()
+            if active_id.as_deref() == Some(inst_id.as_str()) {
+                let extra_users = discover_existing_live_gdk_user_dirs(live_com_mojang_dir)?;
+                if live_com_mojang_dir.exists() || !extra_users.is_empty() {
+                    ensure_com_mojang_ancestors_not_reparse(live_com_mojang_dir)?;
+                    (live_com_mojang_dir.to_path_buf(), extra_users)
+                } else {
+                    let profile_dir = installation_com_mojang_dir(paths, &inst.directory_name)?;
+                    let profile_users = if format == BedrockPackageFormat::GdkMsixvc {
+                        discover_profile_gdk_user_dirs(paths, &inst.directory_name)?
+                    } else {
+                        Vec::new()
+                    };
+                    if !profile_dir.exists() && profile_users.is_empty() {
+                        return Err(BedrockError::DataDirMissing(format!(
+                            "Installation '{}' does not have any com.mojang data to back up yet.",
+                            inst.name
+                        )));
+                    }
+                    (profile_dir, profile_users)
+                }
             } else {
                 let profile_dir = installation_com_mojang_dir(paths, &inst.directory_name)?;
-                if !profile_dir.exists() {
+                let profile_users = if format == BedrockPackageFormat::GdkMsixvc {
+                    discover_profile_gdk_user_dirs(paths, &inst.directory_name)?
+                } else {
+                    Vec::new()
+                };
+                if !profile_dir.exists() && profile_users.is_empty() {
                     return Err(BedrockError::DataDirMissing(format!(
                         "Installation '{}' does not have any com.mojang data to back up yet.",
                         inst.name
                     )));
                 }
-                profile_dir
+                (profile_dir, profile_users)
             }
         }
     };
@@ -899,6 +1482,7 @@ pub async fn create_com_mojang_backup_with_live_dir(
         pool,
         &backups_dir,
         &source_dir,
+        extra_user_dirs,
         normalized_installation_id,
         normalized_label,
         buffer_bytes,
@@ -933,9 +1517,9 @@ pub async fn restore_com_mojang_backup(state: &BedrockState, backup_id: &str) ->
                 let (channel, format) = resolve_installation_target(db.pool(), &inst).await;
                 resolve_active_com_mojang_dir_for_channel(channel, format)?
             }
-            None => detect_live_com_mojang_dir_async().await?,
+            None => detect_live_backup_root_dir_async().await?,
         },
-        None => detect_live_com_mojang_dir_async().await?,
+        None => detect_live_backup_root_dir_async().await?,
     };
     restore_com_mojang_backup_with_live_dir(
         db.pool(),
@@ -977,8 +1561,12 @@ pub async fn restore_com_mojang_backup_with_live_dir(
         )));
     }
 
-    let target_dir = match backup.installation_id {
-        None => live_com_mojang_dir.to_path_buf(),
+    let (target_dir, gdk_users_restore) = match backup.installation_id {
+        None => {
+            let users_target = gdk_users_dir_from_shared_com_mojang(live_com_mojang_dir)
+                .map(GdkUsersRestoreTarget::LiveUsersDir);
+            (live_com_mojang_dir.to_path_buf(), users_target)
+        }
         Some(ref inst_id) => match find_installation_optional(pool, inst_id).await? {
             Some(inst) => {
                 let (channel, format) = resolve_installation_target(pool, &inst).await;
@@ -986,24 +1574,34 @@ pub async fn restore_com_mojang_backup_with_live_dir(
                     get_active_synced_installation_id_for_channel_and_format(pool, channel, format)
                         .await?;
                 if active_id.as_deref() == Some(inst_id.as_str()) {
-                    live_com_mojang_dir.to_path_buf()
+                    let users_target = gdk_users_dir_from_shared_com_mojang(live_com_mojang_dir)
+                        .map(GdkUsersRestoreTarget::LiveUsersDir);
+                    (live_com_mojang_dir.to_path_buf(), users_target)
                 } else {
-                    installation_com_mojang_dir(paths, &inst.directory_name)?
+                    let profile_users = (format == BedrockPackageFormat::GdkMsixvc)
+                        .then(|| installation_gdk_users_dir(paths, &inst.directory_name))
+                        .transpose()?
+                        .map(GdkUsersRestoreTarget::ProfileGdkUsersDir);
+                    (
+                        installation_com_mojang_dir(paths, &inst.directory_name)?,
+                        profile_users,
+                    )
                 }
             }
-            None => live_com_mojang_dir.to_path_buf(),
+            None => {
+                let users_target = gdk_users_dir_from_shared_com_mojang(live_com_mojang_dir)
+                    .map(GdkUsersRestoreTarget::LiveUsersDir);
+                (live_com_mojang_dir.to_path_buf(), users_target)
+            }
         },
     };
-    if target_dir == live_com_mojang_dir {
-        ensure_live_com_mojang_not_reparse(live_com_mojang_dir)?;
-        if let Some(live_parent) = live_com_mojang_dir.parent() {
-            ensure_not_reparse_if_exists(live_parent)?;
-        }
+    if target_dir == live_com_mojang_dir || gdk_users_restore.is_some() {
+        ensure_com_mojang_ancestors_not_reparse(&target_dir)?;
     }
 
     let buffer_bytes = clamp_buffer_bytes(settings.download_buffer_bytes);
     tokio::task::spawn_blocking(move || {
-        restore_zip_streaming_to_dir(&archive_path, &target_dir, buffer_bytes)
+        restore_zip_streaming_with_extras(&archive_path, &target_dir, gdk_users_restore, buffer_bytes)
     })
     .await
     .map_err(|err| BedrockError::WinRtError(format!("Restore worker failed: {err}")))?
@@ -1044,6 +1642,40 @@ pub async fn list_backups(
     rows.into_iter().map(row_to_backup).collect()
 }
 
+pub(crate) fn pick_active_installation_folder(
+    format: BedrockPackageFormat,
+    gdk_users_dir: Option<&Path>,
+    gdk_shared_dir: Option<&Path>,
+    uwp_live_dir: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    match format {
+        BedrockPackageFormat::GdkMsixvc => {
+            if let Some(users_dir) = gdk_users_dir {
+                let existing_users: Vec<(String, PathBuf)> =
+                    discover_gdk_user_com_mojang_dirs(users_dir)?
+                        .into_iter()
+                        .filter(|(_, p)| p.is_dir())
+                        .collect();
+                if existing_users.len() == 1 {
+                    return Ok(Some(existing_users[0].1.clone()));
+                }
+                if existing_users.len() > 1 {
+                    return Ok(Some(users_dir.to_path_buf()));
+                }
+            }
+            if let Some(shared) = gdk_shared_dir
+                && shared.is_dir()
+            {
+                return Ok(Some(shared.to_path_buf()));
+            }
+            Ok(None)
+        }
+        BedrockPackageFormat::UwpAppx => Ok(uwp_live_dir
+            .filter(|dir| dir.is_dir())
+            .map(|dir| dir.to_path_buf())),
+    }
+}
+
 pub async fn resolve_data_folder_target(
     pool: &SqlitePool,
     paths: &BedrockPaths,
@@ -1081,15 +1713,31 @@ pub async fn resolve_data_folder_target(
             let mut conn = pool.acquire().await?;
             let inst = fetch_installation(&mut conn, inst_id).await?;
             drop(conn);
-            validate_directory_name(&inst.directory_name)?;
-            let installations_root = paths.installations_dir();
-            let dir = installations_root.join(&inst.directory_name);
-            if dir.parent() != Some(installations_root.as_path()) {
-                return Err(BedrockError::InvalidPathOrTraversal(format!(
-                    "Resolved installation directory '{}' escapes installations root",
-                    dir.display()
-                )));
+            let (channel, format) = resolve_installation_target(pool, &inst).await;
+            let active_id =
+                get_active_synced_installation_id_for_channel_and_format(pool, channel, format)
+                    .await?;
+            if active_id.as_deref() == Some(inst.id.as_str()) {
+                let gdk_users_dir = default_gdk_users_dir_for_channel(channel).ok();
+                let gdk_shared_dir = default_gdk_com_mojang_dir_for_channel(channel).ok();
+                let uwp_live_dir = default_uwp_com_mojang_dir_for_channel(channel).ok();
+                if let Some(active_dir) = pick_active_installation_folder(
+                    format,
+                    gdk_users_dir.as_deref(),
+                    gdk_shared_dir.as_deref(),
+                    uwp_live_dir.as_deref(),
+                )? {
+                    return Ok((active_dir, false));
+                }
             }
+            if format == BedrockPackageFormat::GdkMsixvc
+                && !discover_profile_gdk_user_dirs(paths, &inst.directory_name)?.is_empty()
+            {
+                let inst_dir = paths.installations_dir().join(&inst.directory_name);
+                ensure_not_reparse_if_exists(&inst_dir)?;
+                return Ok((inst_dir, true));
+            }
+            let dir = installation_com_mojang_dir(paths, &inst.directory_name)?;
             Ok((dir, true))
         }
     }
@@ -1118,7 +1766,12 @@ pub async fn open_data_folder(
             && parent.is_dir()
         {
             parent.to_path_buf()
-        } else if let Some(alt_dir) = [default_gdk_com_mojang_dir().ok(), default_uwp_com_mojang_dir().ok()]
+        } else if let Some(alt_dir) = [
+            default_gdk_com_mojang_dir_for_channel(BedrockChannel::Release).ok(),
+            default_uwp_com_mojang_dir_for_channel(BedrockChannel::Release).ok(),
+            default_gdk_com_mojang_dir_for_channel(BedrockChannel::Preview).ok(),
+            default_uwp_com_mojang_dir_for_channel(BedrockChannel::Preview).ok(),
+        ]
             .into_iter()
             .flatten()
             .find(|candidate| candidate != &resolved && candidate.is_dir())
@@ -1183,31 +1836,289 @@ pub(crate) async fn flush_live_com_mojang_to_installation(
 
     let settings = crate::settings::get_settings(pool).await?;
     let buffer_bytes = clamp_buffer_bytes(settings.download_buffer_bytes);
-    let profile_dir = installation_com_mojang_dir(paths, &installation.directory_name)?;
 
     for (channel, format) in targets {
         let Ok(live_dir) = resolve_active_com_mojang_dir_for_channel(channel, format) else {
             continue;
         };
-        let check_dir = live_dir.clone();
-        let has_entries = tokio::task::spawn_blocking(move || -> Result<bool> {
-            ensure_live_com_mojang_not_reparse(&check_dir)?;
-            dir_has_entries(&check_dir)
-        })
-        .await
-        .map_err(|err| BedrockError::WinRtError(format!("Directory inspection worker failed: {err}")))??;
-        if has_entries {
-            stage_and_swap_copy(&live_dir, &profile_dir, buffer_bytes, None).await?;
-        }
+        flush_live_target_to_installation(paths, installation, &live_dir, format, buffer_bytes)
+            .await?;
     }
 
     Ok(())
+}
+
+pub(crate) async fn flush_live_target_to_installation(
+    paths: &BedrockPaths,
+    installation: &BedrockInstallation,
+    live_dir: &Path,
+    format: BedrockPackageFormat,
+    buffer_bytes: usize,
+) -> Result<()> {
+    let profile_dir = installation_com_mojang_dir(paths, &installation.directory_name)?;
+    let check_dir = live_dir.to_path_buf();
+    let has_entries = tokio::task::spawn_blocking(move || -> Result<bool> {
+        ensure_live_com_mojang_not_reparse(&check_dir)?;
+        dir_has_entries(&check_dir)
+    })
+    .await
+    .map_err(|err| BedrockError::WinRtError(format!("Directory inspection worker failed: {err}")))??;
+    if has_entries {
+        stage_and_swap_copy(live_dir, &profile_dir, buffer_bytes, None).await?;
+    }
+    if format == BedrockPackageFormat::GdkMsixvc
+        && let Some(users_dir) = gdk_users_dir_from_shared_com_mojang(live_dir)
+    {
+        let user_dirs = tokio::task::spawn_blocking(move || {
+            discover_gdk_user_com_mojang_dirs(&users_dir)
+        })
+        .await
+        .map_err(|err| {
+            BedrockError::WinRtError(format!("GDK user discovery worker failed: {err}"))
+        })??;
+        for (uid, user_live_dir) in user_dirs {
+            let check_user = user_live_dir.clone();
+            let user_has_entries = tokio::task::spawn_blocking(move || -> Result<bool> {
+                ensure_live_com_mojang_not_reparse(&check_user)?;
+                dir_has_entries(&check_user)
+            })
+            .await
+            .map_err(|err| {
+                BedrockError::WinRtError(format!("Directory inspection worker failed: {err}"))
+            })??;
+            if user_has_entries {
+                let profile_user_dir = installation_gdk_user_com_mojang_dir(
+                    paths,
+                    &installation.directory_name,
+                    &uid,
+                )?;
+                stage_and_swap_copy(&user_live_dir, &profile_user_dir, buffer_bytes, None).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+enum GdkUsersRestoreTarget {
+    LiveUsersDir(PathBuf),
+    ProfileGdkUsersDir(PathBuf),
+}
+
+pub(crate) struct CommittedSwaps {
+    entries: Vec<(PathBuf, Option<PathBuf>)>,
+}
+
+impl CommittedSwaps {
+    pub(crate) fn finalize(mut self) {
+        for (_, rb) in self.entries.drain(..) {
+            if let Some(rb_path) = rb
+                && let Err(err) = std::fs::remove_dir_all(to_windows_long_path(&rb_path))
+            {
+                tracing::warn!(
+                    "Failed to clean up rollback directory '{}': {err}",
+                    rb_path.display()
+                );
+            }
+        }
+    }
+
+    pub(crate) fn rollback(mut self) {
+        rollback_committed_entries(&mut self.entries);
+    }
+}
+
+fn rollback_committed_entries(entries: &mut Vec<(PathBuf, Option<PathBuf>)>) {
+    for (dest, rb) in entries.drain(..).rev() {
+        let long_dest = to_windows_long_path(&dest);
+        let revert_path = if std::fs::symlink_metadata(&long_dest).is_ok() {
+            if let Some(parent) = dest.parent() {
+                let candidate = parent.join(format!(".revert-{}", Uuid::new_v4()));
+                let long_candidate = to_windows_long_path(&candidate);
+                match std::fs::rename(&long_dest, &long_candidate) {
+                    Ok(()) => Some(candidate),
+                    Err(err) => {
+                        tracing::warn!(
+                            "Failed to move reverted directory '{}' aside ({err}); attempting removal",
+                            dest.display()
+                        );
+                        if let Err(rm_err) = std::fs::remove_dir_all(&long_dest) {
+                            tracing::warn!(
+                                "Failed to remove '{}' during rollback: {rm_err}",
+                                dest.display()
+                            );
+                        }
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(rb_path) = rb {
+            let long_rb = to_windows_long_path(&rb_path);
+            if let Err(restore_err) = std::fs::rename(&long_rb, &long_dest) {
+                tracing::warn!(
+                    "Failed to restore rollback directory '{}' to '{}': {restore_err}",
+                    rb_path.display(),
+                    dest.display()
+                );
+                continue;
+            }
+        }
+
+        if let Some(rev) = revert_path
+            && let Err(rm_err) = std::fs::remove_dir_all(to_windows_long_path(&rev))
+        {
+            tracing::warn!(
+                "Failed to clean up revert staging directory '{}': {rm_err}",
+                rev.display()
+            );
+        }
+    }
+}
+
+pub(crate) fn commit_staged_swaps(swaps: &[(PathBuf, PathBuf)]) -> Result<CommittedSwaps> {
+    for (staged, destination) in swaps {
+        let long_staged = to_windows_long_path(staged);
+        let staged_meta =
+            std::fs::symlink_metadata(&long_staged).map_err(|err| map_data_io_error(staged, err))?;
+        if is_reparse_point_or_symlink(&staged_meta) || !staged_meta.is_dir() {
+            return Err(BedrockError::InvalidPathOrTraversal(format!(
+                "Staged directory '{}' must be a regular directory",
+                staged.display()
+            )));
+        }
+        let parent = destination.parent().ok_or_else(|| {
+            BedrockError::InvalidPathOrTraversal(format!(
+                "Destination '{}' has no parent directory",
+                destination.display()
+            ))
+        })?;
+        ensure_dir_ready(parent)?;
+        match std::fs::symlink_metadata(to_windows_long_path(destination)) {
+            Ok(meta) => {
+                if is_reparse_point_or_symlink(&meta) {
+                    return Err(BedrockError::InvalidPathOrTraversal(format!(
+                        "Refusing to replace symlink or reparse point '{}'",
+                        destination.display()
+                    )));
+                }
+                if !meta.is_dir() {
+                    return Err(BedrockError::InvalidPathOrTraversal(format!(
+                        "Expected directory at '{}'",
+                        destination.display()
+                    )));
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(map_data_io_error(destination, err)),
+        }
+    }
+
+    let mut entries: Vec<(PathBuf, Option<PathBuf>)> = Vec::with_capacity(swaps.len());
+    for (staged, destination) in swaps {
+        let long_staged = to_windows_long_path(staged);
+        let long_destination = to_windows_long_path(destination);
+        let parent = destination.parent().ok_or_else(|| {
+            BedrockError::InvalidPathOrTraversal(format!(
+                "Destination '{}' has no parent directory",
+                destination.display()
+            ))
+        })?;
+
+        let rollback_path = match std::fs::symlink_metadata(&long_destination) {
+            Ok(_) => {
+                let rb = parent.join(format!(".rollback-{}", Uuid::new_v4()));
+                if let Err(err) = std::fs::rename(&long_destination, to_windows_long_path(&rb)) {
+                    rollback_committed_entries(&mut entries);
+                    return Err(map_rename_io_error(destination, err));
+                }
+                Some(rb)
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => {
+                rollback_committed_entries(&mut entries);
+                return Err(map_data_io_error(destination, err));
+            }
+        };
+
+        if let Err(err) = std::fs::rename(&long_staged, &long_destination) {
+            if let Some(ref rb) = rollback_path
+                && let Err(restore_err) =
+                    std::fs::rename(to_windows_long_path(rb), &long_destination)
+            {
+                tracing::warn!(
+                    "Failed to restore rollback directory '{}' to '{}': {restore_err}",
+                    rb.display(),
+                    destination.display()
+                );
+            }
+            rollback_committed_entries(&mut entries);
+            return Err(map_rename_io_error(destination, err));
+        }
+
+        entries.push((destination.clone(), rollback_path));
+    }
+
+    Ok(CommittedSwaps { entries })
+}
+
+async fn commit_staged_swaps_async(
+    staged_items: &mut [(PathBuf, PathBuf, CleanupDirGuard)],
+) -> Result<CommittedSwaps> {
+    let swaps: Vec<(PathBuf, PathBuf)> = staged_items
+        .iter()
+        .map(|(staged, dest, _)| (staged.clone(), dest.clone()))
+        .collect();
+    let committed = tokio::task::spawn_blocking(move || commit_staged_swaps(&swaps))
+        .await
+        .map_err(|err| BedrockError::WinRtError(format!("Directory commit worker failed: {err}")))??;
+    for (_, _, guard) in staged_items.iter_mut() {
+        guard.disarm();
+    }
+    Ok(committed)
+}
+
+async fn finalize_swaps_async(committed: CommittedSwaps) {
+    if let Err(err) = tokio::task::spawn_blocking(move || committed.finalize()).await {
+        tracing::warn!("Finalize swaps worker failed: {err}");
+    }
+}
+
+async fn rollback_swaps_async(committed: CommittedSwaps) {
+    if let Err(err) = tokio::task::spawn_blocking(move || committed.rollback()).await {
+        tracing::warn!("Rollback swaps worker failed: {err}");
+    }
+}
+
+fn progress_slice(range_start: u8, range_end: u8, index: u8, total: u8) -> (u8, u8) {
+    let span = u16::from(range_end.saturating_sub(range_start));
+    let denom = u16::from(total.max(1));
+    let start = range_start.saturating_add(((span * u16::from(index)) / denom) as u8);
+    let end = range_start.saturating_add(((span * u16::from(index.saturating_add(1))) / denom) as u8);
+    (start, end.max(start).min(range_end))
+}
+
+fn discover_existing_live_gdk_user_dirs(
+    live_com_mojang_dir: &Path,
+) -> Result<Vec<(String, PathBuf)>> {
+    Ok(gdk_users_dir_from_shared_com_mojang(live_com_mojang_dir)
+        .map(|users_dir| discover_gdk_user_com_mojang_dirs(&users_dir))
+        .transpose()?
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, dir)| dir.is_dir())
+        .collect())
 }
 
 async fn create_backup_archive_and_record(
     pool: &SqlitePool,
     backups_dir: &Path,
     source_dir: &Path,
+    extra_user_dirs: Vec<(String, PathBuf)>,
     installation_id: Option<String>,
     label: String,
     buffer_bytes: usize,
@@ -1219,9 +2130,19 @@ async fn create_backup_archive_and_record(
     ensure_not_reparse_if_exists(backups_dir)?;
 
     let source_for_est = source_dir.to_path_buf();
+    let extras_for_est = extra_user_dirs.clone();
     let backups_for_space = backups_dir.to_path_buf();
     let (source_estimate, free_bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let estimate = estimate_dir_bytes(&source_for_est)?;
+        let mut estimate = if source_for_est.is_dir() {
+            estimate_dir_bytes(&source_for_est)?
+        } else {
+            0
+        };
+        for (_, user_dir) in &extras_for_est {
+            if user_dir.is_dir() {
+                estimate = estimate.saturating_add(estimate_dir_bytes(user_dir)?);
+            }
+        }
         let free = find_free_disk_bytes_opt(&backups_for_space);
         Ok((estimate, free))
     })
@@ -1250,7 +2171,14 @@ async fn create_backup_archive_and_record(
         let scaler = progress_range.map(|(cb, start, end)| {
             ProgressScaler::new(Some(cb), start, end, source_estimate)
         });
-        write_zip_streaming(&src_owned, &part_owned, &final_owned, buffer_bytes, scaler)
+        write_zip_streaming_with_extras(
+            &src_owned,
+            &extra_user_dirs,
+            &part_owned,
+            &final_owned,
+            buffer_bytes,
+            scaler,
+        )
     })
     .await
     .map_err(|err| BedrockError::WinRtError(format!("Backup worker failed: {err}")))??;
@@ -1290,13 +2218,15 @@ async fn create_backup_archive_and_record(
     Ok(backup)
 }
 
-fn write_zip_streaming(
+fn append_dir_to_zip<W: Write + std::io::Seek>(
+    writer: &mut ZipWriter<W>,
     source_dir: &Path,
+    zip_prefix: Option<&str>,
     part_path: &Path,
-    final_path: &Path,
-    buffer_bytes: usize,
-    mut progress: Option<ProgressScaler>,
-) -> Result<u64> {
+    buffer: &mut [u8],
+    archived_bytes: &mut u64,
+    progress: &mut Option<ProgressScaler>,
+) -> Result<()> {
     let src_meta = std::fs::symlink_metadata(to_windows_long_path(source_dir))
         .map_err(|err| map_data_io_error(source_dir, err))?;
     if is_reparse_point_or_symlink(&src_meta) || !src_meta.is_dir() {
@@ -1306,17 +2236,7 @@ fn write_zip_streaming(
         )));
     }
 
-    let mut file_guard = CleanupFileGuard::new(part_path.to_path_buf());
-    let out_file = File::create(to_windows_long_path(part_path))
-        .map_err(|err| map_data_io_error(part_path, err))?;
-    let clamped = buffer_bytes
-        .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
-    let mut writer = ZipWriter::new(BufWriter::with_capacity(clamped, out_file));
-
-    let mut buffer = vec![0_u8; clamped];
     let mut stack = vec![source_dir.to_path_buf()];
-    let mut archived_bytes: u64 = 0;
-
     while let Some(current_dir) = stack.pop() {
         let read_dir = std::fs::read_dir(to_windows_long_path(&current_dir))
             .map_err(|err| map_data_io_error(&current_dir, err))?;
@@ -1328,12 +2248,16 @@ fn write_zip_streaming(
                 .map_err(|err| map_data_io_error(&entry_path, err))?;
             if is_reparse_point_or_symlink(&entry_meta) {
                 return Err(BedrockError::InvalidPathOrTraversal(format!(
-                    "Refusing to archive symlink or reparse point '{}'",
+                    "Refusing to archive symlink or reparse point '{}'. Remove the symlink or replace it with a real folder/file inside your external world or pack.",
                     entry_path.display()
                 )));
             }
 
-            let zip_rel = relative_zip_path(source_dir, &entry_path)?;
+            let rel = relative_zip_path(source_dir, &entry_path)?;
+            let zip_rel = match zip_prefix {
+                Some(prefix) => format!("{prefix}/{rel}"),
+                None => rel,
+            };
             if entry_meta.is_dir() {
                 let dir_options =
                     SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -1353,7 +2277,7 @@ fn write_zip_streaming(
                     .map_err(|err| map_data_io_error(&entry_path, err))?;
                 loop {
                     let read_len = src_file
-                        .read(&mut buffer)
+                        .read(buffer)
                         .map_err(|err| map_data_io_error(&entry_path, err))?;
                     if read_len == 0 {
                         break;
@@ -1361,12 +2285,59 @@ fn write_zip_streaming(
                     writer
                         .write_all(&buffer[..read_len])
                         .map_err(|err| map_data_io_error(part_path, err))?;
-                    archived_bytes = archived_bytes.saturating_add(read_len as u64);
-                    if let Some(ref mut scaler) = progress {
-                        scaler.update(archived_bytes);
+                    *archived_bytes = archived_bytes.saturating_add(read_len as u64);
+                    if let Some(scaler) = progress.as_mut() {
+                        scaler.update(*archived_bytes);
                     }
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn write_zip_streaming_with_extras(
+    source_dir: &Path,
+    extra_user_dirs: &[(String, PathBuf)],
+    part_path: &Path,
+    final_path: &Path,
+    buffer_bytes: usize,
+    mut progress: Option<ProgressScaler>,
+) -> Result<u64> {
+    let mut file_guard = CleanupFileGuard::new(part_path.to_path_buf());
+    let out_file = File::create(to_windows_long_path(part_path))
+        .map_err(|err| map_data_io_error(part_path, err))?;
+    let clamped = buffer_bytes
+        .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
+    let mut writer = ZipWriter::new(BufWriter::with_capacity(clamped, out_file));
+
+    let mut buffer = vec![0_u8; clamped];
+    let mut archived_bytes: u64 = 0;
+
+    if source_dir.is_dir() {
+        append_dir_to_zip(
+            &mut writer,
+            source_dir,
+            None,
+            part_path,
+            &mut buffer,
+            &mut archived_bytes,
+            &mut progress,
+        )?;
+    }
+    for (uid, user_dir) in extra_user_dirs {
+        if user_dir.is_dir() {
+            validate_directory_name(uid)?;
+            let prefix = format!("{GDK_USERS_ZIP_PREFIX}/{uid}");
+            append_dir_to_zip(
+                &mut writer,
+                user_dir,
+                Some(&prefix),
+                part_path,
+                &mut buffer,
+                &mut archived_bytes,
+                &mut progress,
+            )?;
         }
     }
 
@@ -1400,9 +2371,10 @@ fn write_zip_streaming(
     Ok(size_bytes)
 }
 
-fn restore_zip_streaming_to_dir(
+fn restore_zip_streaming_with_extras(
     archive_path: &Path,
     target_dir: &Path,
+    gdk_users_restore: Option<GdkUsersRestoreTarget>,
     buffer_bytes: usize,
 ) -> Result<()> {
     let target_parent = target_dir.parent().ok_or_else(|| {
@@ -1411,16 +2383,11 @@ fn restore_zip_streaming_to_dir(
             target_dir.display()
         ))
     })?;
+    if gdk_users_restore.is_some() {
+        ensure_com_mojang_ancestors_not_reparse(target_dir)?;
+    }
     ensure_dir_ready(target_parent)?;
     ensure_not_reparse_if_exists(target_dir)?;
-
-    let staging_dir = target_parent.join(format!(".restoring-{}", Uuid::new_v4()));
-    let long_staging_dir = to_windows_long_path(&staging_dir);
-    std::fs::create_dir_all(&long_staging_dir)
-        .map_err(|err| map_data_io_error(&staging_dir, err))?;
-    let mut staging_guard = CleanupDirGuard::new(staging_dir.clone());
-    let canonical_staging = std::fs::canonicalize(&long_staging_dir)
-        .map_err(|err| map_data_io_error(&staging_dir, err))?;
 
     let archive_file = File::open(to_windows_long_path(archive_path))
         .map_err(|err| map_data_io_error(archive_path, err))?;
@@ -1440,12 +2407,62 @@ fn restore_zip_streaming_to_dir(
     }
 
     let mut declared_bytes: u64 = 0;
+    let mut seen_uids: HashMap<String, String> = HashMap::new();
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index).map_err(|err| {
             BedrockError::InvalidPathOrTraversal(format!(
                 "Failed to inspect backup entry {index}: {err}"
             ))
         })?;
+        let raw_name = entry
+            .name()
+            .map_err(|err| {
+                BedrockError::ZipSlipDetected(format!(
+                    "Backup entry {index} has invalid filename encoding: {err}"
+                ))
+            })?
+            .into_owned();
+        validate_zip_entry_name(&raw_name)?;
+        if entry.is_symlink() {
+            return Err(BedrockError::ZipSlipDetected(format!(
+                "Backup entry '{raw_name}' is a symbolic link"
+            )));
+        }
+        let relative = entry.enclosed_name().ok_or_else(|| {
+            BedrockError::ZipSlipDetected(format!(
+                "Backup entry '{raw_name}' attempts to escape destination root"
+            ))
+        })?;
+        let mut comps = relative.components();
+        if comps.next().and_then(|c| c.as_os_str().to_str()) == Some(GDK_USERS_ZIP_PREFIX) {
+            if gdk_users_restore.is_none() {
+                return Err(BedrockError::InvalidPathOrTraversal(
+                    "Backup contains GDK per-user world data that cannot be restored into a non-GDK target".to_string(),
+                ));
+            }
+            if let Some(uid_comp) = comps.next() {
+                let uid = uid_comp.as_os_str().to_str().ok_or_else(|| {
+                    BedrockError::ZipSlipDetected(format!(
+                        "Backup entry '{raw_name}' contains non-UTF-8 GDK user ID"
+                    ))
+                })?;
+                validate_directory_name(uid)?;
+                if uid.eq_ignore_ascii_case("Shared") {
+                    return Err(BedrockError::ZipSlipDetected(format!(
+                        "Backup entry '{raw_name}' uses reserved 'Shared' user ID"
+                    )));
+                }
+                let uid_key = uid.to_ascii_lowercase();
+                if let Some(existing) = seen_uids.get(&uid_key)
+                    && existing != uid
+                {
+                    return Err(BedrockError::ZipSlipDetected(format!(
+                        "Backup archive contains conflicting GDK user IDs '{existing}' and '{uid}'"
+                    )));
+                }
+                seen_uids.entry(uid_key).or_insert_with(|| uid.to_string());
+            }
+        }
         declared_bytes = declared_bytes.saturating_add(entry.size());
         if declared_bytes > MAX_UNCOMPRESSED_RESTORE_BYTES {
             return Err(BedrockError::InsufficientDiskSpace(format!(
@@ -1464,11 +2481,22 @@ fn restore_zip_streaming_to_dir(
         )));
     }
 
+    let staging_dir = target_parent.join(format!(".restoring-{}", Uuid::new_v4()));
+    let long_staging_dir = to_windows_long_path(&staging_dir);
+    std::fs::create_dir_all(&long_staging_dir)
+        .map_err(|err| map_data_io_error(&staging_dir, err))?;
+    let mut staging_guard = CleanupDirGuard::new(staging_dir.clone());
+    let canonical_staging = std::fs::canonicalize(&long_staging_dir)
+        .map_err(|err| map_data_io_error(&staging_dir, err))?;
+
     let clamped = buffer_bytes
         .clamp(MIN_DOWNLOAD_BUFFER_BYTES as usize, MAX_DOWNLOAD_BUFFER_BYTES as usize);
     let mut buffer = vec![0_u8; clamped];
     let mut verified_dirs: HashSet<PathBuf> = HashSet::new();
     let mut extracted_bytes: u64 = 0;
+    let mut has_root_entries = false;
+    let mut user_stagings: BTreeMap<String, (PathBuf, PathBuf, PathBuf, CleanupDirGuard)> =
+        BTreeMap::new();
 
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|err| {
@@ -1501,8 +2529,76 @@ fn restore_zip_streaming_to_dir(
             continue;
         }
 
-        let out_path = staging_dir.join(&relative);
-        if !out_path.starts_with(&staging_dir) {
+        let mut comps = relative.components();
+        let first_comp = comps.next().and_then(|c| c.as_os_str().to_str());
+        let (base_staging, base_canon, entry_rel) = if first_comp == Some(GDK_USERS_ZIP_PREFIX) {
+            let Some(ref users_target) = gdk_users_restore else {
+                return Err(BedrockError::InvalidPathOrTraversal(
+                    "Backup contains GDK per-user world data that cannot be restored into a non-GDK target".to_string(),
+                ));
+            };
+            let uid = comps
+                .next()
+                .and_then(|c| c.as_os_str().to_str())
+                .ok_or_else(|| {
+                    BedrockError::ZipSlipDetected(format!(
+                        "Backup entry '{raw_name}' is missing GDK user ID"
+                    ))
+                })?
+                .to_string();
+            validate_directory_name(&uid)?;
+            if uid.eq_ignore_ascii_case("Shared") {
+                return Err(BedrockError::ZipSlipDetected(format!(
+                    "Backup entry '{raw_name}' uses reserved 'Shared' user ID"
+                )));
+            }
+            let sub_rel: PathBuf = comps.map(|c| c.as_os_str()).collect();
+            if sub_rel.as_os_str().is_empty() {
+                continue;
+            }
+            let uid_key = uid.to_ascii_lowercase();
+            if !user_stagings.contains_key(&uid_key) {
+                let user_target_dir = match users_target {
+                    GdkUsersRestoreTarget::LiveUsersDir(root) => {
+                        ensure_not_reparse_if_exists(root)?;
+                        if let Some(root_parent) = root.parent() {
+                            ensure_not_reparse_if_exists(root_parent)?;
+                        }
+                        ensure_not_reparse_if_exists(&root.join(&uid))?;
+                        root.join(&uid).join("games").join("com.mojang")
+                    }
+                    GdkUsersRestoreTarget::ProfileGdkUsersDir(root) => {
+                        ensure_not_reparse_if_exists(root)?;
+                        ensure_not_reparse_if_exists(&root.join(&uid))?;
+                        root.join(&uid).join("com.mojang")
+                    }
+                };
+                ensure_com_mojang_ancestors_not_reparse(&user_target_dir)?;
+                let user_parent = user_target_dir.parent().ok_or_else(|| {
+                    BedrockError::InvalidPathOrTraversal(format!(
+                        "Restore target '{}' has no parent directory",
+                        user_target_dir.display()
+                    ))
+                })?;
+                ensure_dir_ready(user_parent)?;
+                let u_staging = user_parent.join(format!(".restoring-{}", Uuid::new_v4()));
+                let long_u_staging = to_windows_long_path(&u_staging);
+                std::fs::create_dir_all(&long_u_staging)
+                    .map_err(|err| map_data_io_error(&u_staging, err))?;
+                let guard = CleanupDirGuard::new(u_staging.clone());
+                let u_canon = std::fs::canonicalize(&long_u_staging)
+                    .map_err(|err| map_data_io_error(&u_staging, err))?;
+                user_stagings.insert(uid_key.clone(), (u_staging, u_canon, user_target_dir, guard));
+            }
+            let (u_staging, u_canon, _, _) = &user_stagings[&uid_key];
+            (u_staging.clone(), u_canon.clone(), sub_rel)
+        } else {
+            has_root_entries = true;
+            (staging_dir.clone(), canonical_staging.clone(), relative)
+        };
+
+        let out_path = base_staging.join(&entry_rel);
+        if !out_path.starts_with(&base_staging) {
             return Err(BedrockError::ZipSlipDetected(format!(
                 "Backup entry '{raw_name}' escaped staging directory"
             )));
@@ -1510,7 +2606,7 @@ fn restore_zip_streaming_to_dir(
 
         if entry.is_dir() || raw_name.ends_with('/') || raw_name.ends_with('\\') {
             if !verified_dirs.contains(&out_path) {
-                ensure_safe_dir_inside(&staging_dir, &canonical_staging, &out_path, &raw_name)?;
+                ensure_safe_dir_inside(&base_staging, &base_canon, &out_path, &raw_name)?;
                 verified_dirs.insert(out_path);
             }
         } else {
@@ -1520,7 +2616,7 @@ fn restore_zip_streaming_to_dir(
                 ))
             })?;
             if !verified_dirs.contains(parent) {
-                ensure_safe_dir_inside(&staging_dir, &canonical_staging, parent, &raw_name)?;
+                ensure_safe_dir_inside(&base_staging, &base_canon, parent, &raw_name)?;
                 verified_dirs.insert(parent.to_path_buf());
             }
 
@@ -1560,20 +2656,34 @@ fn restore_zip_streaming_to_dir(
         }
     }
 
-    swap_directory_atomic(&staging_dir, target_dir)?;
-    staging_guard.disarm();
+    let mut swaps: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let commit_root = has_root_entries || user_stagings.is_empty();
+    if commit_root {
+        swaps.push((staging_dir, target_dir.to_path_buf()));
+    }
+    for (u_staging, _, user_target_dir, _) in user_stagings.values() {
+        swaps.push((u_staging.clone(), user_target_dir.clone()));
+    }
+    let committed = commit_staged_swaps(&swaps)?;
+    if commit_root {
+        staging_guard.disarm();
+    }
+    for (_, _, _, guard) in user_stagings.values_mut() {
+        guard.disarm();
+    }
+    committed.finalize();
     Ok(())
 }
 
-async fn stage_and_swap_copy(
+async fn stage_dir_copy(
     src: &Path,
     dst: &Path,
     buffer_bytes: usize,
     progress_range: Option<(ProgressCallback, u8, u8)>,
-) -> Result<()> {
+) -> Result<(PathBuf, CleanupDirGuard)> {
     let src_owned = src.to_path_buf();
     let dst_owned = dst.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    let staged = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
         let parent = dst_owned.parent().ok_or_else(|| {
             BedrockError::InvalidPathOrTraversal(format!(
                 "Destination '{}' has no parent directory",
@@ -1592,17 +2702,18 @@ async fn stage_and_swap_copy(
             None
         };
         copy_dir_streaming_with_progress(&src_owned, &staged, buffer_bytes, scaler)?;
-        swap_directory_atomic(&staged, &dst_owned)?;
         guard.disarm();
-        Ok(())
+        Ok(staged)
     })
     .await
-    .map_err(|err| BedrockError::WinRtError(format!("Directory sync worker failed: {err}")))?
+    .map_err(|err| BedrockError::WinRtError(format!("Directory stage worker failed: {err}")))??;
+    let guard = CleanupDirGuard::new(staged.clone());
+    Ok((staged, guard))
 }
 
-async fn swap_empty_directory(dst: &Path) -> Result<()> {
+async fn stage_empty_dir(dst: &Path) -> Result<(PathBuf, CleanupDirGuard)> {
     let dst_owned = dst.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    let staged = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
         let parent = dst_owned.parent().ok_or_else(|| {
             BedrockError::InvalidPathOrTraversal(format!(
                 "Destination '{}' has no parent directory",
@@ -1613,13 +2724,25 @@ async fn swap_empty_directory(dst: &Path) -> Result<()> {
         let staged = parent.join(format!(".staging-{}", Uuid::new_v4()));
         std::fs::create_dir_all(to_windows_long_path(&staged))
             .map_err(|err| map_data_io_error(&staged, err))?;
-        let mut guard = CleanupDirGuard::new(staged.clone());
-        swap_directory_atomic(&staged, &dst_owned)?;
-        guard.disarm();
-        Ok(())
+        Ok(staged)
     })
     .await
-    .map_err(|err| BedrockError::WinRtError(format!("Directory reset worker failed: {err}")))?
+    .map_err(|err| BedrockError::WinRtError(format!("Directory empty stage worker failed: {err}")))??;
+    let guard = CleanupDirGuard::new(staged.clone());
+    Ok((staged, guard))
+}
+
+async fn stage_and_swap_copy(
+    src: &Path,
+    dst: &Path,
+    buffer_bytes: usize,
+    progress_range: Option<(ProgressCallback, u8, u8)>,
+) -> Result<()> {
+    let (staged, guard) = stage_dir_copy(src, dst, buffer_bytes, progress_range).await?;
+    let mut items = vec![(staged, dst.to_path_buf(), guard)];
+    let committed = commit_staged_swaps_async(&mut items).await?;
+    finalize_swaps_async(committed).await;
+    Ok(())
 }
 
 async fn prune_auto_backups(
@@ -1804,7 +2927,10 @@ fn row_to_backup(row: SqliteRow) -> Result<BedrockBackup> {
     })
 }
 
-fn installation_com_mojang_dir(paths: &BedrockPaths, directory_name: &str) -> Result<PathBuf> {
+pub(crate) fn installation_com_mojang_dir(
+    paths: &BedrockPaths,
+    directory_name: &str,
+) -> Result<PathBuf> {
     validate_directory_name(directory_name)?;
     let installations_root = paths.installations_dir();
     let inst_dir = installations_root.join(directory_name);
@@ -1833,7 +2959,7 @@ fn ensure_dir_ready(dir: &Path) -> Result<()> {
     ensure_not_reparse_if_exists(dir)
 }
 
-fn ensure_not_reparse_if_exists(path: &Path) -> Result<()> {
+pub(crate) fn ensure_not_reparse_if_exists(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(to_windows_long_path(path)) {
         Ok(meta) => {
             if is_reparse_point_or_symlink(&meta) {
@@ -1853,6 +2979,23 @@ fn ensure_not_reparse_if_exists(path: &Path) -> Result<()> {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
         Err(err) => Err(map_data_io_error(path, err)),
     }
+}
+
+pub(crate) fn ensure_com_mojang_ancestors_not_reparse(com_mojang_dir: &Path) -> Result<()> {
+    ensure_live_com_mojang_not_reparse(com_mojang_dir)?;
+    if let Some(parent) = com_mojang_dir.parent() {
+        ensure_not_reparse_if_exists(parent)?;
+        if let Some(grandparent) = parent.parent() {
+            ensure_not_reparse_if_exists(grandparent)?;
+        }
+    }
+    if let Some(users_dir) = gdk_users_dir_from_shared_com_mojang(com_mojang_dir) {
+        ensure_not_reparse_if_exists(&users_dir)?;
+        if let Some(users_parent) = users_dir.parent() {
+            ensure_not_reparse_if_exists(users_parent)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn ensure_live_com_mojang_not_reparse(path: &Path) -> Result<()> {

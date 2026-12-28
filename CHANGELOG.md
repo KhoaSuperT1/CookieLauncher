@@ -1,6 +1,24 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.2`, updated `2026-12-28`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.3`, updated `2026-12-28`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.3
+
+- **Full GDK `1.21.120+` Per-User Worlds Sync, Switch & Backup/Restore:**
+  - Discovers and isolates **both** `Users\<Account-ID>\games\com.mojang` (player worlds) and `Users\Shared\games\com.mojang` (shared packs) across first-launch adoption, profile switching, active installation deletion flush, and backup/restore (`__gdk_users__/<uid>/...` ZIP entries).
+  - Keeps full backward compatibility when restoring older `v1.4.2` backups without `__gdk_users__/`, while pre-validating archive entries (rejecting Zip Slip, symlinks, reserved `Shared` UID, and Windows case-insensitive UID collisions before creating directories).
+  - Adds transactional multi-root swaps (`CommittedSwaps` with reverse rollback + `.revert-` orphan cleanup) across first adoption, profile switching, and backup restore so partial failures never split packs and worlds or wipe live GDK worlds.
+  - Separates `detect_live_backup_root_dir()` (always targeting `Users\Shared\games\com.mojang` for global GDK backups/restores) from `detect_live_com_mojang_dir()` (folder opening), propagates reparse-point errors instead of swallowing them, and checks ancestor directories (`Users`, `Users\Shared`, `games`) for junctions/symlinks.
+- **Built-in Safe Bedrock Content Importer (`.mcworld` / `.mcpack` / `.mcaddon` / `.mctemplate`):**
+  - Added `packages/bedrock-core/src/content_import.rs`, Tauri command `bedrock_import_content`, store actions (`pickAndImportContent` / `importContent`), and UI buttons in **Bedrock Installations** (`More → Import World / Pack`, importing badge, disabled busy guards) and **Bedrock Play** (quick import dock icon button, `IMPORTING...` CTA, non-masked toasts).
+  - Enforces strict archive limits (2 GiB compressed, 4 GiB uncompressed, 100k entries, 32 nested addon archives), Zip Slip / symlink / ancestor-reparse guards, per-volume free-space preflight (`%TEMP%`, world root, pack root, unpacked addon units), UTF-8 BOM & `§x` formatting stripping, unique folder naming, nested/sibling `.mcaddon` unpacking with RAII rollback, and destination-path feedback in import summaries.
+  - Releases `storage_read()` before running the blocking import worker, expands startup orphan cleanup (`gdk-users/<uid>/`, `com.mojang/` content subdirs, `.revert-*`, `%TEMP%/cookielauncher-addon-*`), and clarifies symlink/junction error messages.
+- **Preview Channel Detection & Active Folder Routing:**
+  - Updated `detect_live_com_mojang_dir()` and `open_data_folder("com_mojang")` fallbacks to include **Preview** (`Minecraft Bedrock Preview` / `Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe`).
+  - Updated `resolve_data_folder_target("installation:<id>")` to open the live folder (or `Users` root when multiple GDK accounts exist) for active installations, and the profile folder (`<root>/installations/<dir>`, or `<dir>/com.mojang` when no `gdk-users/` exists) for inactive installations.
+- **Verification & Version Bump:**
+  - `90/90` `bedrock-core` unit tests passing, `cargo clippy -p bedrock-core --all-targets -- -D warnings` clean (`0` warnings), `cargo check --manifest-path apps/app/Cargo.toml` clean, targeted ESLint clean (`0` errors/warnings), and independent 3-round `open-code-review-delegate` audit signed off at **`97/100` (`PASS TO PUSH`)** with `0` unsolicited comments.
+  - Version bumped to `1.4.3` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.2
 

@@ -1,4 +1,5 @@
 pub mod backend;
+pub mod content_import;
 pub mod db;
 pub mod dir_migration;
 pub mod downloader;
@@ -34,15 +35,15 @@ pub use gdk_backend::{
 };
 pub use mojang_data::{
     default_gdk_com_mojang_dir, default_gdk_com_mojang_dir_for_channel,
-    default_uwp_com_mojang_dir_for_channel, resolve_active_com_mojang_dir,
-    resolve_active_com_mojang_dir_for_channel,
+    default_gdk_users_dir_for_channel, default_uwp_com_mojang_dir_for_channel,
+    resolve_active_com_mojang_dir, resolve_active_com_mojang_dir_for_channel,
 };
 pub use models::{
-    BedrockBackup, BedrockChannel, BedrockClearCacheResult, BedrockDirectoryKind,
-    BedrockDirectoryMigrationPlan, BedrockDirectoryMigrationProgressEvent,
+    BedrockBackup, BedrockChannel, BedrockClearCacheResult, BedrockContentKind,
+    BedrockDirectoryKind, BedrockDirectoryMigrationPlan, BedrockDirectoryMigrationProgressEvent,
     BedrockDirectoryMigrationResult, BedrockDownloadPhase, BedrockDownloadProgressEvent,
-    BedrockExtractProgressEvent, BedrockInstallation, BedrockLaunchResult,
-    BedrockMigrationStage, BedrockPackageCacheStats, BedrockPackageFormat,
+    BedrockExtractProgressEvent, BedrockImportResult, BedrockImportedItem, BedrockInstallation,
+    BedrockLaunchResult, BedrockMigrationStage, BedrockPackageCacheStats, BedrockPackageFormat,
     BedrockPackageProgressEvent, BedrockPackageStage, BedrockSettings, BedrockSettingsPatch,
     BedrockSystemStatus, BedrockTaskFinishedEvent, BedrockTaskHandle, BedrockTaskStatus,
     BedrockVersion, BedrockVersionStatus, CreateInstallationInput, UpdateInstallationInput,
@@ -354,6 +355,14 @@ impl BedrockState {
         sink: Arc<dyn BedrockProgressSink>,
     ) -> Result<BedrockDirectoryMigrationResult> {
         dir_migration::migrate_directory(self, kind, destination_dir, sink).await
+    }
+
+    pub async fn import_content(
+        &self,
+        installation_id: String,
+        file_path: String,
+    ) -> Result<BedrockImportResult> {
+        content_import::import_content(self, &installation_id, &file_path).await
     }
 }
 
@@ -1554,7 +1563,15 @@ mod tests {
             &format!("installation:{}", inst.id),
         )
         .await?;
-        assert_eq!(inst_path, state.current_paths().await?.installations_dir().join(&inst.directory_name));
+        assert_eq!(
+            inst_path,
+            state
+                .current_paths()
+                .await?
+                .installations_dir()
+                .join(&inst.directory_name)
+                .join("com.mojang")
+        );
         assert!(inst_create);
 
         #[cfg(windows)]
@@ -3479,6 +3496,1036 @@ mod tests {
         assert_eq!(
             std::fs::read(flushed_world_dir.join("db").join("000001.ldb"))?,
             modified_ldb
+        );
+
+        state.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gdk_multi_root_sync_switch_isolation_and_delete_flush() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let settings = state.get_settings().await?;
+
+        let gdk_uuid = "99999999-1111-2222-3333-444444444444";
+        versions::upsert_version_entries(
+            state.current_db().await?.pool(),
+            &[versions::ParsedVersionEntry {
+                uuid: gdk_uuid.to_string(),
+                version_name: "1.21.120.4".to_string(),
+                update_id: gdk_uuid.to_string(),
+                revision_number: 1,
+                channel: BedrockChannel::Release,
+                package_format: BedrockPackageFormat::GdkMsixvc,
+            }],
+        )
+        .await?;
+
+        let gdk_a = state
+            .create_installation(CreateInstallationInput {
+                name: "GDK A".to_string(),
+                version_uuid: gdk_uuid.to_string(),
+                icon: None,
+                directory_name: Some("gdk-a".to_string()),
+            })
+            .await?;
+        let gdk_b = state
+            .create_installation(CreateInstallationInput {
+                name: "GDK B".to_string(),
+                version_uuid: gdk_uuid.to_string(),
+                icon: None,
+                directory_name: Some("gdk-b".to_string()),
+            })
+            .await?;
+
+        let users_dir = tmp.path().join("Minecraft Bedrock").join("Users");
+        let shared_mojang = users_dir.join("Shared").join("games").join("com.mojang");
+        let user1_mojang = users_dir.join("1234567890").join("games").join("com.mojang");
+        let user2_mojang = users_dir.join("9876543210").join("games").join("com.mojang");
+        std::fs::create_dir_all(shared_mojang.join("resource_packs").join("shared-rp"))?;
+        std::fs::write(
+            shared_mojang
+                .join("resource_packs")
+                .join("shared-rp")
+                .join("manifest.json"),
+            b"shared-rp-v1",
+        )?;
+        std::fs::create_dir_all(user1_mojang.join("minecraftWorlds").join("world-a"))?;
+        std::fs::write(
+            user1_mojang
+                .join("minecraftWorlds")
+                .join("world-a")
+                .join("level.dat"),
+            b"world-a-v1",
+        )?;
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
+            &settings,
+            &gdk_a,
+            &shared_mojang,
+            false,
+        )
+        .await?;
+
+        let paths = state.current_paths().await?;
+        assert_eq!(
+            std::fs::read(
+                paths
+                    .installations_dir()
+                    .join("gdk-a")
+                    .join("com.mojang")
+                    .join("resource_packs")
+                    .join("shared-rp")
+                    .join("manifest.json")
+            )?,
+            b"shared-rp-v1"
+        );
+        assert_eq!(
+            std::fs::read(
+                paths
+                    .installations_dir()
+                    .join("gdk-a")
+                    .join("gdk-users")
+                    .join("1234567890")
+                    .join("com.mojang")
+                    .join("minecraftWorlds")
+                    .join("world-a")
+                    .join("level.dat")
+            )?,
+            b"world-a-v1"
+        );
+
+        std::fs::write(
+            user1_mojang
+                .join("minecraftWorlds")
+                .join("world-a")
+                .join("level.dat"),
+            b"world-a-v2",
+        )?;
+        std::fs::create_dir_all(user2_mojang.join("minecraftWorlds").join("world-extra"))?;
+        std::fs::write(
+            user2_mojang
+                .join("minecraftWorlds")
+                .join("world-extra")
+                .join("level.dat"),
+            b"extra-v1",
+        )?;
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            &gdk_b,
+            &shared_mojang,
+            false,
+        )
+        .await?;
+        assert!(!user1_mojang.join("minecraftWorlds").join("world-a").exists());
+        assert!(!user2_mojang.join("minecraftWorlds").join("world-extra").exists());
+        assert!(!shared_mojang.join("resource_packs").join("shared-rp").exists());
+
+        std::fs::create_dir_all(user1_mojang.join("minecraftWorlds").join("world-b"))?;
+        std::fs::write(
+            user1_mojang
+                .join("minecraftWorlds")
+                .join("world-b")
+                .join("level.dat"),
+            b"world-b-v1",
+        )?;
+        mojang_data::flush_live_target_to_installation(
+            &paths,
+            &gdk_b,
+            &shared_mojang,
+            BedrockPackageFormat::GdkMsixvc,
+            65_536,
+        )
+        .await?;
+        assert_eq!(
+            std::fs::read(
+                paths
+                    .installations_dir()
+                    .join("gdk-b")
+                    .join("gdk-users")
+                    .join("1234567890")
+                    .join("com.mojang")
+                    .join("minecraftWorlds")
+                    .join("world-b")
+                    .join("level.dat")
+            )?,
+            b"world-b-v1"
+        );
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            &gdk_a,
+            &shared_mojang,
+            false,
+        )
+        .await?;
+        assert_eq!(
+            std::fs::read(
+                user1_mojang
+                    .join("minecraftWorlds")
+                    .join("world-a")
+                    .join("level.dat")
+            )?,
+            b"world-a-v2"
+        );
+        assert_eq!(
+            std::fs::read(
+                user2_mojang
+                    .join("minecraftWorlds")
+                    .join("world-extra")
+                    .join("level.dat")
+            )?,
+            b"extra-v1"
+        );
+        assert!(!user1_mojang.join("minecraftWorlds").join("world-b").exists());
+
+        state.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gdk_multi_root_backup_restore_and_legacy_zip_compat() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let settings = state.get_settings().await?;
+        let paths = state.current_paths().await?;
+
+        let users_dir = tmp.path().join("Minecraft Bedrock").join("Users");
+        let shared_mojang = users_dir.join("Shared").join("games").join("com.mojang");
+        let user_mojang = users_dir.join("1122334455").join("games").join("com.mojang");
+        std::fs::create_dir_all(shared_mojang.join("resource_packs").join("rp"))?;
+        std::fs::write(
+            shared_mojang.join("resource_packs").join("rp").join("pack.txt"),
+            b"shared-pack-ok",
+        )?;
+        std::fs::create_dir_all(user_mojang.join("minecraftWorlds").join("w1"))?;
+        std::fs::write(
+            user_mojang.join("minecraftWorlds").join("w1").join("level.dat"),
+            b"gdk-world-ok",
+        )?;
+
+        let backup = mojang_data::create_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            None,
+            "GDK Full Backup".to_string(),
+            &shared_mojang,
+        )
+        .await?;
+
+        let zip_file = std::fs::File::open(&backup.archive_path)?;
+        let mut archive = zip::ZipArchive::new(zip_file)?;
+        let mut names = Vec::new();
+        for idx in 0..archive.len() {
+            names.push(archive.by_index(idx)?.name()?.into_owned());
+        }
+        assert!(names.iter().any(|n| n == "resource_packs/rp/pack.txt"));
+        assert!(
+            names
+                .iter()
+                .any(|n| n == "__gdk_users__/1122334455/minecraftWorlds/w1/level.dat")
+        );
+
+        std::fs::write(
+            shared_mojang.join("resource_packs").join("rp").join("pack.txt"),
+            b"corrupt",
+        )?;
+        std::fs::write(shared_mojang.join("extra.txt"), b"remove-me")?;
+        std::fs::write(
+            user_mojang.join("minecraftWorlds").join("w1").join("level.dat"),
+            b"corrupt-world",
+        )?;
+
+        mojang_data::restore_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            &backup.id,
+            &shared_mojang,
+        )
+        .await?;
+        assert_eq!(
+            std::fs::read(shared_mojang.join("resource_packs").join("rp").join("pack.txt"))?,
+            b"shared-pack-ok"
+        );
+        assert!(!shared_mojang.join("extra.txt").exists());
+        assert_eq!(
+            std::fs::read(user_mojang.join("minecraftWorlds").join("w1").join("level.dat"))?,
+            b"gdk-world-ok"
+        );
+
+        let gdk_uuid = "88888888-1111-2222-3333-444444444444";
+        versions::upsert_version_entries(
+            state.current_db().await?.pool(),
+            &[versions::ParsedVersionEntry {
+                uuid: gdk_uuid.to_string(),
+                version_name: "1.21.120.4".to_string(),
+                update_id: gdk_uuid.to_string(),
+                revision_number: 1,
+                channel: BedrockChannel::Release,
+                package_format: BedrockPackageFormat::GdkMsixvc,
+            }],
+        )
+        .await?;
+        let inactive = state
+            .create_installation(CreateInstallationInput {
+                name: "Inactive GDK".to_string(),
+                version_uuid: gdk_uuid.to_string(),
+                icon: None,
+                directory_name: Some("inactive-gdk".to_string()),
+            })
+            .await?;
+        let inactive_shared = paths
+            .installations_dir()
+            .join("inactive-gdk")
+            .join("com.mojang");
+        let inactive_user = paths
+            .installations_dir()
+            .join("inactive-gdk")
+            .join("gdk-users")
+            .join("5544332211")
+            .join("com.mojang");
+        std::fs::create_dir_all(&inactive_shared)?;
+        std::fs::write(inactive_shared.join("options.txt"), b"inactive-opts")?;
+        std::fs::create_dir_all(inactive_user.join("minecraftWorlds").join("iw"))?;
+        std::fs::write(
+            inactive_user.join("minecraftWorlds").join("iw").join("level.dat"),
+            b"inactive-world",
+        )?;
+        let inactive_backup = mojang_data::create_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            Some(inactive.id.clone()),
+            "Inactive Snapshot".to_string(),
+            &shared_mojang,
+        )
+        .await?;
+        std::fs::write(inactive_shared.join("options.txt"), b"changed")?;
+        std::fs::write(
+            inactive_user.join("minecraftWorlds").join("iw").join("level.dat"),
+            b"changed-world",
+        )?;
+        mojang_data::restore_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            &inactive_backup.id,
+            &shared_mojang,
+        )
+        .await?;
+        assert_eq!(std::fs::read(inactive_shared.join("options.txt"))?, b"inactive-opts");
+        assert_eq!(
+            std::fs::read(inactive_user.join("minecraftWorlds").join("iw").join("level.dat"))?,
+            b"inactive-world"
+        );
+
+        let legacy_zip = paths.com_mojang_backups_dir().join("legacy-v142.zip");
+        write_zip_entries(
+            &legacy_zip,
+            &[
+                ("options.txt", b"legacy-opts"),
+                ("minecraftWorlds/legacy/level.dat", b"legacy-world"),
+            ],
+        )?;
+        sqlx::query(
+            "INSERT INTO bedrock_backups (id, installation_id, label, archive_path, size_bytes, created_at)
+             VALUES (?, NULL, ?, ?, 100, '2026-12-27T00:00:00Z')",
+        )
+        .bind("legacy-v142-id")
+        .bind("Legacy")
+        .bind(legacy_zip.to_string_lossy().as_ref())
+        .execute(state.current_db().await?.pool())
+        .await?;
+        mojang_data::restore_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            "legacy-v142-id",
+            &shared_mojang,
+        )
+        .await?;
+        assert_eq!(std::fs::read(shared_mojang.join("options.txt"))?, b"legacy-opts");
+        assert_eq!(
+            std::fs::read(shared_mojang.join("minecraftWorlds").join("legacy").join("level.dat"))?,
+            b"legacy-world"
+        );
+
+        let bad_shared_zip = paths.com_mojang_backups_dir().join("bad-shared.zip");
+        write_zip_entries(&bad_shared_zip, &[("__gdk_users__/Shared/evil.txt", b"nope")])?;
+        sqlx::query(
+            "INSERT INTO bedrock_backups (id, installation_id, label, archive_path, size_bytes, created_at)
+             VALUES (?, NULL, ?, ?, 100, '2026-12-28T00:00:00Z')",
+        )
+        .bind("bad-shared-id")
+        .bind("BadShared")
+        .bind(bad_shared_zip.to_string_lossy().as_ref())
+        .execute(state.current_db().await?.pool())
+        .await?;
+        let bad_res = mojang_data::restore_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            "bad-shared-id",
+            &shared_mojang,
+        )
+        .await;
+        assert!(matches!(bad_res, Err(BedrockError::ZipSlipDetected(_))));
+
+        state.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn pick_live_com_mojang_dir_supports_preview_and_gdk_priority() -> TestResult {
+        let tmp = TempDir::new()?;
+        let rel_uwp = tmp.path().join("rel-uwp");
+        let rel_gdk_shared = tmp.path().join("rel-gdk-shared");
+        let rel_gdk_user = tmp.path().join("rel-gdk-users").join("100").join("games").join("com.mojang");
+        let prev_uwp = tmp.path().join("prev-uwp");
+        let prev_gdk_shared = tmp.path().join("prev-gdk-shared");
+        let prev_gdk_user = tmp.path().join("prev-gdk-users").join("200").join("games").join("com.mojang");
+
+        assert_eq!(
+            mojang_data::pick_live_com_mojang_dir(
+                &[],
+                &rel_gdk_shared,
+                &rel_uwp,
+                &[],
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::GdkMsixvc),
+            ),
+            rel_gdk_shared
+        );
+        assert_eq!(
+            mojang_data::pick_live_com_mojang_dir(
+                &[],
+                &rel_gdk_shared,
+                &rel_uwp,
+                &[],
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::UwpAppx),
+            ),
+            rel_uwp
+        );
+
+        std::fs::create_dir_all(&prev_uwp)?;
+        assert_eq!(
+            mojang_data::pick_live_com_mojang_dir(
+                &[],
+                &rel_gdk_shared,
+                &rel_uwp,
+                &[],
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::UwpAppx),
+            ),
+            prev_uwp
+        );
+
+        std::fs::create_dir_all(&prev_gdk_shared)?;
+        assert_eq!(
+            mojang_data::pick_live_com_mojang_dir(
+                &[],
+                &rel_gdk_shared,
+                &rel_uwp,
+                &[],
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::GdkMsixvc),
+            ),
+            prev_gdk_shared
+        );
+
+        std::fs::create_dir_all(&prev_gdk_user)?;
+        let prev_users = vec![("200".to_string(), prev_gdk_user.clone())];
+        assert_eq!(
+            mojang_data::pick_live_com_mojang_dir(
+                &[],
+                &rel_gdk_shared,
+                &rel_uwp,
+                &prev_users,
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::GdkMsixvc),
+            ),
+            prev_gdk_user
+        );
+
+        std::fs::create_dir_all(&rel_uwp)?;
+        assert_eq!(
+            mojang_data::pick_live_com_mojang_dir(
+                &[],
+                &rel_gdk_shared,
+                &rel_uwp,
+                &prev_users,
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::GdkMsixvc),
+            ),
+            rel_uwp
+        );
+
+        std::fs::create_dir_all(&rel_gdk_shared)?;
+        std::fs::create_dir_all(&rel_gdk_user)?;
+        let rel_users = vec![("100".to_string(), rel_gdk_user.clone())];
+        assert_eq!(
+            mojang_data::pick_live_com_mojang_dir(
+                &rel_users,
+                &rel_gdk_shared,
+                &rel_uwp,
+                &prev_users,
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::GdkMsixvc),
+            ),
+            rel_gdk_user
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_installation_folder_routes_active_vs_inactive() -> TestResult {
+        let tmp = TempDir::new()?;
+        let users_dir = tmp.path().join("Users");
+        let shared = users_dir.join("Shared").join("games").join("com.mojang");
+        let uwp_live = tmp.path().join("uwp").join("com.mojang");
+        let user1 = users_dir.join("111").join("games").join("com.mojang");
+        let user2 = users_dir.join("222").join("games").join("com.mojang");
+
+        assert_eq!(
+            mojang_data::pick_active_installation_folder(
+                BedrockPackageFormat::GdkMsixvc,
+                Some(&users_dir),
+                Some(&shared),
+                Some(&uwp_live),
+            )?,
+            None
+        );
+
+        std::fs::create_dir_all(&shared)?;
+        assert_eq!(
+            mojang_data::pick_active_installation_folder(
+                BedrockPackageFormat::GdkMsixvc,
+                Some(&users_dir),
+                Some(&shared),
+                Some(&uwp_live),
+            )?,
+            Some(shared.clone())
+        );
+
+        std::fs::create_dir_all(&user1)?;
+        assert_eq!(
+            mojang_data::pick_active_installation_folder(
+                BedrockPackageFormat::GdkMsixvc,
+                Some(&users_dir),
+                Some(&shared),
+                Some(&uwp_live),
+            )?,
+            Some(user1)
+        );
+
+        std::fs::create_dir_all(&user2)?;
+        assert_eq!(
+            mojang_data::pick_active_installation_folder(
+                BedrockPackageFormat::GdkMsixvc,
+                Some(&users_dir),
+                Some(&shared),
+                Some(&uwp_live),
+            )?,
+            Some(users_dir.clone())
+        );
+
+        std::fs::create_dir_all(&uwp_live)?;
+        assert_eq!(
+            mojang_data::pick_active_installation_folder(
+                BedrockPackageFormat::UwpAppx,
+                Some(&users_dir),
+                Some(&shared),
+                Some(&uwp_live),
+            )?,
+            Some(uwp_live)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pick_live_backup_root_dir_returns_shared_root_when_only_gdk_user_dir_exists() -> TestResult {
+        let tmp = TempDir::new()?;
+        let rel_uwp = tmp.path().join("rel-uwp");
+        let rel_gdk_shared = tmp
+            .path()
+            .join("rel-gdk")
+            .join("Users")
+            .join("Shared")
+            .join("games")
+            .join("com.mojang");
+        let rel_gdk_user = tmp
+            .path()
+            .join("rel-gdk")
+            .join("Users")
+            .join("1234")
+            .join("games")
+            .join("com.mojang");
+        let prev_uwp = tmp.path().join("prev-uwp");
+        let prev_gdk_shared = tmp
+            .path()
+            .join("prev-gdk")
+            .join("Users")
+            .join("Shared")
+            .join("games")
+            .join("com.mojang");
+        let prev_gdk_user = tmp
+            .path()
+            .join("prev-gdk")
+            .join("Users")
+            .join("5678")
+            .join("games")
+            .join("com.mojang");
+
+        std::fs::create_dir_all(&prev_gdk_user)?;
+        let prev_users = vec![("5678".to_string(), prev_gdk_user)];
+        assert_eq!(
+            mojang_data::pick_live_backup_root_dir(
+                &[],
+                &rel_gdk_shared,
+                &rel_uwp,
+                &prev_users,
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::GdkMsixvc),
+            ),
+            prev_gdk_shared
+        );
+
+        std::fs::create_dir_all(&rel_gdk_user)?;
+        let rel_users = vec![("1234".to_string(), rel_gdk_user)];
+        assert_eq!(
+            mojang_data::pick_live_backup_root_dir(
+                &rel_users,
+                &rel_gdk_shared,
+                &rel_uwp,
+                &prev_users,
+                &prev_gdk_shared,
+                &prev_uwp,
+                Some(BedrockPackageFormat::GdkMsixvc),
+            ),
+            rel_gdk_shared
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gdk_first_launch_with_existing_live_user_dir_applies_imported_profile_worlds()
+    -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let settings = state.get_settings().await?;
+        let paths = state.current_paths().await?;
+
+        let gdk_uuid = "77777777-1111-2222-3333-444444444444";
+        versions::upsert_version_entries(
+            state.current_db().await?.pool(),
+            &[versions::ParsedVersionEntry {
+                uuid: gdk_uuid.to_string(),
+                version_name: "1.21.120.4".to_string(),
+                update_id: gdk_uuid.to_string(),
+                revision_number: 1,
+                channel: BedrockChannel::Release,
+                package_format: BedrockPackageFormat::GdkMsixvc,
+            }],
+        )
+        .await?;
+
+        let inst = state
+            .create_installation(CreateInstallationInput {
+                name: "Imported GDK".to_string(),
+                version_uuid: gdk_uuid.to_string(),
+                icon: None,
+                directory_name: Some("imported-gdk".to_string()),
+            })
+            .await?;
+
+        let users_dir = tmp.path().join("Minecraft Bedrock").join("Users");
+        let shared_mojang = users_dir.join("Shared").join("games").join("com.mojang");
+        let live_user = users_dir.join("4242").join("games").join("com.mojang");
+        std::fs::create_dir_all(live_user.join("minecraftWorlds").join("old-live"))?;
+        std::fs::write(
+            live_user
+                .join("minecraftWorlds")
+                .join("old-live")
+                .join("level.dat"),
+            b"old-live-world",
+        )?;
+
+        let profile_user = paths
+            .installations_dir()
+            .join("imported-gdk")
+            .join("gdk-users")
+            .join("4242")
+            .join("com.mojang");
+        std::fs::create_dir_all(profile_user.join("minecraftWorlds").join("new-import"))?;
+        std::fs::write(
+            profile_user
+                .join("minecraftWorlds")
+                .join("new-import")
+                .join("level.dat"),
+            b"imported-world-bytes",
+        )?;
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            &inst,
+            &shared_mojang,
+            true,
+        )
+        .await?;
+
+        assert_eq!(
+            std::fs::read(
+                live_user
+                    .join("minecraftWorlds")
+                    .join("new-import")
+                    .join("level.dat")
+            )?,
+            b"imported-world-bytes"
+        );
+        assert!(!live_user.join("minecraftWorlds").join("old-live").exists());
+
+        state.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn commit_staged_swaps_rolls_back_all_roots_on_midway_failure() -> TestResult {
+        let tmp = TempDir::new()?;
+        let dest1 = tmp.path().join("root1").join("com.mojang");
+        let staged1 = tmp.path().join("root1").join(".staging-1");
+        std::fs::create_dir_all(&dest1)?;
+        std::fs::write(dest1.join("keep.txt"), b"orig-1")?;
+        std::fs::create_dir_all(&staged1)?;
+        std::fs::write(staged1.join("new.txt"), b"new-1")?;
+
+        let dest2 = tmp.path().join("root2").join("com.mojang");
+        let missing_staged2 = tmp.path().join("root2").join(".staging-missing");
+        std::fs::create_dir_all(&dest2)?;
+        std::fs::write(dest2.join("keep.txt"), b"orig-2")?;
+
+        let err = mojang_data::commit_staged_swaps(&[
+            (staged1.clone(), dest1.clone()),
+            (missing_staged2, dest2.clone()),
+        ]);
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(dest1.join("keep.txt"))?, b"orig-1");
+        assert!(!dest1.join("new.txt").exists());
+        assert_eq!(std::fs::read(dest2.join("keep.txt"))?, b"orig-2");
+
+        let dest3 = tmp.path().join("root3").join("com.mojang");
+        let staged3 = tmp.path().join("root3").join(".staging-3");
+        std::fs::create_dir_all(&staged3)?;
+        std::fs::write(staged3.join("target-only.txt"), b"only-3")?;
+        let committed = mojang_data::commit_staged_swaps(&[
+            (staged1, dest1.clone()),
+            (staged3, dest3.clone()),
+        ])?;
+        assert_eq!(std::fs::read(dest1.join("new.txt"))?, b"new-1");
+        assert_eq!(std::fs::read(dest3.join("target-only.txt"))?, b"only-3");
+        committed.rollback();
+        assert_eq!(std::fs::read(dest1.join("keep.txt"))?, b"orig-1");
+        assert!(!dest1.join("new.txt").exists());
+        assert!(!dest3.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn restore_backup_rejects_case_conflicting_gdk_uids_and_creates_no_dirs_on_late_zip_slip()
+    -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let settings = state.get_settings().await?;
+        let paths = state.current_paths().await?;
+
+        let users_dir = tmp.path().join("Minecraft Bedrock").join("Users");
+        let shared_mojang = users_dir.join("Shared").join("games").join("com.mojang");
+
+        let conflict_zip = paths.com_mojang_backups_dir().join("case-conflict.zip");
+        write_zip_entries(
+            &conflict_zip,
+            &[
+                ("__gdk_users__/abc/options.txt", b"lower"),
+                ("__gdk_users__/ABC/options.txt", b"upper"),
+            ],
+        )?;
+        sqlx::query(
+            "INSERT INTO bedrock_backups (id, installation_id, label, archive_path, size_bytes, created_at)
+             VALUES (?, NULL, ?, ?, 100, '2026-12-28T00:00:00Z')",
+        )
+        .bind("case-conflict-id")
+        .bind("CaseConflict")
+        .bind(conflict_zip.to_string_lossy().as_ref())
+        .execute(state.current_db().await?.pool())
+        .await?;
+        let conflict_res = mojang_data::restore_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            "case-conflict-id",
+            &shared_mojang,
+        )
+        .await;
+        assert!(matches!(conflict_res, Err(BedrockError::ZipSlipDetected(_))));
+        assert!(!users_dir.join("abc").exists());
+        assert!(!users_dir.join("ABC").exists());
+
+        let late_slip_zip = paths.com_mojang_backups_dir().join("late-slip.zip");
+        write_zip_entries(
+            &late_slip_zip,
+            &[
+                ("__gdk_users__/9999/minecraftWorlds/w1/level.dat", b"ok"),
+                ("../late-escape.txt", b"boom"),
+            ],
+        )?;
+        sqlx::query(
+            "INSERT INTO bedrock_backups (id, installation_id, label, archive_path, size_bytes, created_at)
+             VALUES (?, NULL, ?, ?, 100, '2026-12-28T00:00:01Z')",
+        )
+        .bind("late-slip-id")
+        .bind("LateSlip")
+        .bind(late_slip_zip.to_string_lossy().as_ref())
+        .execute(state.current_db().await?.pool())
+        .await?;
+        let slip_res = mojang_data::restore_com_mojang_backup_with_live_dir(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            "late-slip-id",
+            &shared_mojang,
+        )
+        .await;
+        assert!(matches!(slip_res, Err(BedrockError::ZipSlipDetected(_))));
+        assert!(!users_dir.join("9999").exists());
+
+        state.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn sweep_orphaned_temp_entries_cleans_gdk_users_com_mojang_and_addon_temp() -> TestResult {
+        let tmp = TempDir::new()?;
+        let paths = BedrockPaths::from_root(tmp.path().join("bedrock"));
+        let inst_root = paths.installations_dir().join("inst-gdk");
+        let uid_root = inst_root.join("gdk-users").join("12345");
+        let uid_mojang = uid_root.join("com.mojang");
+        let uid_staging = uid_root.join(".staging-uid");
+        let uid_world_staging = uid_mojang.join("minecraftWorlds").join(".staging-world");
+        let inst_rp_staging = inst_root
+            .join("com.mojang")
+            .join("resource_packs")
+            .join(".staging-rp");
+        let keep_world = uid_mojang.join("minecraftWorlds").join("real-world");
+        let live_parent = tmp.path().join("live-games");
+        let live_bp_staging = live_parent
+            .join("com.mojang")
+            .join("behavior_packs")
+            .join(".staging-bp");
+        let addon_temp_root = tmp.path().join("addon-temp");
+        let addon_orphan = addon_temp_root.join("cookielauncher-addon-abc");
+        let addon_unrelated = addon_temp_root.join("other-dir");
+
+        for dir in [
+            &uid_staging,
+            &uid_world_staging,
+            &inst_rp_staging,
+            &keep_world,
+            &live_bp_staging,
+            &addon_orphan,
+            &addon_unrelated,
+        ] {
+            std::fs::create_dir_all(dir)?;
+        }
+
+        db::sweep_orphaned_temp_entries_with_roots(
+            &paths,
+            None,
+            None,
+            &[live_parent],
+            Some(&addon_temp_root),
+        );
+
+        assert!(!uid_staging.exists());
+        assert!(!uid_world_staging.exists());
+        assert!(!inst_rp_staging.exists());
+        assert!(!live_bp_staging.exists());
+        assert!(!addon_orphan.exists());
+        assert!(keep_world.is_dir());
+        assert!(addon_unrelated.is_dir());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn import_content_async_enforces_lock_when_launch_lock_held() -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let inst = state.list_installations().await?.remove(0);
+        let dummy = tmp.path().join("pack.mcpack");
+        write_zip_entries(&dummy, &[("manifest.json", b"{}")])?;
+
+        let _lock = state.launch_lock.lock().await;
+        let err = state
+            .import_content(inst.id, dummy.to_string_lossy().into_owned())
+            .await;
+        assert!(matches!(err, Err(BedrockError::IoLocked(_))));
+        drop(_lock);
+
+        state.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gdk_first_adoption_failure_leaves_target_untouched_and_preserves_live_worlds()
+    -> TestResult {
+        let tmp = TempDir::new()?;
+        let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
+        let settings = state.get_settings().await?;
+        let paths = state.current_paths().await?;
+
+        let gdk_uuid = "66666666-1111-2222-3333-444444444444";
+        versions::upsert_version_entries(
+            state.current_db().await?.pool(),
+            &[versions::ParsedVersionEntry {
+                uuid: gdk_uuid.to_string(),
+                version_name: "1.21.120.4".to_string(),
+                update_id: gdk_uuid.to_string(),
+                revision_number: 1,
+                channel: BedrockChannel::Release,
+                package_format: BedrockPackageFormat::GdkMsixvc,
+            }],
+        )
+        .await?;
+
+        let inst = state
+            .create_installation(CreateInstallationInput {
+                name: "Adopt Fail Test".to_string(),
+                version_uuid: gdk_uuid.to_string(),
+                icon: None,
+                directory_name: Some("adopt-fail".to_string()),
+            })
+            .await?;
+
+        let users_dir = tmp.path().join("Minecraft Bedrock").join("Users");
+        let shared_mojang = users_dir.join("Shared").join("games").join("com.mojang");
+        let live_user = users_dir.join("1234").join("games").join("com.mojang");
+        std::fs::create_dir_all(shared_mojang.join("resource_packs").join("rp"))?;
+        std::fs::write(
+            shared_mojang
+                .join("resource_packs")
+                .join("rp")
+                .join("manifest.json"),
+            b"shared-ok",
+        )?;
+        std::fs::create_dir_all(live_user.join("minecraftWorlds").join("precious"))?;
+        std::fs::write(
+            live_user
+                .join("minecraftWorlds")
+                .join("precious")
+                .join("level.dat"),
+            b"precious-world-bytes",
+        )?;
+
+        let blocker_parent = paths
+            .installations_dir()
+            .join("adopt-fail")
+            .join("gdk-users");
+        std::fs::create_dir_all(&blocker_parent)?;
+        let blocker_file = blocker_parent.join("1234");
+        std::fs::write(&blocker_file, b"block-dir")?;
+
+        let first_err = mojang_data::sync_com_mojang_for_installation(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            &inst,
+            &shared_mojang,
+            false,
+        )
+        .await;
+        assert!(first_err.is_err());
+        assert!(
+            !paths
+                .installations_dir()
+                .join("adopt-fail")
+                .join("com.mojang")
+                .exists()
+        );
+        assert_eq!(
+            std::fs::read(
+                live_user
+                    .join("minecraftWorlds")
+                    .join("precious")
+                    .join("level.dat")
+            )?,
+            b"precious-world-bytes"
+        );
+
+        std::fs::remove_file(&blocker_file)?;
+
+        mojang_data::sync_com_mojang_for_installation(
+            state.current_db().await?.pool(),
+            &paths,
+            &settings,
+            &inst,
+            &shared_mojang,
+            false,
+        )
+        .await?;
+
+        assert_eq!(
+            std::fs::read(
+                live_user
+                    .join("minecraftWorlds")
+                    .join("precious")
+                    .join("level.dat")
+            )?,
+            b"precious-world-bytes"
+        );
+        assert_eq!(
+            std::fs::read(
+                paths
+                    .installations_dir()
+                    .join("adopt-fail")
+                    .join("com.mojang")
+                    .join("resource_packs")
+                    .join("rp")
+                    .join("manifest.json")
+            )?,
+            b"shared-ok"
+        );
+        assert_eq!(
+            std::fs::read(
+                paths
+                    .installations_dir()
+                    .join("adopt-fail")
+                    .join("gdk-users")
+                    .join("1234")
+                    .join("com.mojang")
+                    .join("minecraftWorlds")
+                    .join("precious")
+                    .join("level.dat")
+            )?,
+            b"precious-world-bytes"
         );
 
         state.shutdown().await;

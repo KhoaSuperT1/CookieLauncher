@@ -18,10 +18,20 @@ const TEMP_DIR_PREFIXES: &[&str] = &[
     ".deleting-",
     ".staging-",
     ".restoring-",
+    ".revert-",
     ".migrating-",
 ];
 const MIGRATING_DIR_PREFIXES: &[&str] = &[".migrating-"];
-const LIVE_PARENT_TEMP_PREFIXES: &[&str] = &[".staging-", ".restoring-"];
+const LIVE_PARENT_TEMP_PREFIXES: &[&str] = &[".staging-", ".restoring-", ".revert-"];
+const STAGING_ONLY_PREFIXES: &[&str] = &[".staging-"];
+const ADDON_TEMP_PREFIXES: &[&str] = &["cookielauncher-addon-"];
+const CONTENT_SUBDIRS: &[&str] = &[
+    "minecraftWorlds",
+    "resource_packs",
+    "behavior_packs",
+    "skin_packs",
+    "world_templates",
+];
 const ROLLBACK_PREFIX: &str = ".rollback-";
 
 pub const SCHEMA_VERSION: u32 = 3;
@@ -146,12 +156,14 @@ impl BedrockDb {
             .map(PathBuf::from);
         let live_com_mojang_parents = collect_live_com_mojang_parents();
         let sweep_paths = paths.clone();
+        let addon_temp_root = std::env::temp_dir();
         if let Err(err) = tokio::task::spawn_blocking(move || {
-            sweep_orphaned_temp_entries_with_live_parents(
+            sweep_orphaned_temp_entries_with_roots(
                 &sweep_paths,
                 custom_versions_dir.as_deref(),
                 custom_backups_dir.as_deref(),
                 &live_com_mojang_parents,
+                Some(&addon_temp_root),
             );
         })
         .await
@@ -648,12 +660,19 @@ pub(crate) fn sweep_orphaned_temp_entries(paths: &BedrockPaths) {
 }
 
 fn collect_live_com_mojang_parents() -> Vec<PathBuf> {
-    let candidates = [
+    let mut candidates = vec![
         crate::mojang_data::default_uwp_com_mojang_dir_for_channel(BedrockChannel::Release),
         crate::mojang_data::default_uwp_com_mojang_dir_for_channel(BedrockChannel::Preview),
         crate::mojang_data::default_gdk_com_mojang_dir_for_channel(BedrockChannel::Release),
         crate::mojang_data::default_gdk_com_mojang_dir_for_channel(BedrockChannel::Preview),
     ];
+    for channel in [BedrockChannel::Release, BedrockChannel::Preview] {
+        if let Ok(user_dirs) = crate::mojang_data::gdk_user_com_mojang_dirs_for_channel(channel) {
+            for (_uid, path) in user_dirs {
+                candidates.push(Ok(path));
+            }
+        }
+    }
     let mut seen = std::collections::HashSet::new();
     let mut parents = Vec::new();
     for result in candidates {
@@ -688,11 +707,28 @@ pub(crate) fn sweep_orphaned_temp_entries_with_extras(
     );
 }
 
+#[cfg(test)]
 pub(crate) fn sweep_orphaned_temp_entries_with_live_parents(
     paths: &BedrockPaths,
     custom_versions_dir: Option<&Path>,
     custom_backups_dir: Option<&Path>,
     live_com_mojang_parents: &[PathBuf],
+) {
+    sweep_orphaned_temp_entries_with_roots(
+        paths,
+        custom_versions_dir,
+        custom_backups_dir,
+        live_com_mojang_parents,
+        None,
+    );
+}
+
+pub(crate) fn sweep_orphaned_temp_entries_with_roots(
+    paths: &BedrockPaths,
+    custom_versions_dir: Option<&Path>,
+    custom_backups_dir: Option<&Path>,
+    live_com_mojang_parents: &[PathBuf],
+    addon_temp_root: Option<&Path>,
 ) {
     if crate::system::is_bedrock_running() {
         return;
@@ -725,6 +761,34 @@ pub(crate) fn sweep_orphaned_temp_entries_with_live_parents(
                     Some(&expected_dest),
                     false,
                 );
+                sweep_com_mojang_staging_dirs(&expected_dest);
+
+                let gdk_users_dir = child_path.join("gdk-users");
+                let long_gdk_users = to_windows_long_path(&gdk_users_dir);
+                if let Ok(users_meta) = std::fs::symlink_metadata(&long_gdk_users)
+                    && !is_reparse_point_or_symlink(&users_meta)
+                    && users_meta.is_dir()
+                    && let Ok(user_entries) = std::fs::read_dir(&long_gdk_users)
+                {
+                    for user_entry in user_entries.flatten() {
+                        let uid_dir = gdk_users_dir.join(user_entry.file_name());
+                        let long_uid = to_windows_long_path(&uid_dir);
+                        let Ok(uid_meta) = std::fs::symlink_metadata(&long_uid) else {
+                            continue;
+                        };
+                        if is_reparse_point_or_symlink(&uid_meta) || !uid_meta.is_dir() {
+                            continue;
+                        }
+                        let uid_mojang = uid_dir.join("com.mojang");
+                        sweep_temp_dir_entries(
+                            &uid_dir,
+                            TEMP_DIR_PREFIXES,
+                            Some(&uid_mojang),
+                            false,
+                        );
+                        sweep_com_mojang_staging_dirs(&uid_mojang);
+                    }
+                }
             }
         }
     }
@@ -756,7 +820,30 @@ pub(crate) fn sweep_orphaned_temp_entries_with_live_parents(
             Some(&expected_live),
             true,
         );
+        sweep_com_mojang_staging_dirs(&expected_live);
     }
+
+    if let Some(temp_root) = addon_temp_root {
+        sweep_orphaned_addon_temp_dirs(temp_root);
+    }
+}
+
+fn sweep_com_mojang_staging_dirs(com_mojang_dir: &Path) {
+    let long_root = to_windows_long_path(com_mojang_dir);
+    let Ok(root_meta) = std::fs::symlink_metadata(&long_root) else {
+        return;
+    };
+    if is_reparse_point_or_symlink(&root_meta) || !root_meta.is_dir() {
+        return;
+    }
+    sweep_temp_dir_entries(com_mojang_dir, STAGING_ONLY_PREFIXES, None, true);
+    for subdir in CONTENT_SUBDIRS {
+        sweep_temp_dir_entries(&com_mojang_dir.join(subdir), STAGING_ONLY_PREFIXES, None, true);
+    }
+}
+
+fn sweep_orphaned_addon_temp_dirs(temp_root: &Path) {
+    sweep_temp_dir_entries(temp_root, ADDON_TEMP_PREFIXES, None, true);
 }
 
 fn sweep_temp_dir_entries(

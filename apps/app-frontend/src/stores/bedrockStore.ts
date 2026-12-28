@@ -10,6 +10,7 @@ import {
 	bedrockGetPackageCacheStats,
 	bedrockGetSettings,
 	bedrockGetSystemStatus,
+	bedrockImportContent,
 	bedrockLaunchInstallation,
 	bedrockListBackups,
 	bedrockListInstallations,
@@ -17,6 +18,7 @@ import {
 	bedrockMigrateDirectory,
 	bedrockOpenDataFolder,
 	bedrockOpenDeveloperSettings,
+	bedrockPickContentFile,
 	bedrockPreviewDirectoryMigration,
 	bedrockRefreshVersionCatalog,
 	bedrockRemoveVersionFiles,
@@ -38,6 +40,7 @@ import {
 	type BedrockErrorPayload,
 	type BedrockExtractProgressEvent,
 	type BedrockGlobalProgress,
+	type BedrockImportResult,
 	type BedrockInstallation,
 	type BedrockLaunchResult,
 	type BedrockPackageCacheStats,
@@ -113,6 +116,8 @@ const loadingBackups = ref(false)
 const creatingBackup = ref(false)
 const restoringBackupId = ref<string | null>(null)
 const launchingInstallationId = ref<string | null>(null)
+const importingContent = ref(false)
+const importingInstallationId = ref<string | null>(null)
 
 function syncBedrockHibernation(): void {
 	if (typeof document === 'undefined') return
@@ -754,8 +759,8 @@ async function launchInstallation(
 async function playInstallation(
 	installationId: string,
 ): Promise<{ result: BedrockLaunchResult | null; error: BedrockErrorPayload | string | null }> {
-	if (launchingInstallationId.value !== null) {
-		return { result: null, error: 'A Bedrock launch is already in progress.' }
+	if (launchingInstallationId.value !== null || importingContent.value) {
+		return { result: null, error: 'Another Bedrock operation is already in progress.' }
 	}
 	selectedInstallationId.value = installationId
 	return launchInstallation(installationId)
@@ -1169,6 +1174,55 @@ function clearError(): void {
 	error.value = null
 }
 
+async function importContent(
+	installationId: string,
+	filePath: string,
+): Promise<{ result: BedrockImportResult | null; error: BedrockErrorPayload | string | null }> {
+	if (importingContent.value || launchingInstallationId.value !== null) {
+		return { result: null, error: 'Another Bedrock operation is already in progress.' }
+	}
+	importingContent.value = true
+	importingInstallationId.value = installationId
+	try {
+		const result = await bedrockImportContent(installationId, filePath)
+		return { result, error: null }
+	} catch (err) {
+		return { result: null, error: toErrorValue(err) }
+	} finally {
+		importingContent.value = false
+		importingInstallationId.value = null
+	}
+}
+
+async function pickAndImportContent(installationId: string): Promise<{
+	cancelled: boolean
+	result: BedrockImportResult | null
+	error: BedrockErrorPayload | string | null
+}> {
+	if (importingContent.value || launchingInstallationId.value !== null) {
+		return {
+			cancelled: false,
+			result: null,
+			error: 'Another Bedrock operation is already in progress.',
+		}
+	}
+	importingContent.value = true
+	importingInstallationId.value = installationId
+	try {
+		const selected = await bedrockPickContentFile()
+		if (!selected) {
+			return { cancelled: true, result: null, error: null }
+		}
+		const result = await bedrockImportContent(installationId, selected)
+		return { cancelled: false, result, error: null }
+	} catch (err) {
+		return { cancelled: false, result: null, error: toErrorValue(err) }
+	} finally {
+		importingContent.value = false
+		importingInstallationId.value = null
+	}
+}
+
 export function useBedrockStore() {
 	return {
 		systemStatus,
@@ -1191,6 +1245,8 @@ export function useBedrockStore() {
 		creatingBackup,
 		restoringBackupId,
 		launchingInstallationId,
+		importingContent,
+		importingInstallationId,
 		packageProgress,
 		migrationProgress,
 		migratingDirectory,
@@ -1221,6 +1277,8 @@ export function useBedrockStore() {
 		createBackup,
 		restoreBackup,
 		openDataFolder,
+		importContent,
+		pickAndImportContent,
 		previewDirectoryMigration,
 		migrateDirectory,
 		refreshSystemStatus,

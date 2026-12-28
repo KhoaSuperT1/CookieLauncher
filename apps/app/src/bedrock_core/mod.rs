@@ -2,7 +2,7 @@ use bedrock_core::{
     BedrockBackup, BedrockClearCacheResult, BedrockDirectoryKind, BedrockDirectoryMigrationPlan,
     BedrockDirectoryMigrationProgressEvent, BedrockDirectoryMigrationResult,
     BedrockDownloadProgressEvent, BedrockErrorPayload, BedrockExtractProgressEvent,
-    BedrockInstallation, BedrockLaunchResult, BedrockPackageCacheStats,
+    BedrockImportResult, BedrockInstallation, BedrockLaunchResult, BedrockPackageCacheStats,
     BedrockPackageProgressEvent, BedrockProgressSink, BedrockSettings, BedrockSettingsPatch,
     BedrockState, BedrockSystemStatus, BedrockTaskFinishedEvent, BedrockTaskHandle,
     BedrockVersion, CreateInstallationInput, UpdateInstallationInput,
@@ -311,6 +311,18 @@ pub async fn bedrock_migrate_directory(
     let sink: Arc<dyn BedrockProgressSink> = Arc::new(TauriProgressSink(app));
     state
         .migrate_directory(kind, destination_dir, sink)
+        .await
+        .map_err(BedrockErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn bedrock_import_content(
+    installation_id: String,
+    file_path: String,
+) -> std::result::Result<BedrockImportResult, BedrockErrorPayload> {
+    let state = get_state().await?;
+    state
+        .import_content(installation_id, file_path)
         .await
         .map_err(BedrockErrorPayload::from)
 }

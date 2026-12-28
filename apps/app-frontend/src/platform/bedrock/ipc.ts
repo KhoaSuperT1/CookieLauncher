@@ -11,6 +11,7 @@ import type {
 	BedrockDirectoryMigrationResult,
 	BedrockDownloadProgressEvent,
 	BedrockExtractProgressEvent,
+	BedrockImportResult,
 	BedrockInstallation,
 	BedrockLaunchResult,
 	BedrockPackageCacheStats,
@@ -146,6 +147,36 @@ export function bedrockMigrateDirectory(
 		kind,
 		destinationDir,
 	})
+}
+
+export function bedrockImportContent(
+	installationId: string,
+	filePath: string,
+): Promise<BedrockImportResult> {
+	return invoke<BedrockImportResult>('bedrock_import_content', {
+		installationId,
+		filePath,
+	})
+}
+
+export async function bedrockPickContentFile(): Promise<string | null> {
+	const selected = await openDialog({
+		directory: false,
+		multiple: false,
+		filters: [
+			{
+				name: 'Minecraft Bedrock Content',
+				extensions: ['mcworld', 'mcpack', 'mcaddon', 'mctemplate'],
+			},
+		],
+	})
+	if (typeof selected === 'string') {
+		return selected
+	}
+	if (Array.isArray(selected)) {
+		return typeof selected[0] === 'string' ? selected[0] : null
+	}
+	return null
 }
 
 export async function bedrockPickDirectory(defaultPath?: string | null): Promise<string | null> {
