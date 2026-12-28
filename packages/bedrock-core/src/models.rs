@@ -189,6 +189,10 @@ pub struct BedrockSystemStatus {
     #[serde(default)]
     pub preview_package_installed: bool,
     #[serde(default)]
+    pub default_data_root_path: String,
+    #[serde(default)]
+    pub is_custom_data_root: bool,
+    #[serde(default)]
     pub default_versions_dir: String,
     #[serde(default)]
     pub default_backups_dir: String,
@@ -409,6 +413,7 @@ pub struct BedrockLaunchResult {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BedrockDirectoryKind {
+    Root,
     Versions,
     Backups,
 }

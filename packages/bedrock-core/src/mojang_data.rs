@@ -813,24 +813,28 @@ pub async fn create_com_mojang_backup(
         ));
     }
 
-    let settings = state.get_settings().await?;
+    let (db, paths) = {
+        let storage = state.storage_read().await?;
+        (storage.db.clone(), storage.paths.clone())
+    };
+    let settings = crate::settings::get_settings(db.pool()).await?;
     let live_dir = match installation_id
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
         Some(inst_id) => {
-            let mut conn = state.db.pool().acquire().await?;
+            let mut conn = db.pool().acquire().await?;
             let inst = fetch_installation(&mut conn, inst_id).await?;
             drop(conn);
-            let (channel, format) = resolve_installation_target(state.db.pool(), &inst).await;
+            let (channel, format) = resolve_installation_target(db.pool(), &inst).await;
             resolve_active_com_mojang_dir_for_channel(channel, format)?
         }
         None => detect_live_com_mojang_dir_async().await?,
     };
     create_com_mojang_backup_with_live_dir(
-        state.db.pool(),
-        &state.paths,
+        db.pool(),
+        &paths,
         &settings,
         installation_id,
         label,
@@ -917,12 +921,16 @@ pub async fn restore_com_mojang_backup(state: &BedrockState, backup_id: &str) ->
         ));
     }
 
-    let settings = state.get_settings().await?;
-    let backup = fetch_backup(state.db.pool(), backup_id).await?;
+    let (db, paths) = {
+        let storage = state.storage_read().await?;
+        (storage.db.clone(), storage.paths.clone())
+    };
+    let settings = crate::settings::get_settings(db.pool()).await?;
+    let backup = fetch_backup(db.pool(), backup_id).await?;
     let live_dir = match backup.installation_id.as_deref() {
-        Some(inst_id) => match find_installation_optional(state.db.pool(), inst_id).await? {
+        Some(inst_id) => match find_installation_optional(db.pool(), inst_id).await? {
             Some(inst) => {
-                let (channel, format) = resolve_installation_target(state.db.pool(), &inst).await;
+                let (channel, format) = resolve_installation_target(db.pool(), &inst).await;
                 resolve_active_com_mojang_dir_for_channel(channel, format)?
             }
             None => detect_live_com_mojang_dir_async().await?,
@@ -930,8 +938,8 @@ pub async fn restore_com_mojang_backup(state: &BedrockState, backup_id: &str) ->
         None => detect_live_com_mojang_dir_async().await?,
     };
     restore_com_mojang_backup_with_live_dir(
-        state.db.pool(),
-        &state.paths,
+        db.pool(),
+        &paths,
         &settings,
         backup_id,
         &live_dir,

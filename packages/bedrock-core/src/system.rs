@@ -9,9 +9,13 @@ pub const MINECRAFT_RELEASE_PFN: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
 pub const MINECRAFT_PREVIEW_PFN: &str = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
 const MINECRAFT_PROCESS_NAME: &str = "minecraft.windows.exe";
 
-pub async fn get_system_status(paths: &BedrockPaths) -> Result<BedrockSystemStatus> {
+pub async fn get_system_status(
+    paths: &BedrockPaths,
+    default_root: &Path,
+) -> Result<BedrockSystemStatus> {
     let paths = paths.clone();
-    tokio::task::spawn_blocking(move || collect_system_status(&paths))
+    let default_root = default_root.to_path_buf();
+    tokio::task::spawn_blocking(move || collect_system_status(&paths, &default_root))
         .await
         .map_err(|err| BedrockError::WinRtError(format!("System status task failed: {err}")))
 }
@@ -43,7 +47,7 @@ pub fn open_developer_settings() -> Result<()> {
     }
 }
 
-fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
+fn collect_system_status(paths: &BedrockPaths, default_root: &Path) -> BedrockSystemStatus {
     let os_info = query_os_and_uwp();
 
     static TOTAL_RAM_BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -53,6 +57,8 @@ fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
     let free_disk_bytes = find_free_disk_bytes(paths.root());
     let default_versions_dir = paths.versions_dir().to_string_lossy().into_owned();
     let default_backups_dir = paths.com_mojang_backups_dir().to_string_lossy().into_owned();
+    let is_custom_data_root = crate::versions::normalize_path_for_compare(paths.root())
+        != crate::versions::normalize_path_for_compare(default_root);
 
     BedrockSystemStatus {
         windows_version: os_info.windows_version,
@@ -70,6 +76,8 @@ fn collect_system_status(paths: &BedrockPaths) -> BedrockSystemStatus {
         installed_package_format: os_info.installed_package_format,
         installed_display_version: os_info.installed_display_version,
         preview_package_installed: os_info.preview_package_installed,
+        default_data_root_path: default_root.to_string_lossy().into_owned(),
+        is_custom_data_root,
         default_versions_dir: default_versions_dir.clone(),
         default_backups_dir: default_backups_dir.clone(),
         versions_dir_path: default_versions_dir,

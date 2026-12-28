@@ -56,9 +56,16 @@ use std::sync::Arc;
 use tokio::sync::OnceCell;
 
 #[derive(Debug, Clone)]
+pub(crate) struct BedrockStorage {
+    pub(crate) paths: BedrockPaths,
+    pub(crate) db: BedrockDb,
+}
+
+#[derive(Debug, Clone)]
 pub struct BedrockState {
-    pub paths: BedrockPaths,
-    pub db: BedrockDb,
+    pub(crate) default_root: PathBuf,
+    pub(crate) root_config_path: Option<PathBuf>,
+    pub(crate) storage: Arc<tokio::sync::RwLock<Option<BedrockStorage>>>,
     pub task_manager: Arc<BedrockTaskManager>,
     pub launch_lock: Arc<tokio::sync::Mutex<()>>,
     http_client: Arc<OnceCell<reqwest::Client>>,
@@ -66,23 +73,55 @@ pub struct BedrockState {
 
 impl BedrockState {
     pub async fn init_default() -> Result<Self> {
-        let paths = BedrockPaths::default_paths()?;
-        Self::init_with_paths(paths).await
+        let default_root = BedrockPaths::default_paths()?.root().to_path_buf();
+        let config_path = BedrockPaths::default_root_config_path()?;
+        Self::init_with_root_and_config(default_root, config_path).await
     }
 
     pub async fn init_with_root(root: PathBuf) -> Result<Self> {
-        Self::init_with_paths(BedrockPaths::from_root(root)).await
+        let paths = BedrockPaths::from_root(root.clone());
+        Self::init_inner(root, None, paths).await
     }
 
-    async fn init_with_paths(paths: BedrockPaths) -> Result<Self> {
+    pub async fn init_with_root_and_config(
+        default_root: PathBuf,
+        config_path: PathBuf,
+    ) -> Result<Self> {
+        let (paths, _is_custom) =
+            paths::resolve_effective_paths(default_root.clone(), Some(&config_path))?;
+        Self::init_inner(default_root, Some(config_path), paths).await
+    }
+
+    async fn init_inner(
+        default_root: PathBuf,
+        root_config_path: Option<PathBuf>,
+        paths: BedrockPaths,
+    ) -> Result<Self> {
         let db = BedrockDb::open(&paths).await?;
         Ok(Self {
-            paths,
-            db,
+            default_root,
+            root_config_path,
+            storage: Arc::new(tokio::sync::RwLock::new(Some(BedrockStorage { paths, db }))),
             task_manager: Arc::new(BedrockTaskManager::new()),
             launch_lock: Arc::new(tokio::sync::Mutex::new(())),
             http_client: Arc::new(OnceCell::new()),
         })
+    }
+
+    pub(crate) async fn storage_read(
+        &self,
+    ) -> Result<tokio::sync::RwLockReadGuard<'_, BedrockStorage>> {
+        let guard = self.storage.read().await;
+        tokio::sync::RwLockReadGuard::try_map(guard, |opt| opt.as_ref())
+            .map_err(|_| BedrockError::DbError("Bedrock storage is closed".to_string()))
+    }
+
+    pub async fn current_paths(&self) -> Result<BedrockPaths> {
+        Ok(self.storage_read().await?.paths.clone())
+    }
+
+    pub async fn current_db(&self) -> Result<BedrockDb> {
+        Ok(self.storage_read().await?.db.clone())
     }
 
     pub async fn http_client(&self) -> Result<reqwest::Client> {
@@ -93,12 +132,15 @@ impl BedrockState {
     }
 
     pub async fn get_system_status(&self) -> Result<BedrockSystemStatus> {
-        let mut status = system::get_system_status(&self.paths).await?;
-        if let Ok(settings) = self.get_settings().await {
-            if let Ok(versions_dir) = downloader::resolve_versions_root(&self.paths, &settings) {
+        let storage = self.storage_read().await?;
+        let mut status = system::get_system_status(&storage.paths, &self.default_root).await?;
+        if let Ok(settings) = settings::get_settings(storage.db.pool()).await {
+            if let Ok(versions_dir) =
+                downloader::resolve_versions_root(&storage.paths, &settings)
+            {
                 status.versions_dir_path = versions_dir.to_string_lossy().into_owned();
             }
-            if let Ok(backups_dir) = mojang_data::resolve_backups_root(&self.paths, &settings) {
+            if let Ok(backups_dir) = mojang_data::resolve_backups_root(&storage.paths, &settings) {
                 status.backups_dir_path = backups_dir.to_string_lossy().into_owned();
             }
         }
@@ -110,7 +152,8 @@ impl BedrockState {
     }
 
     pub async fn get_settings(&self) -> Result<BedrockSettings> {
-        settings::get_settings(self.db.pool()).await
+        let storage = self.storage_read().await?;
+        settings::get_settings(storage.db.pool()).await
     }
 
     pub async fn update_settings(&self, patch: BedrockSettingsPatch) -> Result<BedrockSettings> {
@@ -130,18 +173,21 @@ impl BedrockState {
         } else {
             None
         };
-        settings::update_settings(self.db.pool(), patch).await
+        let storage = self.storage_read().await?;
+        settings::update_settings(storage.db.pool(), patch).await
     }
 
     pub async fn list_installations(&self) -> Result<Vec<BedrockInstallation>> {
-        installations::list_installations(self.db.pool()).await
+        let storage = self.storage_read().await?;
+        installations::list_installations(storage.db.pool()).await
     }
 
     pub async fn create_installation(
         &self,
         input: CreateInstallationInput,
     ) -> Result<BedrockInstallation> {
-        installations::create_installation(self.db.pool(), &self.paths, input).await
+        let storage = self.storage_read().await?;
+        installations::create_installation(storage.db.pool(), &storage.paths, input).await
     }
 
     pub async fn update_installation(
@@ -154,7 +200,8 @@ impl BedrockState {
                     .to_string(),
             )
         })?;
-        installations::update_installation(self.db.pool(), input).await
+        let storage = self.storage_read().await?;
+        installations::update_installation(storage.db.pool(), input).await
     }
 
     pub async fn delete_installation(&self, id: String, delete_data: bool) -> Result<()> {
@@ -164,12 +211,17 @@ impl BedrockState {
                     .to_string(),
             )
         })?;
-        installations::delete_installation(self.db.pool(), &self.paths, &id, delete_data).await
+        let storage = self.storage_read().await?;
+        installations::delete_installation(storage.db.pool(), &storage.paths, &id, delete_data)
+            .await
     }
 
     pub async fn refresh_version_catalog(&self) -> Result<Vec<BedrockVersion>> {
         let client = self.http_client().await?;
-        versions::refresh_version_catalog_with_paths(self.db.pool(), &self.paths, &client).await
+        let fetched = versions::fetch_catalogs(&client).await?;
+        let storage = self.storage_read().await?;
+        versions::apply_fetched_catalogs_with_paths(storage.db.pool(), &storage.paths, fetched)
+            .await
     }
 
     pub async fn list_versions(
@@ -177,12 +229,13 @@ impl BedrockState {
         query: Option<String>,
         installed_only: Option<bool>,
     ) -> Result<Vec<BedrockVersion>> {
+        let storage = self.storage_read().await?;
         if let Err(err) =
-            versions::sync_installed_store_gdk_into_db(self.db.pool(), &self.paths).await
+            versions::sync_installed_store_gdk_into_db(storage.db.pool(), &storage.paths).await
         {
             tracing::warn!("Installed GDK store sync failed: {err}");
         }
-        versions::list_versions(self.db.pool(), query, installed_only).await
+        versions::list_versions(storage.db.pool(), query, installed_only).await
     }
 
     pub async fn download_and_extract_version(
@@ -199,7 +252,10 @@ impl BedrockState {
 
     pub async fn shutdown(&self) {
         self.task_manager.cancel_all();
-        self.db.close().await;
+        let mut guard = self.storage.write().await;
+        if let Some(storage) = guard.take() {
+            storage.db.close().await;
+        }
     }
 
     pub async fn remove_version_files(&self, uuid: &str) -> Result<()> {
@@ -209,10 +265,11 @@ impl BedrockState {
                     .to_string(),
             )
         })?;
-        let settings = self.get_settings().await?;
+        let storage = self.storage_read().await?;
+        let settings = settings::get_settings(storage.db.pool()).await?;
         versions::remove_version_files(
-            self.db.pool(),
-            &self.paths,
+            storage.db.pool(),
+            &storage.paths,
             &settings,
             &self.task_manager,
             uuid,
@@ -221,8 +278,9 @@ impl BedrockState {
     }
 
     pub async fn get_package_cache_stats(&self) -> Result<BedrockPackageCacheStats> {
-        let settings = self.get_settings().await?;
-        versions::get_package_cache_stats(&self.paths, &settings).await
+        let storage = self.storage_read().await?;
+        let settings = settings::get_settings(storage.db.pool()).await?;
+        versions::get_package_cache_stats(&storage.paths, &settings).await
     }
 
     pub async fn clear_package_cache(&self) -> Result<BedrockClearCacheResult> {
@@ -243,8 +301,9 @@ impl BedrockState {
                 "Close Minecraft Bedrock Edition before clearing the package cache".to_string(),
             ));
         }
-        let settings = self.get_settings().await?;
-        versions::clear_package_cache(&self.paths, &settings).await
+        let storage = self.storage_read().await?;
+        let settings = settings::get_settings(storage.db.pool()).await?;
+        versions::clear_package_cache(&storage.paths, &settings).await
     }
 
     pub async fn launch_installation(
@@ -259,7 +318,8 @@ impl BedrockState {
         &self,
         installation_id: Option<String>,
     ) -> Result<Vec<BedrockBackup>> {
-        mojang_data::list_backups(self.db.pool(), installation_id).await
+        let storage = self.storage_read().await?;
+        mojang_data::list_backups(storage.db.pool(), installation_id).await
     }
 
     pub async fn create_com_mojang_backup(
@@ -275,7 +335,8 @@ impl BedrockState {
     }
 
     pub async fn open_data_folder(&self, target: String) -> Result<()> {
-        mojang_data::open_data_folder(self.db.pool(), &self.paths, &target).await
+        let storage = self.storage_read().await?;
+        mojang_data::open_data_folder(storage.db.pool(), &storage.paths, &target).await
     }
 
     pub async fn preview_directory_migration(
@@ -312,12 +373,12 @@ mod tests {
         let state = BedrockState::init_with_root(root.clone()).await?;
 
         let journal_mode: String = sqlx::query_scalar("PRAGMA journal_mode")
-            .fetch_one(state.db.pool())
+            .fetch_one(state.current_db().await?.pool())
             .await?;
         assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
 
         let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
-            .fetch_one(state.db.pool())
+            .fetch_one(state.current_db().await?.pool())
             .await?;
         assert_eq!(foreign_keys, 1);
 
@@ -327,7 +388,7 @@ mod tests {
              WHERE uuid = ?",
         )
         .bind(LATEST_RELEASE_UUID)
-        .fetch_one(state.db.pool())
+        .fetch_one(state.current_db().await?.pool())
         .await?;
         assert_eq!(version_row.try_get::<String, _>("uuid")?, "latest-release");
         assert_eq!(
@@ -346,20 +407,20 @@ mod tests {
         assert_eq!(installations[0].name, "Latest Release");
         assert_eq!(installations[0].directory_name, "latest-release");
         assert_eq!(installations[0].version_uuid, "latest-release");
-        assert!(state.paths.installations_dir().join("latest-release").is_dir());
+        assert!(state.current_paths().await?.installations_dir().join("latest-release").is_dir());
 
-        let backups_before = std::fs::read_dir(state.paths.db_backups_dir())?.count();
+        let backups_before = std::fs::read_dir(state.current_paths().await?.db_backups_dir())?.count();
         assert_eq!(backups_before, 0);
 
-        state.db.close().await;
+        state.shutdown().await;
 
         let reopened = BedrockState::init_with_root(root).await?;
         let reopened_installations = reopened.list_installations().await?;
         assert_eq!(reopened_installations.len(), 1);
-        let backups_after = std::fs::read_dir(reopened.paths.db_backups_dir())?.count();
+        let backups_after = std::fs::read_dir(reopened.current_paths().await?.db_backups_dir())?.count();
         assert_eq!(backups_after, 0);
 
-        reopened.db.close().await;
+        reopened.shutdown().await;
         Ok(())
     }
 
@@ -533,7 +594,7 @@ mod tests {
         let after_delete_default = state.get_settings().await?;
         assert!(after_delete_default.default_installation_id.is_none());
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -577,7 +638,7 @@ mod tests {
             })
             .await?;
         assert_eq!(first.directory_name, "survival-world");
-        assert!(state.paths.installations_dir().join(&first.directory_name).is_dir());
+        assert!(state.current_paths().await?.installations_dir().join(&first.directory_name).is_dir());
 
         let second = state
             .create_installation(CreateInstallationInput {
@@ -610,15 +671,15 @@ mod tests {
         assert_eq!(updated.name, "Renamed Survival");
         assert!(updated.icon.is_none());
 
-        let kept_dir = state.paths.installations_dir().join(&first.directory_name);
+        let kept_dir = state.current_paths().await?.installations_dir().join(&first.directory_name);
         state.delete_installation(first.id, false).await?;
         assert!(kept_dir.is_dir());
 
-        let removed_dir = state.paths.installations_dir().join(&second.directory_name);
+        let removed_dir = state.current_paths().await?.installations_dir().join(&second.directory_name);
         state.delete_installation(second.id, true).await?;
         assert!(!removed_dir.exists());
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -668,7 +729,7 @@ mod tests {
     async fn system_status_smoke_test() -> TestResult {
         let tmp = TempDir::new()?;
         let paths = BedrockPaths::from_root(tmp.path().join("bedrock"));
-        let status = system::get_system_status(&paths).await?;
+        let status = system::get_system_status(&paths, paths.root()).await?;
         assert!(!status.windows_version.is_empty());
         assert!(status.total_ram_bytes > 0);
         assert!(!status.data_root_path.is_empty());
@@ -788,10 +849,11 @@ mod tests {
             },
         ];
 
-        versions::upsert_version_entries(state.db.pool(), &initial).await?;
+        versions::upsert_version_entries(state.current_db().await?.pool(), &initial).await?;
 
         let installed_dir = state
-            .paths
+            .current_paths()
+            .await?
             .versions_dir()
             .join("33333333-3333-3333-3333-333333333333");
         let installed_dir_str = installed_dir.to_string_lossy().into_owned();
@@ -801,7 +863,7 @@ mod tests {
              WHERE uuid = '33333333-3333-3333-3333-333333333333'",
         )
         .bind(&installed_dir_str)
-        .execute(state.db.pool())
+        .execute(state.current_db().await?.pool())
         .await?;
 
         let refreshed = vec![versions::ParsedVersionEntry {
@@ -812,9 +874,9 @@ mod tests {
             channel: BedrockChannel::Release,
             package_format: BedrockPackageFormat::UwpAppx,
         }];
-        versions::upsert_version_entries(state.db.pool(), &refreshed).await?;
+        versions::upsert_version_entries(state.current_db().await?.pool(), &refreshed).await?;
 
-        let list = versions::list_versions(state.db.pool(), None, None).await?;
+        let list = versions::list_versions(state.current_db().await?.pool(), None, None).await?;
         let names: Vec<&str> = list.iter().map(|v| v.version_name.as_str()).collect();
         assert_eq!(
             names,
@@ -830,7 +892,7 @@ mod tests {
         );
 
         let preserved = versions::fetch_version(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             "33333333-3333-3333-3333-333333333333",
         )
         .await?;
@@ -840,15 +902,15 @@ mod tests {
         assert_eq!(preserved.installed_at.as_deref(), Some("2026-12-25T00:00:00Z"));
         assert_eq!(preserved.revision_number, 2);
 
-        let installed_only = versions::list_versions(state.db.pool(), None, Some(true)).await?;
+        let installed_only = versions::list_versions(state.current_db().await?.pool(), None, Some(true)).await?;
         assert_eq!(installed_only.len(), 1);
         assert_eq!(installed_only[0].uuid, "33333333-3333-3333-3333-333333333333");
 
         let resolved_latest =
-            versions::resolve_concrete_version(state.db.pool(), LATEST_RELEASE_UUID).await?;
+            versions::resolve_concrete_version(state.current_db().await?.pool(), LATEST_RELEASE_UUID).await?;
         assert_eq!(resolved_latest.version_name, "1.21.114.1");
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -1031,7 +1093,7 @@ mod tests {
 
         let uuid = "12345678-1234-1234-1234-1234567890ab";
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[versions::ParsedVersionEntry {
                 uuid: uuid.to_string(),
                 version_name: "1.21.50.7".to_string(),
@@ -1043,10 +1105,10 @@ mod tests {
         )
         .await?;
 
-        let install_dir = state.paths.versions_dir().join(uuid);
+        let install_dir = state.current_paths().await?.versions_dir().join(uuid);
         std::fs::create_dir_all(&install_dir)?;
         std::fs::write(install_dir.join("AppxManifest.xml"), b"<Package/>")?;
-        let cached_appx = state.paths.downloads_dir().join(format!("{uuid}.appx"));
+        let cached_appx = state.current_paths().await?.downloads_dir().join(format!("{uuid}.appx"));
         std::fs::write(&cached_appx, b"pkg")?;
 
         sqlx::query(
@@ -1056,7 +1118,7 @@ mod tests {
         )
         .bind(install_dir.to_string_lossy().as_ref())
         .bind(uuid)
-        .execute(state.db.pool())
+        .execute(state.current_db().await?.pool())
         .await?;
 
         {
@@ -1068,7 +1130,7 @@ mod tests {
         state.remove_version_files(uuid).await?;
         assert!(!install_dir.exists());
         assert!(!cached_appx.exists());
-        let after = versions::fetch_version(state.db.pool(), uuid).await?;
+        let after = versions::fetch_version(state.current_db().await?.pool(), uuid).await?;
         assert_eq!(after.status, BedrockVersionStatus::Remote);
         assert!(after.install_dir.is_none());
         assert!(after.installed_at.is_none());
@@ -1076,7 +1138,7 @@ mod tests {
         let symlink_uuid = "87654321-4321-4321-4321-ba0987654321";
         let external_target = tmp.path().join("outside");
         std::fs::create_dir_all(&external_target)?;
-        let symlink_path = state.paths.versions_dir().join(symlink_uuid);
+        let symlink_path = state.current_paths().await?.versions_dir().join(symlink_uuid);
 
         #[cfg(windows)]
         let symlink_created =
@@ -1087,7 +1149,7 @@ mod tests {
 
         if symlink_created {
             versions::upsert_version_entries(
-                state.db.pool(),
+                state.current_db().await?.pool(),
                 &[versions::ParsedVersionEntry {
                     uuid: symlink_uuid.to_string(),
                     version_name: "1.21.40.1".to_string(),
@@ -1105,7 +1167,7 @@ mod tests {
             )
             .bind(symlink_path.to_string_lossy().as_ref())
             .bind(symlink_uuid)
-            .execute(state.db.pool())
+            .execute(state.current_db().await?.pool())
             .await?;
 
             let sym_err = state.remove_version_files(symlink_uuid).await;
@@ -1116,7 +1178,7 @@ mod tests {
             assert!(external_target.exists());
         }
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -1129,7 +1191,7 @@ mod tests {
         let downloading_uuid = "aaaa1111-1111-1111-1111-111111111111";
         let extracting_uuid = "bbbb2222-2222-2222-2222-222222222222";
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[
                 versions::ParsedVersionEntry {
                     uuid: downloading_uuid.to_string(),
@@ -1153,22 +1215,22 @@ mod tests {
 
         sqlx::query("UPDATE bedrock_versions SET status = 'downloading' WHERE uuid = ?")
             .bind(downloading_uuid)
-            .execute(state.db.pool())
+            .execute(state.current_db().await?.pool())
             .await?;
         sqlx::query("UPDATE bedrock_versions SET status = 'extracting' WHERE uuid = ?")
             .bind(extracting_uuid)
-            .execute(state.db.pool())
+            .execute(state.current_db().await?.pool())
             .await?;
 
-        state.db.close().await;
+        state.shutdown().await;
 
         let reopened = BedrockState::init_with_root(root).await?;
-        let d = versions::fetch_version(reopened.db.pool(), downloading_uuid).await?;
-        let e = versions::fetch_version(reopened.db.pool(), extracting_uuid).await?;
+        let d = versions::fetch_version(reopened.current_db().await?.pool(), downloading_uuid).await?;
+        let e = versions::fetch_version(reopened.current_db().await?.pool(), extracting_uuid).await?;
         assert_eq!(d.status, BedrockVersionStatus::Failed);
         assert_eq!(e.status, BedrockVersionStatus::Failed);
 
-        reopened.db.close().await;
+        reopened.shutdown().await;
         Ok(())
     }
 
@@ -1245,8 +1307,8 @@ mod tests {
 
         let settings = state.get_settings().await?;
         let backup = mojang_data::create_com_mojang_backup_with_live_dir(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             None,
             "Manual Snapshot".to_string(),
@@ -1267,8 +1329,8 @@ mod tests {
         std::fs::write(live_dir.join("extra.txt"), b"should-disappear")?;
 
         mojang_data::restore_com_mojang_backup_with_live_dir(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &backup.id,
             &live_dir,
@@ -1279,7 +1341,7 @@ mod tests {
         assert_eq!(std::fs::read(live_dir.join("options.txt"))?, b"gfx_vsync:1");
         assert!(!live_dir.join("extra.txt").exists());
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -1291,7 +1353,7 @@ mod tests {
         std::fs::create_dir_all(&live_dir)?;
         std::fs::write(live_dir.join("safe.txt"), b"intact")?;
 
-        let evil_zip = state.paths.com_mojang_backups_dir().join("evil-backup.zip");
+        let evil_zip = state.current_paths().await?.com_mojang_backups_dir().join("evil-backup.zip");
         write_zip_entries(&evil_zip, &[("ok.txt", b"ok"), ("../escape.txt", b"bad")])?;
 
         sqlx::query(
@@ -1301,13 +1363,13 @@ mod tests {
         .bind("evil-backup-id")
         .bind("Evil")
         .bind(evil_zip.to_string_lossy().as_ref())
-        .execute(state.db.pool())
+        .execute(state.current_db().await?.pool())
         .await?;
 
         let settings = state.get_settings().await?;
         let err = mojang_data::restore_com_mojang_backup_with_live_dir(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             "evil-backup-id",
             &live_dir,
@@ -1318,7 +1380,7 @@ mod tests {
         assert_eq!(std::fs::read(live_dir.join("safe.txt"))?, b"intact");
         assert!(!tmp.path().join("live").join("escape.txt").exists());
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -1352,8 +1414,8 @@ mod tests {
             .await?;
 
         let adopted_backup = mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &inst_a,
             &live_dir,
@@ -1364,7 +1426,8 @@ mod tests {
         assert_eq!(
             std::fs::read(
                 state
-                    .paths
+                    .current_paths()
+                    .await?
                     .installations_dir()
                     .join(&inst_a.directory_name)
                     .join("com.mojang")
@@ -1376,8 +1439,8 @@ mod tests {
         );
 
         let manual = mojang_data::create_com_mojang_backup_with_live_dir(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             Some(inst_a.id.clone()),
             "Keep This Manual Backup".to_string(),
@@ -1391,8 +1454,8 @@ mod tests {
         )?;
 
         let reserved_label_err = mojang_data::create_com_mojang_backup_with_live_dir(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             Some(inst_a.id.clone()),
             "Auto backup before fake".to_string(),
@@ -1405,8 +1468,8 @@ mod tests {
         ));
 
         let switch_to_b_backup = mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &inst_b,
             &live_dir,
@@ -1423,8 +1486,8 @@ mod tests {
         )?;
 
         let switch_to_a_backup = mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &inst_a,
             &live_dir,
@@ -1448,8 +1511,8 @@ mod tests {
         assert_eq!(auto_backup_count, 2);
 
         let same_backup = mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &inst_a,
             &live_dir,
@@ -1458,7 +1521,7 @@ mod tests {
         .await?;
         assert!(same_backup.is_none());
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -1469,36 +1532,36 @@ mod tests {
         let inst = state.list_installations().await?.remove(0);
 
         let (root_path, root_create) =
-            mojang_data::resolve_data_folder_target(state.db.pool(), &state.paths, "root").await?;
-        assert_eq!(root_path, state.paths.root());
+            mojang_data::resolve_data_folder_target(state.current_db().await?.pool(), &state.current_paths().await?, "root").await?;
+        assert_eq!(root_path, state.current_paths().await?.root());
         assert!(root_create);
 
         let (backups_path, backups_create) =
-            mojang_data::resolve_data_folder_target(state.db.pool(), &state.paths, "backups")
+            mojang_data::resolve_data_folder_target(state.current_db().await?.pool(), &state.current_paths().await?, "backups")
                 .await?;
-        assert_eq!(backups_path, state.paths.com_mojang_backups_dir());
+        assert_eq!(backups_path, state.current_paths().await?.com_mojang_backups_dir());
         assert!(backups_create);
 
         let (versions_path, versions_create) =
-            mojang_data::resolve_data_folder_target(state.db.pool(), &state.paths, "versions")
+            mojang_data::resolve_data_folder_target(state.current_db().await?.pool(), &state.current_paths().await?, "versions")
                 .await?;
-        assert_eq!(versions_path, state.paths.versions_dir());
+        assert_eq!(versions_path, state.current_paths().await?.versions_dir());
         assert!(versions_create);
 
         let (inst_path, inst_create) = mojang_data::resolve_data_folder_target(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &format!("installation:{}", inst.id),
         )
         .await?;
-        assert_eq!(inst_path, state.paths.installations_dir().join(&inst.directory_name));
+        assert_eq!(inst_path, state.current_paths().await?.installations_dir().join(&inst.directory_name));
         assert!(inst_create);
 
         #[cfg(windows)]
         {
             let (mojang_path, mojang_create) = mojang_data::resolve_data_folder_target(
-                state.db.pool(),
-                &state.paths,
+                state.current_db().await?.pool(),
+                &state.current_paths().await?,
                 "com_mojang",
             )
             .await?;
@@ -1515,8 +1578,8 @@ mod tests {
             "C:\\Windows\\System32",
         ] {
             let err = mojang_data::resolve_data_folder_target(
-                state.db.pool(),
-                &state.paths,
+                state.current_db().await?.pool(),
+                &state.current_paths().await?,
                 invalid,
             )
             .await;
@@ -1527,14 +1590,14 @@ mod tests {
         }
 
         let missing_inst_err = mojang_data::resolve_data_folder_target(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             "installation:missing-id",
         )
         .await;
         assert!(matches!(missing_inst_err, Err(BedrockError::NotFound(_))));
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -1687,25 +1750,25 @@ mod tests {
 
         let tmp = TempDir::new()?;
         let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
-        versions::upsert_version_entries(state.db.pool(), &parsed).await?;
+        versions::upsert_version_entries(state.current_db().await?.pool(), &parsed).await?;
 
         let uwp_row = versions::fetch_version(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             "aaaaaaaa-1111-2222-3333-444444444444",
         )
         .await?;
         let gdk_row = versions::fetch_version(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             "bbbbbbbb-1111-2222-3333-444444444444",
         )
         .await?;
         let beta_row = versions::fetch_version(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             "cccccccc-1111-2222-3333-444444444444",
         )
         .await?;
         let preview_row = versions::fetch_version(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             "dddddddd-1111-2222-3333-444444444444",
         )
         .await?;
@@ -1722,16 +1785,16 @@ mod tests {
             channel: BedrockChannel::Preview,
             package_format: BedrockPackageFormat::UwpAppx,
         }];
-        versions::upsert_version_entries(state.db.pool(), &downgrade_attempt).await?;
+        versions::upsert_version_entries(state.current_db().await?.pool(), &downgrade_attempt).await?;
         let preserved_gdk = versions::fetch_version(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             "bbbbbbbb-1111-2222-3333-444444444444",
         )
         .await?;
         assert_eq!(preserved_gdk.package_format, BedrockPackageFormat::GdkMsixvc);
         assert_eq!(preserved_gdk.channel, BedrockChannel::Release);
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -1962,7 +2025,7 @@ mod tests {
 
         let uuid = "eeee5555-5555-5555-5555-555555555555";
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[versions::ParsedVersionEntry {
                 uuid: uuid.to_string(),
                 version_name: "1.21.55.1".to_string(),
@@ -1975,14 +2038,14 @@ mod tests {
         .await?;
         sqlx::query("UPDATE bedrock_versions SET status = 'installed' WHERE uuid = ?")
             .bind(uuid)
-            .execute(state.db.pool())
+            .execute(state.current_db().await?.pool())
             .await?;
 
         let sink = std::sync::Arc::new(RecordingSink::new());
         let err = state.download_and_extract_version(uuid.to_string(), sink).await;
         assert!(matches!(err, Err(BedrockError::AlreadyExists(_))));
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -2077,7 +2140,8 @@ mod tests {
             })
             .await?;
         let profile_dir = state
-            .paths
+            .current_paths()
+            .await?
             .installations_dir()
             .join(&inst.directory_name)
             .join("com.mojang");
@@ -2085,8 +2149,8 @@ mod tests {
         std::fs::write(profile_dir.join("options.txt"), b"saved-from-deleted")?;
 
         let backup = mojang_data::create_com_mojang_backup_with_live_dir(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             Some(inst.id.clone()),
             "Before Delete".to_string(),
@@ -2099,8 +2163,8 @@ mod tests {
         std::fs::write(live_dir.join("options.txt"), b"stale-live")?;
 
         mojang_data::restore_com_mojang_backup_with_live_dir(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &backup.id,
             &live_dir,
@@ -2111,7 +2175,7 @@ mod tests {
             b"saved-from-deleted"
         );
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -2123,7 +2187,7 @@ mod tests {
         let keep_uuid = "11111111-aaaa-bbbb-cccc-000000000001";
         let old_custom_uuid = "22222222-aaaa-bbbb-cccc-000000000002";
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[
                 versions::ParsedVersionEntry {
                     uuid: keep_uuid.to_string(),
@@ -2145,17 +2209,17 @@ mod tests {
         )
         .await?;
 
-        let keep_dir = state.paths.versions_dir().join(keep_uuid);
+        let keep_dir = state.current_paths().await?.versions_dir().join(keep_uuid);
         std::fs::create_dir_all(&keep_dir)?;
         std::fs::write(keep_dir.join("AppxManifest.xml"), b"<Package/>")?;
-        let keep_appx = state.paths.downloads_dir().join(format!("{keep_uuid}.appx"));
+        let keep_appx = state.current_paths().await?.downloads_dir().join(format!("{keep_uuid}.appx"));
         std::fs::write(&keep_appx, b"cached-appx")?;
         sqlx::query(
             "UPDATE bedrock_versions SET status = 'installed', install_dir = ? WHERE uuid = ?",
         )
         .bind(keep_dir.to_string_lossy().as_ref())
         .bind(keep_uuid)
-        .execute(state.db.pool())
+        .execute(state.current_db().await?.pool())
         .await?;
 
         state
@@ -2173,7 +2237,8 @@ mod tests {
         std::fs::create_dir_all(&old_custom_dir)?;
         std::fs::write(old_custom_dir.join("AppxManifest.xml"), b"<Package/>")?;
         let old_appx = state
-            .paths
+            .current_paths()
+            .await?
             .downloads_dir()
             .join(format!("{old_custom_uuid}.appx"));
         std::fs::write(&old_appx, b"old-appx")?;
@@ -2182,7 +2247,7 @@ mod tests {
         )
         .bind(old_custom_dir.to_string_lossy().as_ref())
         .bind(old_custom_uuid)
-        .execute(state.db.pool())
+        .execute(state.current_db().await?.pool())
         .await?;
 
         let new_custom_root = tmp.path().join("new-custom-versions");
@@ -2198,7 +2263,7 @@ mod tests {
         assert!(!old_custom_dir.exists());
         assert!(!old_appx.exists());
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -2317,6 +2382,8 @@ mod tests {
             installed_package_format: None,
             installed_display_version: None,
             preview_package_installed: false,
+            default_data_root_path: "C:\\Bedrock".to_string(),
+            is_custom_data_root: false,
             default_versions_dir: "C:\\Bedrock\\versions".to_string(),
             default_backups_dir: "C:\\Bedrock\\backups\\com-mojang".to_string(),
             versions_dir_path: "C:\\Bedrock\\versions".to_string(),
@@ -2340,7 +2407,7 @@ mod tests {
         let valid_uuid = "cccc3333-3333-3333-3333-333333333333";
         let broken_uuid = "dddd4444-4444-4444-4444-444444444444";
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[
                 versions::ParsedVersionEntry {
                     uuid: valid_uuid.to_string(),
@@ -2362,7 +2429,7 @@ mod tests {
         )
         .await?;
 
-        let valid_dir = state.paths.versions_dir().join(valid_uuid);
+        let valid_dir = state.current_paths().await?.versions_dir().join(valid_uuid);
         std::fs::create_dir_all(&valid_dir)?;
         std::fs::write(valid_dir.join("AppxManifest.xml"), b"<Package/>")?;
         sqlx::query(
@@ -2370,22 +2437,22 @@ mod tests {
         )
         .bind(valid_dir.to_string_lossy().as_ref())
         .bind(valid_uuid)
-        .execute(state.db.pool())
+        .execute(state.current_db().await?.pool())
         .await?;
         sqlx::query("UPDATE bedrock_versions SET status = 'downloading' WHERE uuid = ?")
             .bind(broken_uuid)
-            .execute(state.db.pool())
+            .execute(state.current_db().await?.pool())
             .await?;
 
-        state.db.close().await;
+        state.shutdown().await;
 
         let reopened = BedrockState::init_with_root(root).await?;
-        let restored = versions::fetch_version(reopened.db.pool(), valid_uuid).await?;
-        let failed = versions::fetch_version(reopened.db.pool(), broken_uuid).await?;
+        let restored = versions::fetch_version(reopened.current_db().await?.pool(), valid_uuid).await?;
+        let failed = versions::fetch_version(reopened.current_db().await?.pool(), broken_uuid).await?;
         assert_eq!(restored.status, BedrockVersionStatus::Installed);
         assert_eq!(failed.status, BedrockVersionStatus::Failed);
 
-        reopened.db.close().await;
+        reopened.shutdown().await;
         Ok(())
     }
 
@@ -2607,7 +2674,7 @@ mod tests {
         let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
 
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[versions::ParsedVersionEntry {
                 uuid: "11111111-1111-1111-1111-111111111111".to_string(),
                 version_name: "1.21.114.1".to_string(),
@@ -2645,9 +2712,9 @@ mod tests {
                 ],
             },
         ];
-        versions::upsert_gdk_entries(state.db.pool(), &gdk_entries).await?;
+        versions::upsert_gdk_entries(state.current_db().await?.pool(), &gdk_entries).await?;
 
-        let all = versions::list_versions(state.db.pool(), None, None).await?;
+        let all = versions::list_versions(state.current_db().await?.pool(), None, None).await?;
         let names: Vec<&str> = all.iter().map(|v| v.version_name.as_str()).collect();
         assert_eq!(
             names,
@@ -2661,11 +2728,11 @@ mod tests {
             ]
         );
 
-        let latest = versions::resolve_concrete_version(state.db.pool(), LATEST_RELEASE_UUID).await?;
+        let latest = versions::resolve_concrete_version(state.current_db().await?.pool(), LATEST_RELEASE_UUID).await?;
         assert_eq!(latest.version_name, "1.26.71.1");
         assert_eq!(latest.package_format, BedrockPackageFormat::GdkMsixvc);
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -2757,7 +2824,7 @@ mod tests {
         let uwp_uuid = "11111111-1111-1111-1111-111111111111";
         let gdk_uuid = stable_gdk_uuid("1.26.71.1", "x64");
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[versions::ParsedVersionEntry {
                 uuid: uwp_uuid.to_string(),
                 version_name: "1.21.114.1".to_string(),
@@ -2769,7 +2836,7 @@ mod tests {
         )
         .await?;
         versions::upsert_gdk_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[GdkCatalogEntry {
                 uuid: gdk_uuid.clone(),
                 version_name: "1.26.71.1".to_string(),
@@ -2818,8 +2885,8 @@ mod tests {
         std::fs::write(live_gdk.join("gdk.txt"), b"gdk-a")?;
 
         mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &gdk_a,
             &live_gdk,
@@ -2827,8 +2894,8 @@ mod tests {
         )
         .await?;
         mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &uwp_a,
             &live_uwp,
@@ -2836,8 +2903,8 @@ mod tests {
         )
         .await?;
         mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &uwp_b,
             &live_uwp,
@@ -2847,7 +2914,7 @@ mod tests {
 
         assert_eq!(
             mojang_data::get_active_synced_installation_id_for_format(
-                state.db.pool(),
+                state.current_db().await?.pool(),
                 BedrockPackageFormat::GdkMsixvc,
             )
             .await?,
@@ -2855,7 +2922,7 @@ mod tests {
         );
         assert_eq!(
             mojang_data::get_active_synced_installation_id_for_format(
-                state.db.pool(),
+                state.current_db().await?.pool(),
                 BedrockPackageFormat::UwpAppx,
             )
             .await?,
@@ -2866,7 +2933,7 @@ mod tests {
         state.delete_installation(gdk_a.id.clone(), false).await?;
         assert_eq!(
             mojang_data::get_active_synced_installation_id_for_format(
-                state.db.pool(),
+                state.current_db().await?.pool(),
                 BedrockPackageFormat::GdkMsixvc,
             )
             .await?,
@@ -2874,7 +2941,7 @@ mod tests {
         );
         assert_eq!(
             mojang_data::get_active_synced_installation_id_for_format(
-                state.db.pool(),
+                state.current_db().await?.pool(),
                 BedrockPackageFormat::UwpAppx,
             )
             .await?,
@@ -2882,17 +2949,17 @@ mod tests {
         );
 
         let search_pfn =
-            versions::list_versions(state.db.pool(), Some("1.26.7101.0_x64".to_string()), None)
+            versions::list_versions(state.current_db().await?.pool(), Some("1.26.7101.0_x64".to_string()), None)
                 .await?;
         assert_eq!(search_pfn.len(), 1);
         assert_eq!(search_pfn[0].uuid, gdk_uuid);
 
         let search_literal_underscore =
-            versions::list_versions(state.db.pool(), Some("1.26.7101.0Xx64".to_string()), None)
+            versions::list_versions(state.current_db().await?.pool(), Some("1.26.7101.0Xx64".to_string()), None)
                 .await?;
         assert!(search_literal_underscore.is_empty());
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -2955,7 +3022,7 @@ mod tests {
         let unregistered_pfn = "Microsoft.MinecraftUWP_1.26.1.0_x64__8wekyb3d8bbwe";
         let test_uuid = stable_gdk_uuid("1.26.0.1", "x64");
         versions::upsert_gdk_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[GdkCatalogEntry {
                 uuid: test_uuid.clone(),
                 version_name: "1.26.0.1".to_string(),
@@ -2966,14 +3033,14 @@ mod tests {
             }],
         )
         .await?;
-        let test_dir = state.paths.versions_dir().join(&test_uuid);
+        let test_dir = state.current_paths().await?.versions_dir().join(&test_uuid);
         std::fs::create_dir_all(&test_dir)?;
         let test_file = test_dir.join(format!("{unregistered_pfn}.msixvc"));
         std::fs::write(&test_file, b"cached-data")?;
 
         versions::remove_version_files(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &keep_settings,
             &state.task_manager,
             &test_uuid,
@@ -2988,8 +3055,8 @@ mod tests {
             })
             .await?;
         versions::remove_version_files(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &delete_settings,
             &state.task_manager,
             &test_uuid,
@@ -3010,7 +3077,7 @@ mod tests {
             &BedrockError::NetworkError("timeout".to_string())
         ));
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -3197,9 +3264,9 @@ mod tests {
 
         let tmp = TempDir::new()?;
         let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
-        versions::upsert_gdk_entries(state.db.pool(), &gdk_entries).await?;
+        versions::upsert_gdk_entries(state.current_db().await?.pool(), &gdk_entries).await?;
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[
                 versions::ParsedVersionEntry {
                     uuid: "bbbb1111-1111-1111-1111-111111111111".to_string(),
@@ -3222,11 +3289,11 @@ mod tests {
         .await?;
 
         let latest_rel =
-            versions::resolve_concrete_version(state.db.pool(), LATEST_RELEASE_UUID).await?;
+            versions::resolve_concrete_version(state.current_db().await?.pool(), LATEST_RELEASE_UUID).await?;
         let latest_prev =
-            versions::resolve_concrete_version(state.db.pool(), LATEST_PREVIEW_UUID).await?;
+            versions::resolve_concrete_version(state.current_db().await?.pool(), LATEST_PREVIEW_UUID).await?;
         let latest_beta =
-            versions::resolve_concrete_version(state.db.pool(), LATEST_BETA_UUID).await?;
+            versions::resolve_concrete_version(state.current_db().await?.pool(), LATEST_BETA_UUID).await?;
         assert_eq!(latest_rel.version_name, "1.26.71.1");
         assert_eq!(latest_prev.version_name, "1.27.0.22");
         assert_eq!(latest_beta.version_name, "1.21.10.20");
@@ -3269,7 +3336,7 @@ mod tests {
             )
         );
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -3279,11 +3346,11 @@ mod tests {
         let state = BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
         let uuid = "11111111-2222-3333-4444-555555555555";
 
-        let appx_path = state.paths.downloads_dir().join(format!("{uuid}.appx"));
+        let appx_path = state.current_paths().await?.downloads_dir().join(format!("{uuid}.appx"));
         let appx_bytes = b"cached-appx-archive-data";
         std::fs::write(&appx_path, appx_bytes)?;
 
-        let version_dir = state.paths.versions_dir().join(uuid);
+        let version_dir = state.current_paths().await?.versions_dir().join(uuid);
         std::fs::create_dir_all(&version_dir)?;
         let msixvc_path = version_dir.join("pkg.msixvc");
         let msixvc_bytes = b"cached-msixvc-archive-payload";
@@ -3294,7 +3361,8 @@ mod tests {
         std::fs::write(&manifest_path, manifest_bytes)?;
 
         let world_file = state
-            .paths
+            .current_paths()
+            .await?
             .installations_dir()
             .join("surv")
             .join("com.mojang")
@@ -3325,7 +3393,7 @@ mod tests {
         assert_eq!(after_stats.file_count, 0);
         assert_eq!(after_stats.total_bytes, 0);
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 
@@ -3337,7 +3405,7 @@ mod tests {
 
         let uwp_uuid = "22222222-3333-4444-5555-666666666666";
         versions::upsert_version_entries(
-            state.db.pool(),
+            state.current_db().await?.pool(),
             &[versions::ParsedVersionEntry {
                 uuid: uwp_uuid.to_string(),
                 version_name: "1.21.114.1".to_string(),
@@ -3373,8 +3441,8 @@ mod tests {
         std::fs::write(live_world_dir.join("level.dat"), b"initial-level-bytes")?;
 
         mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &active_inst,
             &live_dir,
@@ -3388,8 +3456,8 @@ mod tests {
         std::fs::write(live_db_dir.join("000001.ldb"), modified_ldb)?;
 
         mojang_data::sync_com_mojang_for_installation(
-            state.db.pool(),
-            &state.paths,
+            state.current_db().await?.pool(),
+            &state.current_paths().await?,
             &settings,
             &other_inst,
             &live_dir,
@@ -3400,7 +3468,8 @@ mod tests {
         state.delete_installation(active_inst.id.clone(), false).await?;
 
         let flushed_world_dir = state
-            .paths
+            .current_paths()
+            .await?
             .installations_dir()
             .join(&active_inst.directory_name)
             .join("com.mojang")
@@ -3412,7 +3481,7 @@ mod tests {
             modified_ldb
         );
 
-        state.db.close().await;
+        state.shutdown().await;
         Ok(())
     }
 }

@@ -1,6 +1,19 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.1`, updated `2026-12-28`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.2`, updated `2026-12-28`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.2
+
+- **Bedrock Data Root Migration & Reset (`General` & `System` Settings):**
+  - Added full relocation and reset support for the Bedrock **Data Root** directory (`BedrockDirectoryKind::Root`, covering `bedrock.db`, `installations/`, `downloads/`, `backups/db/`, and default `versions/` / `backups/com-mojang/`) under both **Settings → General → Bedrock data directory** and **Settings → System → Data Root**.
+  - Persists custom root selection atomically via `%APPDATA%\CookieLauncher\bedrock-root.json` (temp write + `flush` + `sync_all` + Windows `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`, Win32 `FACILITY_WIN32` HRESULT decoding for `IoLocked` / `InsufficientDiskSpace` classification, ancestor reparse checks, and fail-closed error handling on corrupt JSON).
+- **Safe Hot-Swappable Storage & Rollback Hardening:**
+  - Replaced direct `BedrockState` `paths`/`db` fields with `RwLock<Option<BedrockStorage>>` enforcing strict lock ordering (`launch_lock` → `storage`), holding `storage_read()` across DB/FS operations, and decoupling HTTP manifest fetches (`versions::fetch_catalogs`) from the lock.
+  - Added preflight guards blocking drive roots, launcher config parent directory, ancestors of the default root, external `custom_versions_dir` / `custom_backups_dir` nesting, and lexical/canonical symlink or junction mismatches.
+  - Executes `PRAGMA wal_checkpoint(TRUNCATE)` (`busy == 0` check), verifies `bedrock.db-wal` is empty after close, copies with SHA-256 verification (or same-volume rename), runs `PRAGMA integrity_check(1)`, and rolls back via exact `RootDbPathSnapshot` rows plus `RollbackOutcome`-aware UWP dev-mode re-registration ordering (`FullyRolledBack` / `FilesAtSourceUwpFailed` / `FilesAtTarget`) so active storage always stays bound to real data.
+- **Bedrock Store & Settings UI Sync:**
+  - Migrating `root` now refreshes `systemStatus`, `installations`, `versions`, `backups`, and `packageCacheStats` (plus `settings` on error recovery), protected by dedicated generation guards (`statusGeneration`, `statusRefreshGeneration`, `installationsGeneration`, `cacheStatsGeneration`) and tab-scoped migration banners.
+- **Version bumped** to `1.4.2` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.1
 

@@ -367,11 +367,52 @@ pub fn parse_version_sort_key(version_name: &str) -> Vec<u32> {
         .collect()
 }
 
+pub(crate) struct FetchedCatalogs {
+    gdk: Result<Vec<crate::gdk_backend::GdkCatalogEntry>>,
+    uwp: Result<Vec<ParsedVersionEntry>>,
+}
+
+pub(crate) async fn fetch_catalogs(client: &reqwest::Client) -> Result<FetchedCatalogs> {
+    let (gdk, uwp) = tokio::join!(
+        fetch_first_gdk_catalog(client),
+        fetch_first_uwp_catalog(client),
+    );
+    if gdk.is_err() && uwp.is_err() {
+        let mut errors = Vec::new();
+        if let Err(ref err) = gdk {
+            tracing::warn!("GDK catalog refresh failed: {err}");
+            errors.push(format!("GDK: {err}"));
+        }
+        if let Err(ref err) = uwp {
+            tracing::warn!("UWP catalog refresh failed: {err}");
+            errors.push(format!("UWP: {err}"));
+        }
+        return Err(BedrockError::NetworkError(format!(
+            "Failed to refresh Bedrock Release catalog from all sources: {}",
+            errors.join("; ")
+        )));
+    }
+    Ok(FetchedCatalogs { gdk, uwp })
+}
+
+pub(crate) async fn apply_fetched_catalogs_with_paths(
+    pool: &SqlitePool,
+    paths: &BedrockPaths,
+    fetched: FetchedCatalogs,
+) -> Result<Vec<BedrockVersion>> {
+    upsert_fetched_catalogs(pool, fetched).await?;
+    if let Err(err) = sync_installed_store_gdk_into_db(pool, paths).await {
+        tracing::warn!("Installed GDK sync after catalog refresh failed: {err}");
+    }
+    list_versions(pool, None, None).await
+}
+
 pub async fn refresh_version_catalog(
     pool: &SqlitePool,
     client: &reqwest::Client,
 ) -> Result<Vec<BedrockVersion>> {
-    fetch_and_upsert_catalogs(pool, client).await?;
+    let fetched = fetch_catalogs(client).await?;
+    upsert_fetched_catalogs(pool, fetched).await?;
     list_versions(pool, None, None).await
 }
 
@@ -380,26 +421,15 @@ pub async fn refresh_version_catalog_with_paths(
     paths: &BedrockPaths,
     client: &reqwest::Client,
 ) -> Result<Vec<BedrockVersion>> {
-    fetch_and_upsert_catalogs(pool, client).await?;
-    if let Err(err) = sync_installed_store_gdk_into_db(pool, paths).await {
-        tracing::warn!("Installed GDK sync after catalog refresh failed: {err}");
-    }
-    list_versions(pool, None, None).await
+    let fetched = fetch_catalogs(client).await?;
+    apply_fetched_catalogs_with_paths(pool, paths, fetched).await
 }
 
-async fn fetch_and_upsert_catalogs(
-    pool: &SqlitePool,
-    client: &reqwest::Client,
-) -> Result<()> {
-    let (gdk_result, uwp_result) = tokio::join!(
-        fetch_first_gdk_catalog(client),
-        fetch_first_uwp_catalog(client),
-    );
-
+async fn upsert_fetched_catalogs(pool: &SqlitePool, fetched: FetchedCatalogs) -> Result<()> {
     let mut any_succeeded = false;
     let mut errors = Vec::new();
 
-    match gdk_result {
+    match fetched.gdk {
         Ok(entries) => {
             upsert_gdk_entries(pool, &entries).await?;
             any_succeeded = true;
@@ -410,7 +440,7 @@ async fn fetch_and_upsert_catalogs(
         }
     }
 
-    match uwp_result {
+    match fetched.uwp {
         Ok(entries) => {
             upsert_version_entries(pool, &entries).await?;
             any_succeeded = true;
@@ -1708,8 +1738,9 @@ mod tests {
         let state = crate::BedrockState::init_with_root(tmp.path().join("bedrock")).await?;
         let installed_uuid = "aaaaaaaa-1111-2222-3333-444444444444";
         let remote_uuid = "bbbbbbbb-1111-2222-3333-444444444444";
+        let db = state.current_db().await?;
         upsert_version_entries(
-            state.db.pool(),
+            db.pool(),
             &[
                 ParsedVersionEntry {
                     uuid: installed_uuid.to_string(),
@@ -1732,15 +1763,15 @@ mod tests {
         .await?;
         sqlx::query("UPDATE bedrock_versions SET status = 'installed' WHERE uuid = ?")
             .bind(installed_uuid)
-            .execute(state.db.pool())
+            .execute(db.pool())
             .await?;
 
-        let installed = list_versions(state.db.pool(), None, Some(true)).await?;
+        let installed = list_versions(db.pool(), None, Some(true)).await?;
         assert_eq!(installed.len(), 1);
         assert_eq!(installed[0].uuid, installed_uuid);
 
         let matching = list_versions(
-            state.db.pool(),
+            db.pool(),
             Some("1.21.50".to_string()),
             Some(true),
         )
@@ -1749,14 +1780,15 @@ mod tests {
         assert_eq!(matching[0].uuid, installed_uuid);
 
         let non_matching = list_versions(
-            state.db.pool(),
+            db.pool(),
             Some("1.21.51".to_string()),
             Some(true),
         )
         .await?;
         assert!(non_matching.is_empty());
 
-        state.db.close().await;
+        drop(db);
+        state.shutdown().await;
         Ok(())
     }
 

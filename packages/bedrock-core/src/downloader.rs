@@ -257,7 +257,11 @@ pub async fn start_download_and_extract(
     uuid: &str,
     sink: Arc<dyn BedrockProgressSink>,
 ) -> Result<BedrockTaskHandle> {
-    let version = resolve_concrete_version(state.db.pool(), uuid).await?;
+    let storage = state.storage_read().await?;
+    let db = storage.db.clone();
+    let paths = storage.paths.clone();
+
+    let version = resolve_concrete_version(db.pool(), uuid).await?;
     if version.status == BedrockVersionStatus::Installed {
         return Err(BedrockError::AlreadyExists(format!(
             "Version '{}' is already installed",
@@ -284,15 +288,10 @@ pub async fn start_download_and_extract(
 
     let setup_result: Result<(BedrockSettings, PathBuf, reqwest::Client)> = async {
         let http_client = state.http_client().await?;
-        let settings = state.get_settings().await?;
-        let versions_root = resolve_versions_root(&state.paths, &settings)?;
-        state.paths.ensure_layout().await?;
-        update_version_status(
-            state.db.pool(),
-            &version.uuid,
-            BedrockVersionStatus::Downloading,
-        )
-        .await?;
+        let settings = crate::settings::get_settings(db.pool()).await?;
+        let versions_root = resolve_versions_root(&paths, &settings)?;
+        paths.ensure_layout().await?;
+        update_version_status(db.pool(), &version.uuid, BedrockVersionStatus::Downloading).await?;
         Ok((settings, versions_root, http_client))
     }
     .await;
@@ -306,13 +305,13 @@ pub async fn start_download_and_extract(
         }
     };
 
+    drop(storage);
+
     let handle = BedrockTaskHandle {
         task_id: task_id.clone(),
         version_uuid: version.uuid.clone(),
     };
 
-    let db = state.db.clone();
-    let paths = state.paths.clone();
     let task_manager = Arc::clone(&state.task_manager);
     let launch_lock = Arc::clone(&state.launch_lock);
 
@@ -422,27 +421,24 @@ pub async fn start_download_and_extract(
 
 pub(crate) async fn download_and_extract_uwp_inline(
     state: &BedrockState,
+    db: &crate::db::BedrockDb,
+    paths: &BedrockPaths,
     version: &crate::models::BedrockVersion,
     installation_id: &str,
     sink: Arc<dyn BedrockProgressSink>,
 ) -> Result<crate::models::BedrockVersion> {
     validate_directory_name(&version.uuid)?;
     let http_client = state.http_client().await?;
-    let settings = state.get_settings().await?;
-    let versions_root = resolve_versions_root(&state.paths, &settings)?;
-    state.paths.ensure_layout().await?;
+    let settings = crate::settings::get_settings(db.pool()).await?;
+    let versions_root = resolve_versions_root(paths, &settings)?;
+    paths.ensure_layout().await?;
 
     let task_id = Uuid::new_v4().to_string();
     let cancel = CancellationToken::new();
     let task_guard = state
         .task_manager
         .register_task(task_id.clone(), cancel.clone());
-    let _ = update_version_status(
-        state.db.pool(),
-        &version.uuid,
-        BedrockVersionStatus::Downloading,
-    )
-    .await;
+    let _ = update_version_status(db.pool(), &version.uuid, BedrockVersionStatus::Downloading).await;
 
     sink.on_package_progress(BedrockPackageProgressEvent {
         installation_id: installation_id.to_string(),
@@ -459,8 +455,8 @@ pub(crate) async fn download_and_extract_uwp_inline(
     });
 
     let result = execute_download_and_extract(
-        state.db.pool(),
-        &state.paths,
+        db.pool(),
+        paths,
         &http_client,
         &state.task_manager,
         &version.uuid,
@@ -484,14 +480,13 @@ pub(crate) async fn download_and_extract_uwp_inline(
         } else {
             BedrockVersionStatus::Failed
         };
-        if let Err(db_err) = update_version_status(state.db.pool(), &version.uuid, next_status).await
-        {
+        if let Err(db_err) = update_version_status(db.pool(), &version.uuid, next_status).await {
             tracing::warn!("Failed to update inline download version status: {db_err}");
         }
         return Err(err);
     }
 
-    crate::versions::fetch_version(state.db.pool(), &version.uuid).await
+    crate::versions::fetch_version(db.pool(), &version.uuid).await
 }
 
 pub(crate) fn emit_task_finished<T>(

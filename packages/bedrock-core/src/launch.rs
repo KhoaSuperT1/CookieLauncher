@@ -47,22 +47,26 @@ pub async fn launch_installation(
             ));
         }
 
-        let mut conn = state.db.pool().acquire().await?;
+        let (db, paths) = {
+            let storage = state.storage_read().await?;
+            (storage.db.clone(), storage.paths.clone())
+        };
+
+        let mut conn = db.pool().acquire().await?;
         let installation = fetch_installation(&mut conn, installation_id).await?;
         drop(conn);
 
-        let version =
-            resolve_concrete_version(state.db.pool(), &installation.version_uuid).await?;
+        let version = resolve_concrete_version(db.pool(), &installation.version_uuid).await?;
         let _version_reservation = state
             .task_manager
             .reserve_version(&version.uuid, "launch")?;
 
         match version.package_format {
             BedrockPackageFormat::UwpAppx => {
-                launch_uwp_installation(state, installation, version, sink).await
+                launch_uwp_installation(state, &db, &paths, installation, version, sink).await
             }
             BedrockPackageFormat::GdkMsixvc => {
-                launch_gdk_installation(state, installation, version, sink).await
+                launch_gdk_installation(state, &db, &paths, installation, version, sink).await
             }
         }
     }
@@ -71,6 +75,8 @@ pub async fn launch_installation(
 #[cfg(windows)]
 async fn launch_uwp_installation(
     state: &BedrockState,
+    db: &crate::db::BedrockDb,
+    paths: &crate::paths::BedrockPaths,
     installation: BedrockInstallation,
     mut version: BedrockVersion,
     sink: Arc<dyn BedrockProgressSink>,
@@ -104,6 +110,8 @@ async fn launch_uwp_installation(
     if needs_download {
         version = crate::downloader::download_and_extract_uwp_inline(
             state,
+            db,
+            paths,
             &version,
             &installation.id,
             Arc::clone(&sink),
@@ -130,7 +138,7 @@ async fn launch_uwp_installation(
         .bind(BedrockPackageFormat::GdkMsixvc.as_str())
         .bind(&now)
         .bind(&version.uuid)
-        .execute(state.db.pool())
+        .execute(db.pool())
         .await?;
         return Err(BedrockError::NetworkError(format!(
             "Version '{}' is a GDK package rather than UWP. Refresh the version catalog and retry.",
@@ -156,7 +164,7 @@ async fn launch_uwp_installation(
             .is_some_and(|loc| normalize_path_for_compare(Path::new(loc)) == target_norm);
     let needs_switch = !already_registered;
 
-    let settings = state.get_settings().await?;
+    let settings = crate::settings::get_settings(db.pool()).await?;
     let live_com_mojang_dir = default_uwp_com_mojang_dir_for_channel(version.channel)?;
 
     let previous_dev_location = installed_packages
@@ -179,8 +187,8 @@ async fn launch_uwp_installation(
         BedrockPackageStage::BackingUp,
     );
     let backup_id = maybe_auto_backup_live_com_mojang_with_progress(
-        state.db.pool(),
-        &state.paths,
+        db.pool(),
+        paths,
         &settings,
         &installation,
         &live_com_mojang_dir,
@@ -258,8 +266,8 @@ async fn launch_uwp_installation(
         BedrockPackageStage::SyncingData,
     );
     sync_com_mojang_for_installation_with_progress(
-        state.db.pool(),
-        &state.paths,
+        db.pool(),
+        paths,
         &settings,
         &installation,
         &live_com_mojang_dir,
@@ -311,7 +319,7 @@ async fn launch_uwp_installation(
     .bind(&now)
     .bind(&now)
     .bind(&installation.id)
-    .execute(state.db.pool())
+    .execute(db.pool())
     .await?;
 
     if launched {
@@ -336,6 +344,8 @@ async fn launch_uwp_installation(
 #[cfg(windows)]
 async fn launch_gdk_installation(
     state: &BedrockState,
+    db: &crate::db::BedrockDb,
+    paths: &crate::paths::BedrockPaths,
     installation: BedrockInstallation,
     version: BedrockVersion,
     sink: Arc<dyn BedrockProgressSink>,
@@ -390,8 +400,8 @@ async fn launch_gdk_installation(
     .map_err(|err| BedrockError::WinRtError(format!("Package query worker failed: {err}")))??;
 
     let eval = evaluate_gdk_install(&required, &installed_packages);
-    let settings = state.get_settings().await?;
-    let versions_root = resolve_versions_root(&state.paths, &settings)?;
+    let settings = crate::settings::get_settings(db.pool()).await?;
+    let versions_root = resolve_versions_root(paths, &settings)?;
     let live_com_mojang_dir = default_gdk_com_mojang_dir_for_channel(version.channel)?;
 
     let mut backup_id: Option<String> = None;
@@ -413,7 +423,7 @@ async fn launch_gdk_installation(
         .bind(&now)
         .bind(&now)
         .bind(&version.uuid)
-        .execute(state.db.pool())
+        .execute(db.pool())
         .await;
 
         if live_com_mojang_dir.exists() {
@@ -431,8 +441,8 @@ async fn launch_gdk_installation(
                 BedrockPackageStage::BackingUp,
             );
             backup_id = maybe_auto_backup_live_com_mojang_with_progress(
-                state.db.pool(),
-                &state.paths,
+                db.pool(),
+                paths,
                 &settings,
                 &installation,
                 &live_com_mojang_dir,
@@ -461,7 +471,7 @@ async fn launch_gdk_installation(
         let msixvc_path = match find_cached_msixvc(&versions_root, &version.uuid, &required.full_name) {
             Some(cached) => cached,
             None => {
-                let urls = crate::versions::fetch_gdk_urls(state.db.pool(), &version.uuid).await?;
+                let urls = crate::versions::fetch_gdk_urls(db.pool(), &version.uuid).await?;
                 if urls.is_empty() {
                     return Err(BedrockError::NetworkError(format!(
                         "No GDK CDN download URLs are catalogued for '{}' ({}). Refresh the version catalog while online.",
@@ -476,7 +486,7 @@ async fn launch_gdk_installation(
                     .register_inline_task(task_id.clone(), cancel.clone());
                 if prev_status != BedrockVersionStatus::Installed {
                     let _ = update_version_status(
-                        state.db.pool(),
+                        db.pool(),
                         &version.uuid,
                         BedrockVersionStatus::Downloading,
                     )
@@ -523,7 +533,7 @@ async fn launch_gdk_installation(
                         } else {
                             BedrockVersionStatus::Failed
                         };
-                        let _ = update_version_status(state.db.pool(), &version.uuid, next_status)
+                        let _ = update_version_status(db.pool(), &version.uuid, next_status)
                             .await;
                         return Err(err);
                     }
@@ -551,8 +561,8 @@ async fn launch_gdk_installation(
                 BedrockPackageStage::BackingUp,
             );
             backup_id = maybe_auto_backup_live_com_mojang_with_progress(
-                state.db.pool(),
-                &state.paths,
+                db.pool(),
+                paths,
                 &settings,
                 &installation,
                 &live_com_mojang_dir,
@@ -589,7 +599,7 @@ async fn launch_gdk_installation(
         .bind(&now)
         .bind(&now)
         .bind(&version.uuid)
-        .execute(state.db.pool())
+        .execute(db.pool())
         .await?;
 
         crate::versions::invalidate_store_gdk_sync_cache();
@@ -599,7 +609,7 @@ async fn launch_gdk_installation(
 
     ensure_live_com_mojang_not_reparse(&live_com_mojang_dir)?;
     let has_profile_data =
-        installation_has_com_mojang_data(&state.paths, &installation.directory_name);
+        installation_has_com_mojang_data(paths, &installation.directory_name);
     if live_com_mojang_dir.exists() || has_profile_data {
         emit_stage(
             sink.as_ref(),
@@ -615,8 +625,8 @@ async fn launch_gdk_installation(
             BedrockPackageStage::SyncingData,
         );
         sync_com_mojang_for_installation_with_progress(
-            state.db.pool(),
-            &state.paths,
+            db.pool(),
+            paths,
             &settings,
             &installation,
             &live_com_mojang_dir,
@@ -656,7 +666,7 @@ async fn launch_gdk_installation(
     .bind(&now)
     .bind(&now)
     .bind(&installation.id)
-    .execute(state.db.pool())
+    .execute(db.pool())
     .await?;
 
     if launched {

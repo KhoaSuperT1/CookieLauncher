@@ -145,8 +145,12 @@ const error = ref<BedrockErrorPayload | string | null>(null)
 const autoCatalogRefreshed = ref(false)
 
 let loadGeneration = 0
+let statusGeneration = 0
+let statusRefreshGeneration = 0
+let installationsGeneration = 0
 let versionsGeneration = 0
 let backupsGeneration = 0
+let cacheStatsGeneration = 0
 let catalogRefreshGeneration = 0
 let pendingVersionsReload = false
 let selectionSaveChain: Promise<void> = Promise.resolve()
@@ -611,12 +615,17 @@ async function removeVersionFiles(
 }
 
 async function refreshPackageCacheStats(): Promise<BedrockPackageCacheStats | null> {
+	const generation = ++cacheStatsGeneration
 	try {
 		const stats = await bedrockGetPackageCacheStats()
-		packageCacheStats.value = stats
+		if (generation === cacheStatsGeneration) {
+			packageCacheStats.value = stats
+		}
 		return stats
 	} catch (err) {
-		captureError(err)
+		if (generation === cacheStatsGeneration) {
+			captureError(err)
+		}
 		return null
 	}
 }
@@ -658,6 +667,9 @@ async function loadBackups(installationId?: string | null): Promise<BedrockBacku
 }
 
 async function refreshAfterLaunch(): Promise<void> {
+	const currentStatusGeneration = ++statusGeneration
+	const currentInstallationsGeneration = ++installationsGeneration
+	const currentVersionsGeneration = ++versionsGeneration
 	const currentBackupsGeneration = ++backupsGeneration
 	const [statusResult, installationsResult, versionsResult, backupsResult] =
 		await Promise.allSettled([
@@ -666,14 +678,17 @@ async function refreshAfterLaunch(): Promise<void> {
 			bedrockListVersions(),
 			bedrockListBackups(),
 		])
-	if (statusResult.status === 'fulfilled') {
+	if (statusResult.status === 'fulfilled' && currentStatusGeneration === statusGeneration) {
 		systemStatus.value = statusResult.value
 	}
-	if (installationsResult.status === 'fulfilled') {
+	if (
+		installationsResult.status === 'fulfilled' &&
+		currentInstallationsGeneration === installationsGeneration
+	) {
 		installations.value = installationsResult.value
 		syncSelectedInstallation()
 	}
-	if (versionsResult.status === 'fulfilled') {
+	if (versionsResult.status === 'fulfilled' && currentVersionsGeneration === versionsGeneration) {
 		versions.value = versionsResult.value
 	}
 	if (backupsResult.status === 'fulfilled' && currentBackupsGeneration === backupsGeneration) {
@@ -827,17 +842,38 @@ async function migrateDirectory(
 	try {
 		const result = await bedrockMigrateDirectory(kind, destinationDir)
 		settings.value = result.settings
-		const currentVersionsGeneration =
-			kind === 'versions' ? ++versionsGeneration : versionsGeneration
-		const currentBackupsGeneration =
-			kind === 'backups' ? ++backupsGeneration : backupsGeneration
-		const [statusResult, versionsResult, backupsResult] = await Promise.allSettled([
-			bedrockGetSystemStatus(),
-			kind === 'versions' ? bedrockListVersions() : Promise.resolve(null),
-			kind === 'backups' ? bedrockListBackups() : Promise.resolve(null),
-		])
-		if (statusResult.status === 'fulfilled') {
+		const refreshRoot = kind === 'root'
+		const refreshVersions = refreshRoot || kind === 'versions'
+		const refreshBackups = refreshRoot || kind === 'backups'
+		const currentStatusGeneration = ++statusGeneration
+		const currentInstallationsGeneration = refreshRoot
+			? ++installationsGeneration
+			: installationsGeneration
+		const currentVersionsGeneration = refreshVersions
+			? ++versionsGeneration
+			: versionsGeneration
+		const currentBackupsGeneration = refreshBackups ? ++backupsGeneration : backupsGeneration
+		const currentCacheStatsGeneration = refreshRoot
+			? ++cacheStatsGeneration
+			: cacheStatsGeneration
+		const [statusResult, installationsResult, versionsResult, backupsResult, cacheStatsResult] =
+			await Promise.allSettled([
+				bedrockGetSystemStatus(),
+				refreshRoot ? bedrockListInstallations() : Promise.resolve(null),
+				refreshVersions ? bedrockListVersions() : Promise.resolve(null),
+				refreshBackups ? bedrockListBackups() : Promise.resolve(null),
+				refreshRoot ? bedrockGetPackageCacheStats() : Promise.resolve(null),
+			])
+		if (statusResult.status === 'fulfilled' && currentStatusGeneration === statusGeneration) {
 			systemStatus.value = statusResult.value
+		}
+		if (
+			installationsResult.status === 'fulfilled' &&
+			installationsResult.value !== null &&
+			currentInstallationsGeneration === installationsGeneration
+		) {
+			installations.value = installationsResult.value
+			syncSelectedInstallation()
 		}
 		if (
 			versionsResult.status === 'fulfilled' &&
@@ -853,8 +889,68 @@ async function migrateDirectory(
 		) {
 			backups.value = backupsResult.value
 		}
+		if (
+			cacheStatsResult.status === 'fulfilled' &&
+			cacheStatsResult.value !== null &&
+			currentCacheStatsGeneration === cacheStatsGeneration
+		) {
+			packageCacheStats.value = cacheStatsResult.value
+		}
 		return { result, error: null }
 	} catch (err) {
+		if (kind === 'root') {
+			const currentStatusGeneration = ++statusGeneration
+			const currentInstallationsGeneration = ++installationsGeneration
+			const currentVersionsGeneration = ++versionsGeneration
+			const currentBackupsGeneration = ++backupsGeneration
+			const currentCacheStatsGeneration = ++cacheStatsGeneration
+			const [
+				statusResult,
+				settingsResult,
+				installationsResult,
+				versionsResult,
+				backupsResult,
+				cacheStatsResult,
+			] = await Promise.allSettled([
+				bedrockGetSystemStatus(),
+				bedrockGetSettings(),
+				bedrockListInstallations(),
+				bedrockListVersions(),
+				bedrockListBackups(),
+				bedrockGetPackageCacheStats(),
+			])
+			if (statusResult.status === 'fulfilled' && currentStatusGeneration === statusGeneration) {
+				systemStatus.value = statusResult.value
+			}
+			if (settingsResult.status === 'fulfilled') {
+				settings.value = settingsResult.value
+			}
+			if (
+				installationsResult.status === 'fulfilled' &&
+				currentInstallationsGeneration === installationsGeneration
+			) {
+				installations.value = installationsResult.value
+				syncSelectedInstallation()
+			}
+			if (
+				versionsResult.status === 'fulfilled' &&
+				currentVersionsGeneration === versionsGeneration
+			) {
+				versions.value = versionsResult.value
+			}
+			if (
+				backupsResult.status === 'fulfilled' &&
+				currentBackupsGeneration === backupsGeneration
+			) {
+				backups.value = backupsResult.value
+			}
+			if (
+				cacheStatsResult.status === 'fulfilled' &&
+				currentCacheStatsGeneration === cacheStatsGeneration
+			) {
+				packageCacheStats.value = cacheStatsResult.value
+			}
+		}
 		return { result: null, error: toErrorValue(err) }
 	} finally {
 		migrationProgress.value = null
@@ -864,6 +960,8 @@ async function migrateDirectory(
 
 async function loadAll(): Promise<void> {
 	const generation = ++loadGeneration
+	const currentStatusGeneration = ++statusGeneration
+	const currentInstallationsGeneration = ++installationsGeneration
 	const currentVersionsGeneration = ++versionsGeneration
 	const currentBackupsGeneration = ++backupsGeneration
 	loading.value = true
@@ -886,7 +984,9 @@ async function loadAll(): Promise<void> {
 		let firstError: unknown = null
 
 		if (statusResult.status === 'fulfilled') {
-			systemStatus.value = statusResult.value
+			if (currentStatusGeneration === statusGeneration) {
+				systemStatus.value = statusResult.value
+			}
 		} else if (firstError === null) {
 			firstError = statusResult.reason
 		}
@@ -898,7 +998,9 @@ async function loadAll(): Promise<void> {
 		}
 
 		if (installationsResult.status === 'fulfilled') {
-			installations.value = installationsResult.value
+			if (currentInstallationsGeneration === installationsGeneration) {
+				installations.value = installationsResult.value
+			}
 		} else if (firstError === null) {
 			firstError = installationsResult.reason
 		}
@@ -941,16 +1043,24 @@ async function loadAll(): Promise<void> {
 }
 
 async function refreshSystemStatus(): Promise<BedrockSystemStatus | null> {
+	const generation = ++statusGeneration
+	const refreshGeneration = ++statusRefreshGeneration
 	refreshingStatus.value = true
 	try {
 		const status = await bedrockGetSystemStatus()
-		systemStatus.value = status
+		if (generation === statusGeneration) {
+			systemStatus.value = status
+		}
 		return status
 	} catch (err) {
-		captureError(err)
+		if (generation === statusGeneration) {
+			captureError(err)
+		}
 		return null
 	} finally {
-		refreshingStatus.value = false
+		if (refreshGeneration === statusRefreshGeneration) {
+			refreshingStatus.value = false
+		}
 	}
 }
 

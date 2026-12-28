@@ -54,6 +54,8 @@ export interface BedrockSystemStatus {
 	uwp_query_warning?: string | null
 	bedrock_running: boolean
 	data_root_path: string
+	default_data_root_path?: string
+	is_custom_data_root?: boolean
 	default_versions_dir?: string
 	default_backups_dir?: string
 	versions_dir_path?: string
@@ -84,7 +86,7 @@ export interface BedrockSettingsPatch {
 	default_installation_id?: string | null
 }
 
-export type BedrockDirectoryKind = 'versions' | 'backups'
+export type BedrockDirectoryKind = 'root' | 'versions' | 'backups'
 
 export type BedrockMigrationStage =
 	| 'scanning'

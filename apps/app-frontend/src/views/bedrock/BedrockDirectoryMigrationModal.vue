@@ -46,6 +46,11 @@ const modalTitle = computed(() => {
 	if (!props.plan) {
 		return 'Move Directory'
 	}
+	if (props.plan.kind === 'root') {
+		return props.plan.is_reset_to_default
+			? 'Reset Bedrock Data Directory to Default?'
+			: 'Move Bedrock Data Directory?'
+	}
 	const targetLabel = props.plan.kind === 'versions' ? 'Versions' : 'Backups'
 	if (props.plan.is_reset_to_default) {
 		return `Reset ${targetLabel} Directory to Default?`
@@ -161,7 +166,14 @@ function handleBackdropClick() {
 				</div>
 
 				<template v-else-if="plan">
-					<p class="migration-description">
+					<p v-if="plan.kind === 'root'" class="migration-description">
+						Choosing <strong>Yes</strong> safely checkpoints the database, copies all Bedrock files
+						(<code>bedrock.db</code>, installations, downloads, and default versions/backups folders)
+						to the new path, verifies file integrity (SHA-256 and SQLite integrity check), updates
+						paths and settings, and removes the old files. Choosing <strong>No</strong> leaves the
+						current directory completely untouched.
+					</p>
+					<p v-else class="migration-description">
 						Choosing <strong>Yes</strong> safely copies all files to the new path, verifies file
 						integrity (SHA-256), updates settings, and deletes the old files. Choosing
 						<strong>No</strong> leaves the old directory completely untouched.

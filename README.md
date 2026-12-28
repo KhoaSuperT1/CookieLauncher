@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Minecraft launcher for both Java & Bedrock Edition on Windows.**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.1"><img src="https://img.shields.io/badge/Release-v1.4.1-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.1" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.2"><img src="https://img.shields.io/badge/Release-v1.4.2-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.2" /></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Java%20%2B%20Bedrock-Dual%20Mode-D97706?style=for-the-badge" alt="Java and Bedrock Dual Mode" />
   <img src="https://img.shields.io/badge/Privacy-No%20Ads%20%2F%20No%20Telemetry-16A34A?style=for-the-badge" alt="No Ads or Telemetry" />
@@ -16,7 +16,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.1">Download v1.4.1</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.2">Download v1.4.2</a>
   ·
   <a href="CHANGELOG.md">Changelog</a>
   ·
@@ -56,7 +56,7 @@
 - **Dual-Mode (Java & Bedrock):** Pick between Java Edition and Bedrock Edition from one clean home screen. Each edition keeps its own separate data so nothing overlaps or breaks existing installations.
 - **Microsoft & Offline Accounts with Skins:** Sign in with your Microsoft account for online play, or create offline profiles (`3–16` characters) for LAN/offline servers — complete with custom skin management, Classic/Slim arm options, 3D preview, and in-game offline skin display.
 - **Mods, Modpacks & Worlds:** Browse and install Java mods, modpacks, resource packs, and shaders directly inside the launcher, and manage local `.mrpack` files and instance shortcuts seamlessly.
-- **Bedrock Version & Backup Manager:** Manage **Release**, **Preview**, and **Beta** Bedrock versions with one-click Play, automatic world backups before switching versions, safe folder relocation for Versions and Backups, and a **Clear cache** button in Bedrock Settings to free disk space without touching your game or worlds. *(Requires an official Microsoft Store / Minecraft Bedrock license.)*
+- **Bedrock Version & Backup Manager:** Manage **Release**, **Preview**, and **Beta** Bedrock versions with one-click Play, automatic world backups before switching versions, safe folder relocation for **Data Root**, **Versions**, and **Backups**, and a **Clear cache** button in Bedrock Settings to free disk space without touching your game or worlds. *(Requires an official Microsoft Store / Minecraft Bedrock license.)*
 - **Built-in Safe Updater:** Checks for new CookieLauncher releases from GitHub, verifies file integrity and available disk space before installing, backs up the current executable with automatic rollback on failure, and never touches your worlds, mods, or settings.
 - **Privacy First & Lightweight:** No ads, no tracking, no background pop-ups, and lower memory usage while idle, minimized, or playing on 8 GB RAM machines.
 
@@ -64,14 +64,14 @@
 
 ## Quick Start
 
-1. Download **`CookieLauncher.exe`** from the [`v1.4.1` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.1).
+1. Download **`CookieLauncher.exe`** from the [`v1.4.2` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.2).
 2. Make sure **Microsoft Edge WebView2 Runtime** is installed (already included on Windows 10/11).
 3. Run **`CookieLauncher.exe`**. On first launch, you can optionally create a **CookieLauncher** shortcut on your Desktop.
 4. Choose **Java Edition** or **Bedrock Edition** and start playing.
 
 Your data is stored separately from official Modrinth App:
 - **Java Edition:** `dev.khoasupert1.cookielauncher` (backups in `CookieLauncher/Backups/app-db`)
-- **Bedrock Edition:** `%APPDATA%\CookieLauncher\bedrock\`
+- **Bedrock Edition:** `%APPDATA%\CookieLauncher\bedrock\` (custom Data Root stored in `%APPDATA%\CookieLauncher\bedrock-root.json`)
 
 ---
 

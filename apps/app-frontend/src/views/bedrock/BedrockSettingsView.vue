@@ -75,7 +75,17 @@ const migrationNotice = ref<string | null>(null)
 const migrationWarning = ref<string | null>(null)
 const migrationPageError = ref<BedrockErrorPayload | string | null>(null)
 const migrationNoticeKind = ref<BedrockDirectoryKind | null>(null)
+const migrationNoticeTab = ref<'general' | 'backups' | 'system' | null>(null)
 let migrationPreviewGeneration = 0
+
+const dataRootDisplay = computed(
+	() =>
+		store.systemStatus.value?.data_root_path ??
+		store.systemStatus.value?.default_data_root_path ??
+		'Default Bedrock data folder',
+)
+
+const isCustomDataRoot = computed(() => store.systemStatus.value?.is_custom_data_root === true)
 
 const versionsDirDisplay = computed(
 	() =>
@@ -322,6 +332,7 @@ async function openDirectoryMigration(kind: BedrockDirectoryKind, targetPath: st
 	migrationWarning.value = null
 	migrationPageError.value = null
 	migrationNoticeKind.value = kind
+	migrationNoticeTab.value = activeTab.value
 	migrationError.value = null
 	migrationPlan.value = null
 	migrationTargetPath.value = targetPath
@@ -392,14 +403,19 @@ async function handleBrowseDirectory(kind: BedrockDirectoryKind) {
 	pickingDirKind.value = kind
 	migrationPageError.value = null
 	migrationNoticeKind.value = kind
+	migrationNoticeTab.value = activeTab.value
 	const defaultPath =
-		kind === 'versions'
-			? (store.settings.value?.custom_versions_dir ??
-				store.systemStatus.value?.default_versions_dir ??
+		kind === 'root'
+			? (store.systemStatus.value?.data_root_path ??
+				store.systemStatus.value?.default_data_root_path ??
 				null)
-			: (store.settings.value?.custom_backups_dir ??
-				store.systemStatus.value?.default_backups_dir ??
-				null)
+			: kind === 'versions'
+				? (store.settings.value?.custom_versions_dir ??
+					store.systemStatus.value?.default_versions_dir ??
+					null)
+				: (store.settings.value?.custom_backups_dir ??
+					store.systemStatus.value?.default_backups_dir ??
+					null)
 	try {
 		const selected = await bedrockPickDirectory(defaultPath)
 		if (selected) {
@@ -524,7 +540,11 @@ onUnmounted(() => {
 			</div>
 
 			<div
-				v-if="migrationNotice && migrationNoticeKind === 'versions'"
+				v-if="
+					migrationNotice &&
+					(migrationNoticeKind === 'versions' || migrationNoticeKind === 'root') &&
+					migrationNoticeTab === 'general'
+				"
 				class="status-banner status-amber"
 				role="status"
 			>
@@ -541,7 +561,11 @@ onUnmounted(() => {
 			</div>
 
 			<div
-				v-if="migrationWarning && migrationNoticeKind === 'versions'"
+				v-if="
+					migrationWarning &&
+					(migrationNoticeKind === 'versions' || migrationNoticeKind === 'root') &&
+					migrationNoticeTab === 'general'
+				"
 				class="status-banner status-amber"
 				role="alert"
 			>
@@ -558,7 +582,11 @@ onUnmounted(() => {
 			</div>
 
 			<div
-				v-if="migrationPageError && migrationNoticeKind === 'versions'"
+				v-if="
+					migrationPageError &&
+					(migrationNoticeKind === 'versions' || migrationNoticeKind === 'root') &&
+					migrationNoticeTab === 'general'
+				"
 				class="status-banner status-error"
 				role="alert"
 			>
@@ -590,6 +618,62 @@ onUnmounted(() => {
 
 			<form v-else class="settings-stack" @submit.prevent="handleSave">
 				<section class="bedrock-card settings-card">
+					<div class="field-group">
+						<div class="field-label-row">
+							<label for="setting-data-root-dir" class="field-label">Bedrock data directory</label>
+							<span
+								class="bedrock-badge"
+								:class="isCustomDataRoot ? 'bedrock-badge-amber' : ''"
+							>
+								{{ isCustomDataRoot ? 'Custom' : 'Default' }}
+							</span>
+						</div>
+						<div class="input-with-action">
+							<input
+								id="setting-data-root-dir"
+								:value="dataRootDisplay"
+								type="text"
+								readonly
+								class="bedrock-input mono-input readonly-input"
+							/>
+							<button
+								type="button"
+								class="bedrock-btn"
+								:disabled="
+									pickingDirKind !== null ||
+									store.migratingDirectory.value ||
+									store.savingSettings.value
+								"
+								@click="handleBrowseDirectory('root')"
+							>
+								<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+								<span>{{ pickingDirKind === 'root' ? 'Opening...' : 'Browse...' }}</span>
+							</button>
+							<button
+								type="button"
+								class="bedrock-btn"
+								@click="store.openDataFolder('root')"
+							>
+								<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+								<span>Open</span>
+							</button>
+							<button
+								v-if="isCustomDataRoot"
+								type="button"
+								class="bedrock-btn"
+								:disabled="
+									pickingDirKind !== null ||
+									store.migratingDirectory.value ||
+									store.savingSettings.value
+								"
+								@click="openDirectoryMigration('root', null)"
+							>
+								<RotateCounterClockwiseIcon class="btn-icon" aria-hidden="true" />
+								<span>Reset</span>
+							</button>
+						</div>
+					</div>
+
 					<div class="field-group">
 						<div class="field-label-row">
 							<label for="setting-custom-dir" class="field-label">Versions directory</label>
@@ -1231,15 +1315,119 @@ onUnmounted(() => {
 				</section>
 
 				<section class="bedrock-card settings-card">
+					<div
+						v-if="
+							migrationNotice &&
+							migrationNoticeKind === 'root' &&
+							migrationNoticeTab === 'system'
+						"
+						class="status-banner status-amber"
+						role="status"
+					>
+						<CheckCircleIcon class="status-icon icon-amber" aria-hidden="true" />
+						<span class="status-message-flex">{{ migrationNotice }}</span>
+						<button
+							type="button"
+							class="inline-dismiss"
+							aria-label="Dismiss directory notice"
+							@click="migrationNotice = null"
+						>
+							<XIcon class="btn-icon" aria-hidden="true" />
+						</button>
+					</div>
+
+					<div
+						v-if="
+							migrationWarning &&
+							migrationNoticeKind === 'root' &&
+							migrationNoticeTab === 'system'
+						"
+						class="status-banner status-amber"
+						role="alert"
+					>
+						<TriangleAlertIcon class="status-icon icon-amber" aria-hidden="true" />
+						<span class="status-message-flex">{{ migrationWarning }}</span>
+						<button
+							type="button"
+							class="inline-dismiss"
+							aria-label="Dismiss directory warning"
+							@click="migrationWarning = null"
+						>
+							<XIcon class="btn-icon" aria-hidden="true" />
+						</button>
+					</div>
+
+					<div
+						v-if="
+							migrationPageError &&
+							migrationNoticeKind === 'root' &&
+							migrationNoticeTab === 'system'
+						"
+						class="status-banner status-error"
+						role="alert"
+					>
+						<TriangleAlertIcon class="status-icon icon-danger" aria-hidden="true" />
+						<div class="inline-error-copy status-message-flex">
+							<strong v-if="getErrorCode(migrationPageError)">{{
+								getErrorCode(migrationPageError)
+							}}</strong>
+							<span>{{ getErrorMessage(migrationPageError) }}</span>
+							<span v-if="getErrorHint(migrationPageError)" class="inline-error-hint">
+								{{ getErrorHint(migrationPageError) }}
+							</span>
+						</div>
+						<button
+							type="button"
+							class="inline-dismiss"
+							aria-label="Dismiss directory error"
+							@click="migrationPageError = null"
+						>
+							<XIcon class="btn-icon" aria-hidden="true" />
+						</button>
+					</div>
+
 					<div class="root-row">
 						<div class="root-label">
 							<FolderIcon class="section-icon" aria-hidden="true" />
 							<strong>Data Root</strong>
+							<span
+								class="bedrock-badge"
+								:class="isCustomDataRoot ? 'bedrock-badge-amber' : ''"
+							>
+								{{ isCustomDataRoot ? 'Custom' : 'Default' }}
+							</span>
 						</div>
 						<code class="root-path">{{ status.data_root_path }}</code>
 					</div>
 
 					<div class="quick-open-row">
+						<button
+							type="button"
+							class="bedrock-btn"
+							:disabled="
+								pickingDirKind !== null ||
+								store.migratingDirectory.value ||
+								store.savingSettings.value
+							"
+							@click="handleBrowseDirectory('root')"
+						>
+							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
+							<span>{{ pickingDirKind === 'root' ? 'Opening...' : 'Browse...' }}</span>
+						</button>
+						<button
+							v-if="isCustomDataRoot"
+							type="button"
+							class="bedrock-btn"
+							:disabled="
+								pickingDirKind !== null ||
+								store.migratingDirectory.value ||
+								store.savingSettings.value
+							"
+							@click="openDirectoryMigration('root', null)"
+						>
+							<RotateCounterClockwiseIcon class="btn-icon" aria-hidden="true" />
+							<span>Reset</span>
+						</button>
 						<button type="button" class="bedrock-btn" @click="store.openDataFolder('root')">
 							<FolderOpenIcon class="btn-icon" aria-hidden="true" />
 							<span>Open Root</span>
