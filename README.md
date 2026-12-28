@@ -56,7 +56,8 @@
 - **Dual-Mode (Java & Bedrock):** Pick between Java Edition and Bedrock Edition from one clean home screen. Each edition keeps its own separate data so nothing overlaps or breaks existing installations.
 - **Microsoft & Offline Accounts with Skins:** Sign in with your Microsoft account for online play, or create offline profiles (`3–16` characters) for LAN/offline servers — complete with custom skin management, Classic/Slim arm options, 3D preview, and in-game offline skin display.
 - **Mods, Modpacks & Worlds:** Browse and install Java mods, modpacks, resource packs, and shaders directly inside the launcher, and manage local `.mrpack` files and instance shortcuts seamlessly.
-- **Bedrock Version & Backup Manager:** Manage **Release**, **Preview**, and **Beta** Bedrock versions with one-click Play, full GDK `1.21.120+` per-user world & shared pack sync/backup/restore, built-in safe `.mcworld` / `.mcpack` / `.mcaddon` / `.mctemplate` import, safe folder relocation for **Data Root**, **Versions**, and **Backups**, and a **Clear cache** button in Bedrock Settings to free disk space without touching your game or worlds. *(Requires an official Microsoft Store / Minecraft Bedrock license.)*
+- **Bedrock Version & Data Relocation:** Manage **Release**, **Preview**, and **Beta** Bedrock versions with one-click Play, safe relocation/reset for **Data Root**, **Versions**, and **Backups** (confirmation modal, SHA-256 verification, and rollback), and a **Clear cache** button in Bedrock Settings to free disk space without touching your game or worlds. *(Requires an official Microsoft Store / Minecraft Bedrock license.)*
+- **Bedrock Worlds, Add-ons & GDK `1.21.120+` Safety:** Full isolation and backup/restore for both GDK `Users\<Account-ID>` worlds and `Users\Shared` packs (backward-compatible with older backups), built-in safe `.mcworld` / `.mcpack` / `.mcaddon` / `.mctemplate` importer from both **Play** and **Installations**, active/inactive folder routing, and **Preview** channel detection.
 - **Built-in Safe Updater:** Checks for new CookieLauncher releases from GitHub, verifies file integrity and available disk space before installing, backs up the current executable with automatic rollback on failure, and never touches your worlds, mods, or settings.
 - **Privacy First & Lightweight:** No ads, no tracking, no background pop-ups, and lower memory usage while idle, minimized, or playing on 8 GB RAM machines.
 
@@ -68,6 +69,8 @@
 2. Make sure **Microsoft Edge WebView2 Runtime** is installed (already included on Windows 10/11).
 3. Run **`CookieLauncher.exe`**. On first launch, you can optionally create a **CookieLauncher** shortcut on your Desktop.
 4. Choose **Java Edition** or **Bedrock Edition** and start playing.
+   - **Tip (Bedrock Content Import):** Import `.mcworld`, `.mcpack`, `.mcaddon`, or `.mctemplate` files directly from **Play** (dock import icon) or **Installations** (`More → Import World / Pack`). If a file lives in OneDrive, download it locally first.
+   - **Integrity Check:** You can verify **`CookieLauncher.exe`** against the **SHA-256** digest listed on the GitHub Release page.
 
 Your data is stored separately from official Modrinth App:
 - **Java Edition:** `dev.khoasupert1.cookielauncher` (backups in `CookieLauncher/Backups/app-db`)

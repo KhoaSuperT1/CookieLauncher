@@ -4,6 +4,8 @@ A concise summary of changes across **CookieLauncher** releases (`v1.4.3`, updat
 
 ## What's New in v1.4.3
 
+> Cumulative GitHub Release after `v1.4.1` — includes both `v1.4.2` (Bedrock Data Root migration & hot-swappable storage) and `v1.4.3` (GDK `1.21.120+` multi-root worlds, Preview detection, active folder routing, and safe content importer).
+
 - **Full GDK `1.21.120+` Per-User Worlds Sync, Switch & Backup/Restore:**
   - Discovers and isolates **both** `Users\<Account-ID>\games\com.mojang` (player worlds) and `Users\Shared\games\com.mojang` (shared packs) across first-launch adoption, profile switching, active installation deletion flush, and backup/restore (`__gdk_users__/<uid>/...` ZIP entries).
   - Keeps full backward compatibility when restoring older `v1.4.2` backups without `__gdk_users__/`, while pre-validating archive entries (rejecting Zip Slip, symlinks, reserved `Shared` UID, and Windows case-insensitive UID collisions before creating directories).
@@ -16,8 +18,14 @@ A concise summary of changes across **CookieLauncher** releases (`v1.4.3`, updat
 - **Preview Channel Detection & Active Folder Routing:**
   - Updated `detect_live_com_mojang_dir()` and `open_data_folder("com_mojang")` fallbacks to include **Preview** (`Minecraft Bedrock Preview` / `Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe`).
   - Updated `resolve_data_folder_target("installation:<id>")` to open the live folder (or `Users` root when multiple GDK accounts exist) for active installations, and the profile folder (`<root>/installations/<dir>`, or `<dir>/com.mojang` when no `gdk-users/` exists) for inactive installations.
-- **Verification & Version Bump:**
-  - `90/90` `bedrock-core` unit tests passing, `cargo clippy -p bedrock-core --all-targets -- -D warnings` clean (`0` warnings), `cargo check --manifest-path apps/app/Cargo.toml` clean, targeted ESLint clean (`0` errors/warnings), and independent 3-round `open-code-review-delegate` audit signed off at **`97/100` (`PASS TO PUSH`)** with `0` unsolicited comments.
+- **Known Behavioral Notes:**
+  - When multiple GDK accounts exist under `Users\`, `.mcworld` import targets the account with the most recently modified `minecraftWorlds` folder (`mtime`) and displays the exact `destination_path` in the confirmation banner/toast.
+  - OneDrive Files On-Demand cloud placeholders carry Windows `FILE_ATTRIBUTE_REPARSE_POINT` and are intentionally rejected by symlink/junction guards; download files locally before importing.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `13m 52s`): `CookieLauncher.exe` — **`56,130,048` bytes (`53.53 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.3`.
+  - **SHA-256:** `6b81659076934cd7f5cb0df8d5591e146772a3cd9b4379bad22b4f7188052475`.
+  - Frontend build: `pnpm -w i18n:coverage` (`exit 0`) + `pnpm turbo run build --filter=@modrinth/app-frontend` (`exit 0`, `vue-tsc --noEmit && vite build`).
+  - Quality checks: `90/90` `bedrock-core` unit tests passing, `cargo clippy -p bedrock-core --all-targets -- -D warnings` clean (`0` warnings), `cargo check --manifest-path apps/app/Cargo.toml` clean, targeted ESLint clean (`0` errors/warnings), and independent 3-round `open-code-review-delegate` audit signed off at **`97/100` (`PASS TO PUSH`)** with `0` unsolicited comments.
   - Version bumped to `1.4.3` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.2
