@@ -1,6 +1,26 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.4-hotfix.1`, updated `2026-12-29`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.5`, updated `2026-12-29`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.5
+
+- **Redesigned Edition Selector (`/`):**
+  - Moved the baked-cookie **`CookieLauncher`** wordmark (`#fce3aa → #e1a04a → #b56c20`) to the top center crest with the centerpiece 3D Java cookie floating directly underneath; removed both cookies from inside the Java and Bedrock slabs so each Minecraft panorama displays unobstructed behind brushed-brass nameplates.
+  - Replaced CSS-transition morphing (previously crushed to `0.01ms` on Windows `prefers-reduced-motion: reduce`) with a zero-layout GPU-composited `requestAnimationFrame` `clip-path` + `transform` zoom-morph (`560ms`, smooth `easeSmoothOut` curve, idle spring/canvas loop paused and DPR capped to `1`, chunk prefetching on hover/click, verified `62 FPS` / `maxFrameDeltaMs: 17ms` on pre-easing tweak).
+  - Removed the selector HUD (`Motion` / zoom controls) and whisper hint line for a cleaner full-bleed stage.
+- **Full-Bleed Java Edition Play View (`/java`):**
+  - Added `JavaPlayView.vue` with a `1920×1080` Java citadel panorama (`apps/app-frontend/src/assets/java/java-panorama.jpg`), floating left Pill Rail, top-right running & Microsoft/Offline account pills, bottom Launch Bridge wired 100% to live `theseus`/Modrinth instance queries (`instanceListQueryOptions`, `processListQueryOptions`, `run`/`kill`, `getUsers`, `renderSkinHead`), and a staggered `rAF` UI reveal matching Bedrock (`BedrockLayout.vue` & `BedrockPlayView.vue`).
+  - Moved classic Library to `/java/library` (`library-page/index.vue` breadcrumb updated) while keeping Discover, Library, Content, Skins, Screenshots, Create Instance, and Settings 100% intact with real Modrinth API connections.
+- **Warm Hearth UI Polish & Top Loading Bar Removal:**
+  - Fixed `.oled-mode` in `cookielauncher-theme.css` (added warm `--brand-gradient-bg`, `--brand-gradient-strong-bg`, `--brand-gradient-border`, and `--splash-*` tokens) to eliminate the dark-green tint on the right sidebar.
+  - Restyled primary brand buttons (`Cookie Amber` beveled gradient), outlined brand buttons (`Obsidian-Gold` fill-on-hover), base/outlined secondary buttons (`Obsidian Glass`), active left-rail pill (amber glass with gold rim), and `CookieLogo.vue` (`CookieLauncher` baked-cookie gradient) without modifying layouts or component logic.
+  - Removed the blanket `0.01ms !important` `@media (prefers-reduced-motion: reduce)` rule so button, tab, and modal transitions run smoothly, removed the top `<LoadingBar>` across all routes (`App.vue` and `JavaEditionShell.vue`), and kept Java shell state warm (`frontendStateInitialized`) with non-blocking hibernation sync when switching `/` ↔ `/java`.
+  - Moved `provideModrinthClient(createAppClient())` to root `App.vue` so `<ErrorModal>` works cleanly on `/` and `/bedrock/*`.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `13m 01s`): `CookieLauncher.exe` — **`57,355,264` bytes (`54.70 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.5`.
+  - **SHA-256:** `f5f15d8c63ea55c00ebac0684f984934c9f940775e369de67d6dacc0386627fd`.
+  - Frontend checks & build: ESLint (`0` errors / `0` warnings) and Prettier clean across all 9 audited frontend files, `0` added comments / `0` debug `console.log`, `pnpm -w i18n:coverage` (`exit 0`), and `pnpm turbo run build --filter=@modrinth/app-frontend` (`exit 0`, `✓ built in 49.92s`).
+  - Version bumped to `1.4.5` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.4-hotfix.1
 

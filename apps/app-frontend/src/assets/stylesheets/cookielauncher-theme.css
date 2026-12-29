@@ -30,7 +30,7 @@ samp,
 	--color-raised-bg: var(--surface-2);
 	--color-super-raised-bg: var(--surface-3);
 	--color-button-bg: var(--surface-3);
-	--color-button-border: rgba(176, 163, 149, 0.28);
+	--color-button-border: rgba(245, 198, 114, 0.22);
 	--color-checkbox-bg: var(--surface-3);
 	--color-scrollbar: #5a4c3f;
 	--color-divider: var(--surface-5);
@@ -58,7 +58,7 @@ samp,
 		rgba(245, 158, 11, 0.2) 0%,
 		rgba(180, 83, 9, 0.12) 100%
 	);
-	--brand-gradient-border: rgba(245, 158, 11, 0.28);
+	--brand-gradient-border: rgba(245, 198, 114, 0.22);
 	--loading-bar-gradient: linear-gradient(to right, #d97706 0%, #f59e0b 100%);
 	--splash-tint-top: rgba(245, 158, 11, 0.16);
 	--splash-tint-bottom: rgba(18, 15, 13, 0.92);
@@ -80,6 +80,7 @@ samp,
 	--color-raised-bg: var(--surface-2);
 	--color-super-raised-bg: var(--surface-3);
 	--color-button-bg: var(--surface-3);
+	--color-button-border: rgba(245, 198, 114, 0.22);
 	--color-divider: var(--surface-5);
 	--color-divider-dark: var(--surface-5);
 	--color-brand: #f59e0b;
@@ -90,7 +91,21 @@ samp,
 	--color-button-bg-selected: var(--color-brand);
 	--color-button-text-selected: var(--color-accent-contrast);
 	--color-focus-ring: #fbbf24;
+	--brand-gradient-bg: linear-gradient(
+		0deg,
+		rgba(245, 158, 11, 0.12) 0%,
+		rgba(217, 119, 6, 0.06) 100%
+	);
+	--brand-gradient-strong-bg: linear-gradient(
+		270deg,
+		rgba(245, 158, 11, 0.18) 0%,
+		rgba(180, 83, 9, 0.1) 100%
+	);
+	--brand-gradient-border: rgba(245, 198, 114, 0.22);
 	--loading-bar-gradient: linear-gradient(to right, #d97706 0%, #f59e0b 100%);
+	--splash-tint-top: rgba(245, 158, 11, 0.14);
+	--splash-tint-bottom: rgba(8, 7, 6, 0.94);
+	--splash-overlay: rgba(18, 15, 12, 0.7);
 }
 
 .light-mode,
@@ -158,13 +173,74 @@ select {
 	border-radius: var(--radius-sm);
 }
 
-@media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		animation-duration: 0.01ms !important;
-		animation-iteration-count: 1 !important;
-		transition-duration: 0.01ms !important;
-		scroll-behavior: auto !important;
-	}
+.cookie-wordmark {
+	background: linear-gradient(180deg, #fce3aa 0%, #e1a04a 52%, #b56c20 100%);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	filter: drop-shadow(0 2px 6px rgba(92, 48, 10, 0.42));
+}
+
+:is(.dark-mode, .dark, .oled-mode) [data-button].button-frame--colored[style*='--color-brand'] {
+	background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 52%, #d97706 100%);
+	color: #160f09;
+	box-shadow:
+		0 0 0 1px rgba(254, 240, 138, 0.68),
+		inset 0 1px 0 rgba(255, 248, 220, 0.56),
+		inset 0 -2px 0 rgba(120, 53, 15, 0.46),
+		0 6px 18px rgba(217, 119, 6, 0.24);
+}
+
+:is(.dark-mode, .dark, .oled-mode) [data-button].button-frame--outlined[style*='--color-brand'] {
+	background: linear-gradient(180deg, rgba(46, 33, 21, 0.92) 0%, rgba(28, 20, 13, 0.94) 100%);
+	color: #fbbf24;
+	box-shadow:
+		0 0 0 1px rgba(251, 191, 36, 0.52),
+		inset 0 1px 0 rgba(253, 230, 138, 0.14);
+}
+
+:is(.dark-mode, .dark, .oled-mode)
+	[data-button].button-frame--outlined[style*='--color-brand']:not(:disabled):not(
+		[aria-disabled='true']
+	):hover {
+	background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 52%, #d97706 100%);
+	color: #160f09;
+	box-shadow:
+		0 0 0 1px rgba(254, 240, 138, 0.78),
+		inset 0 1px 0 rgba(255, 248, 220, 0.56),
+		inset 0 -2px 0 rgba(120, 53, 15, 0.44);
+}
+
+:is(.dark-mode, .dark, .oled-mode) [data-button].button-frame--base,
+:is(.dark-mode, .dark, .oled-mode) [data-button].button-frame--outlined:not([style*='--color-']) {
+	background: linear-gradient(180deg, rgba(43, 34, 26, 0.92) 0%, rgba(29, 22, 17, 0.94) 100%);
+	box-shadow:
+		inset 0 0 0 1px rgba(245, 198, 114, 0.22),
+		inset 0 1px 0 rgba(253, 230, 138, 0.1),
+		0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+:is(.dark-mode, .dark, .oled-mode)
+	[data-button].button-frame--base:not(:disabled):not([aria-disabled='true']):hover,
+:is(.dark-mode, .dark, .oled-mode)
+	[data-button].button-frame--outlined:not([style*='--color-']):not(:disabled):not(
+		[aria-disabled='true']
+	):hover {
+	color: #fde68a;
+	box-shadow:
+		inset 0 0 0 1px rgba(251, 191, 36, 0.52),
+		inset 0 1px 0 rgba(253, 230, 138, 0.18),
+		0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+:is(.dark-mode, .dark, .oled-mode) .app-grid-navbar .nav-button.router-link-active {
+	color: #fde68a;
+}
+
+:is(.dark-mode, .dark, .oled-mode) .app-grid-navbar .nav-button.router-link-active::before {
+	background: linear-gradient(180deg, rgba(245, 182, 70, 0.28) 0%, rgba(217, 119, 6, 0.18) 100%);
+	border: 1px solid rgba(253, 230, 138, 0.62);
+	box-shadow:
+		inset 0 1px 0 rgba(253, 230, 138, 0.24),
+		0 0 16px rgba(245, 158, 11, 0.22);
 }

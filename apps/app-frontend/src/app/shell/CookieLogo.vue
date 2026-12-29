@@ -103,9 +103,9 @@ const maskId = `${idPrefix}-mask`
 		</svg>
 		<span
 			v-if="!compact"
-			class="text-[15px] font-semibold tracking-tight text-contrast whitespace-nowrap"
+			class="cookie-wordmark text-[15px] font-bold tracking-tight whitespace-nowrap"
 		>
-			Cookie<span class="text-brand">Launcher</span>
+			CookieLauncher
 		</span>
 	</span>
 </template>

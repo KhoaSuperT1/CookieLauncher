@@ -84,9 +84,10 @@ const bgRef = ref<HTMLImageElement | null>(null)
 const cloudsRef = ref<HTMLDivElement | null>(null)
 const foregroundRef = ref<HTMLDivElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+const heroOverlayRef = ref<HTMLElement | null>(null)
 const bridgeRef = ref<HTMLDivElement | null>(null)
 
-const isEntering = ref(false)
+const revealActive = ref(true)
 const isPlayHovered = ref(false)
 const launchError = ref<BedrockErrorPayload | string | null>(null)
 const importError = ref<BedrockErrorPayload | string | null>(null)
@@ -95,13 +96,11 @@ const dismissedLaunchKey = ref<string | null>(null)
 
 let successTimer: ReturnType<typeof setTimeout> | null = null
 let importSuccessTimer: ReturnType<typeof setTimeout> | null = null
-let enterTimer: number | null = null
+let revealRafId: number | null = null
 let rafId: number | null = null
 let resizeObserver: ResizeObserver | null = null
 let hibernationObserver: MutationObserver | null = null
-let motionMediaQuery: MediaQueryList | null = null
 let canvasCtx: CanvasRenderingContext2D | null = null
-let prefersReducedMotion = false
 let isPageHidden = false
 let isHibernated = false
 let isUnmounted = false
@@ -131,11 +130,6 @@ function stepSpring(
 	damping: number,
 	dt: number,
 ): number {
-	if (prefersReducedMotion) {
-		s.v = goal
-		s.vel = 0
-		return goal
-	}
 	const force = (goal - s.v) * stiffness
 	const accel = force - s.vel * damping
 	s.vel += accel * dt
@@ -187,7 +181,7 @@ for (let i = 0; i < MAX_SPARKS; i += 1) {
 }
 
 function spawnSpark(x: number, y: number, vx: number, vy: number, size: number, maxLife: number) {
-	if (prefersReducedMotion || isPageHidden || isHibernated) {
+	if (isPageHidden || isHibernated) {
 		return
 	}
 	const sp = sparks[sparkCursor]
@@ -205,7 +199,7 @@ function spawnSpark(x: number, y: number, vx: number, vy: number, size: number, 
 }
 
 function burstFromBridge(count: number) {
-	if (prefersReducedMotion || isPageHidden || isHibernated) {
+	if (isPageHidden || isHibernated) {
 		return
 	}
 	const stageRect = stageRef.value?.getBoundingClientRect()
@@ -412,7 +406,7 @@ function resizeCanvas() {
 		return
 	}
 	const rect = stage.getBoundingClientRect()
-	const dpr = Math.min(window.devicePixelRatio || 1, 2)
+	const dpr = 1
 	stageWidth = Math.max(1, rect.width)
 	stageHeight = Math.max(1, rect.height)
 	canvas.width = Math.floor(stageWidth * dpr)
@@ -423,19 +417,7 @@ function resizeCanvas() {
 }
 
 function shouldRunAnimation(): boolean {
-	return !isUnmounted && !prefersReducedMotion && !isPageHidden && !isHibernated
-}
-
-function resetParallaxTransforms() {
-	if (bgRef.value) {
-		bgRef.value.style.transform = 'translate3d(0, 0, 0) scale(1.05)'
-	}
-	if (cloudsRef.value) {
-		cloudsRef.value.style.transform = 'translate3d(0, 0, 0)'
-	}
-	if (foregroundRef.value) {
-		foregroundRef.value.style.transform = 'translate3d(0, 0, 0)'
-	}
+	return !isUnmounted && !isPageHidden && !isHibernated && !revealActive.value
 }
 
 function stopAnimationLoop() {
@@ -458,12 +440,6 @@ function syncAnimationState() {
 		startAnimationLoop()
 	} else {
 		stopAnimationLoop()
-		if (prefersReducedMotion) {
-			resetParallaxTransforms()
-			if (canvasCtx) {
-				canvasCtx.clearRect(0, 0, stageWidth, stageHeight)
-			}
-		}
 	}
 }
 
@@ -577,14 +553,6 @@ function onStagePointerLeave() {
 	ptr.ty = 0
 }
 
-function onMotionPreferenceChange(event: MediaQueryListEvent) {
-	prefersReducedMotion = event.matches
-	if (prefersReducedMotion) {
-		isEntering.value = false
-	}
-	syncAnimationState()
-}
-
 function onVisibilityChange() {
 	isPageHidden = document.hidden
 	syncAnimationState()
@@ -696,11 +664,57 @@ function dismissLaunchToast() {
 	dismissedLaunchKey.value = activeLaunchKey.value
 }
 
-onMounted(() => {
-	motionMediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-	prefersReducedMotion = motionMediaQuery.matches
-	motionMediaQuery.addEventListener('change', onMotionPreferenceChange)
+function easeOutCubic(t: number): number {
+	return 1 - Math.pow(1 - t, 3)
+}
 
+function clamp01(v: number): number {
+	return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+function runBedrockReveal() {
+	const totalMs = 660
+	const startTime = performance.now()
+	const heroEl = heroOverlayRef.value
+	const bridgeEl = bridgeRef.value
+
+	const step = (now: number) => {
+		if (isUnmounted) {
+			revealRafId = null
+			return
+		}
+		const elapsed = Math.max(0, now - startTime)
+		const hP = easeOutCubic(clamp01((elapsed - 50) / 380))
+		const bP = easeOutCubic(clamp01((elapsed - 240) / 400))
+
+		if (heroEl) {
+			heroEl.style.opacity = hP.toFixed(3)
+			heroEl.style.transform = `translate3d(0, ${(18 * (1 - hP)).toFixed(2)}px, 0)`
+		}
+		if (bridgeEl) {
+			bridgeEl.style.opacity = bP.toFixed(3)
+			bridgeEl.style.transform = `translate3d(0, ${(34 * (1 - bP)).toFixed(2)}px, 0) scale(${(0.96 + 0.04 * bP).toFixed(4)})`
+		}
+
+		if (elapsed < totalMs) {
+			revealRafId = window.requestAnimationFrame(step)
+			return
+		}
+		revealRafId = null
+		revealActive.value = false
+		for (const el of [heroEl, bridgeEl]) {
+			if (el) {
+				el.style.opacity = ''
+				el.style.transform = ''
+			}
+		}
+		syncAnimationState()
+	}
+
+	revealRafId = window.requestAnimationFrame(step)
+}
+
+onMounted(() => {
 	isPageHidden = document.hidden
 	document.addEventListener('visibilitychange', onVisibilityChange)
 
@@ -719,14 +733,7 @@ onMounted(() => {
 		})
 	}
 
-	if (!prefersReducedMotion) {
-		isEntering.value = true
-		enterTimer = window.setTimeout(() => {
-			if (!isUnmounted) {
-				isEntering.value = false
-			}
-		}, 1000)
-	}
+	runBedrockReveal()
 
 	if (canvasRef.value) {
 		canvasCtx = canvasRef.value.getContext('2d')
@@ -739,7 +746,6 @@ onMounted(() => {
 
 	document.addEventListener('pointerdown', handleDocumentPointerDown)
 	document.addEventListener('keydown', handleDocumentKeydown)
-	syncAnimationState()
 })
 
 onUnmounted(() => {
@@ -747,16 +753,14 @@ onUnmounted(() => {
 	stopAnimationLoop()
 	clearSuccessTimer()
 	clearImportSuccessTimer()
-	if (enterTimer !== null) {
-		window.clearTimeout(enterTimer)
-		enterTimer = null
+	if (revealRafId !== null) {
+		window.cancelAnimationFrame(revealRafId)
+		revealRafId = null
 	}
 	resizeObserver?.disconnect()
 	resizeObserver = null
 	hibernationObserver?.disconnect()
 	hibernationObserver = null
-	motionMediaQuery?.removeEventListener('change', onMotionPreferenceChange)
-	motionMediaQuery = null
 	document.removeEventListener('visibilitychange', onVisibilityChange)
 	document.removeEventListener('pointerdown', handleDocumentPointerDown)
 	document.removeEventListener('keydown', handleDocumentKeydown)
@@ -767,7 +771,7 @@ onUnmounted(() => {
 	<div
 		ref="stageRef"
 		class="play-panorama"
-		:class="{ 'is-entering': isEntering }"
+		:class="{ 'is-pre-reveal': revealActive }"
 		aria-label="Minecraft Bedrock Edition stage"
 		@pointermove="onStagePointerMove"
 		@pointerleave="onStagePointerLeave"
@@ -811,7 +815,7 @@ onUnmounted(() => {
 		<div class="panorama-grain" aria-hidden="true"></div>
 		<canvas ref="canvasRef" class="panorama-canvas" aria-hidden="true"></canvas>
 
-		<div class="hero-overlay">
+		<div ref="heroOverlayRef" class="hero-overlay">
 			<div class="hero-title-lockup">
 				<h1 class="hero-wordmark-main">MINECRAFT</h1>
 				<div class="crest-divider" aria-hidden="true">
@@ -1487,8 +1491,10 @@ onUnmounted(() => {
 	transform: translateX(28px);
 }
 
-.play-panorama.is-entering .bridge-positioner {
-	animation: bedrock-bridge-rise 680ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+.play-panorama.is-pre-reveal .hero-overlay,
+.play-panorama.is-pre-reveal .launch-bridge {
+	opacity: 0;
+	will-change: transform, opacity;
 }
 
 .launch-bridge {

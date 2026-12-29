@@ -16,6 +16,16 @@ const router = createRouter({
 		{
 			path: '/java',
 			name: 'Home',
+			component: () => import('@/features/java-home/pages/JavaPlayView.vue'),
+			meta: {
+				manualScroll: true,
+				edition: 'java',
+				fullBleed: true,
+			},
+		},
+		{
+			path: '/java/library',
+			name: 'Library',
 			component: () => import('@/features/library/pages/library-page/index.vue'),
 			meta: {
 				manualScroll: true,
@@ -191,11 +201,10 @@ const router = createRouter({
 })
 
 router.beforeEach((to, from) => {
-	if (
-		to.path === '/' &&
-		to.query.switch !== '1' &&
-		(to.query.filter || from.meta?.edition === 'java')
-	) {
+	if (to.path === '/' && to.query.switch !== '1' && to.query.filter) {
+		return { path: '/java/library', query: to.query }
+	}
+	if (to.path === '/' && to.query.switch !== '1' && from.meta?.edition === 'java') {
 		return { path: '/java', query: to.query }
 	}
 })

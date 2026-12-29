@@ -1,11 +1,11 @@
 <script setup>
 import {
 	defineMessages,
-	LoadingBar,
 	NotificationPanel,
 	PopupNotificationPanel,
 	provideLoadingState,
 	provideModalBehavior,
+	provideModrinthClient,
 	provideNotificationManager,
 	providePopupNotificationManager,
 	TooltipDirective,
@@ -34,6 +34,7 @@ import GithubUpdateModal from '@/features/updater/GithubUpdateModal.vue'
 import { useGithubUpdater } from '@/features/updater/use-github-updater'
 import { debugStartup, traceStartupStep } from '@/helpers/startup-debug'
 import { getOS, isDev } from '@/helpers/utils.js'
+import { createAppClient } from '@/platform/modrinth-client'
 import { showMainWindow } from '@/platform/webview'
 import { appUpdateState } from '@/providers/app-update.ts'
 import { provideAppUpdateDownloadProgress } from '@/providers/download-progress.ts'
@@ -106,6 +107,7 @@ function onSidebarLayoutChange(layout) {
 
 const notificationManager = new AppNotificationManager()
 provideNotificationManager(notificationManager)
+provideModrinthClient(createAppClient())
 const { handleError, addNotification } = notificationManager
 useAppZoom(handleError)
 
@@ -375,16 +377,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				style="--right-bar-width: 0px"
 			>
 				<div class="app-viewport flex-grow router-view">
-					<div
-						class="loading-indicator-container h-8 fixed z-50 pointer-events-none"
-						:style="{
-							top: 'calc(var(--top-bar-height))',
-							left: 'calc(var(--left-bar-width))',
-							width: 'calc(100% - var(--left-bar-width))',
-						}"
-					>
-						<LoadingBar position="absolute" />
-					</div>
 					<div
 						v-if="appSettings.featureFlags.page_path"
 						class="absolute bottom-0 left-0 m-2 bg-tooltip-bg text-tooltip-text font-semibold rounded-full px-2 py-1 text-xs z-50"

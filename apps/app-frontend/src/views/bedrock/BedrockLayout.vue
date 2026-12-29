@@ -12,7 +12,7 @@ import {
 	TriangleAlertIcon,
 	XIcon,
 } from '@modrinth/assets'
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 
 import CookieLogo from '@/app/shell/CookieLogo.vue'
@@ -22,6 +22,11 @@ import { useBedrockStore } from '@/stores/bedrockStore'
 
 const store = useBedrockStore()
 const route = useRoute()
+const pillRailRef = ref<HTMLElement | null>(null)
+const statusPillsRef = ref<HTMLElement | null>(null)
+const revealActive = ref(true)
+let revealRafId: number | null = null
+let isUnmounted = false
 
 const isSettingsRoute = computed(() => route.path.startsWith('/bedrock/settings'))
 const isPlayRoute = computed(() => route.path === '/bedrock/play')
@@ -118,24 +123,86 @@ const settingsTabs: Array<{ key: 'general' | 'backups' | 'system'; label: string
 	{ key: 'system', label: 'System' },
 ]
 
+function easeOutCubic(t: number): number {
+	return 1 - Math.pow(1 - t, 3)
+}
+
+function clamp01(v: number): number {
+	return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+function runShellReveal() {
+	if (!isPlayRoute.value) {
+		revealActive.value = false
+		return
+	}
+	const totalMs = 560
+	const startTime = performance.now()
+	const railEl = pillRailRef.value
+	const pillsEl = statusPillsRef.value
+
+	const step = (now: number) => {
+		if (isUnmounted) {
+			revealRafId = null
+			return
+		}
+		const elapsed = Math.max(0, now - startTime)
+		const rP = easeOutCubic(clamp01((elapsed - 130) / 380))
+		const pP = easeOutCubic(clamp01((elapsed - 190) / 360))
+
+		if (railEl) {
+			railEl.style.opacity = rP.toFixed(3)
+			railEl.style.transform = `translate3d(${(-28 * (1 - rP)).toFixed(2)}px, -50%, 0)`
+		}
+		if (pillsEl) {
+			pillsEl.style.opacity = pP.toFixed(3)
+			pillsEl.style.transform = `translate3d(0, ${(-14 * (1 - pP)).toFixed(2)}px, 0)`
+		}
+
+		if (elapsed < totalMs) {
+			revealRafId = window.requestAnimationFrame(step)
+			return
+		}
+		revealRafId = null
+		revealActive.value = false
+		for (const el of [railEl, pillsEl]) {
+			if (el) {
+				el.style.opacity = ''
+				el.style.transform = ''
+			}
+		}
+	}
+
+	revealRafId = window.requestAnimationFrame(step)
+}
+
 onMounted(() => {
 	store.attachTaskListeners()
 	void store.loadAll()
+	runShellReveal()
 })
 
 onUnmounted(() => {
+	isUnmounted = true
+	if (revealRafId !== null) {
+		window.cancelAnimationFrame(revealRafId)
+		revealRafId = null
+	}
 	store.detachTaskListeners()
 })
 </script>
 
 <template>
-	<div class="bedrock-theme bedrock-shell">
+	<div
+		class="bedrock-theme bedrock-shell"
+		:class="{ 'is-pre-reveal': revealActive && isPlayRoute }"
+	>
 		<div v-if="!isPlayRoute" class="subview-backdrop" aria-hidden="true">
 			<img class="subview-backdrop-img" :src="bedrockPanoramaUrl" alt="" draggable="false" />
 			<div class="subview-backdrop-tint"></div>
 		</div>
 
-		<nav class="bedrock-pill-rail" aria-label="Bedrock navigation">
+		<nav ref="pillRailRef" class="bedrock-pill-rail" aria-label="Bedrock navigation">
 			<RouterLink
 				v-tooltip.right="'Minecraft: Bedrock Edition'"
 				to="/bedrock/play"
@@ -207,7 +274,11 @@ onUnmounted(() => {
 		</nav>
 
 		<div class="bedrock-workspace">
-			<div v-if="isPlayRoute && hasAnyStatusPill" class="floating-status-pills">
+			<div
+				v-if="isPlayRoute && hasAnyStatusPill"
+				ref="statusPillsRef"
+				class="floating-status-pills"
+			>
 				<span v-if="installedPackagePill" class="header-pill is-frosted">
 					<span class="bedrock-dot bedrock-dot-amber" aria-hidden="true"></span>
 					<span>{{ installedPackagePill }}</span>
@@ -370,6 +441,12 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.bedrock-shell.is-pre-reveal .bedrock-pill-rail,
+.bedrock-shell.is-pre-reveal .floating-status-pills {
+	opacity: 0;
+	will-change: transform, opacity;
+}
+
 .bedrock-shell {
 	position: relative;
 	display: flex;

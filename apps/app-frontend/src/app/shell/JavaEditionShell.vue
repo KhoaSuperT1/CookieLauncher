@@ -1,5 +1,6 @@
 <script>
 let backendStateInitialized = false
+let frontendStateInitialized = false
 let openingCommandChecked = false
 </script>
 
@@ -9,6 +10,7 @@ import {
 	ArrowLeftRightIcon,
 	CompassIcon,
 	ImageIcon,
+	LibraryIcon,
 	PlayIcon,
 	PlusIcon,
 	RefreshCwIcon,
@@ -22,12 +24,11 @@ import {
 	createServerOnboardingFlow,
 	defineMessages,
 	injectLoadingState,
+	injectModrinthClient,
 	injectNotificationManager,
 	injectPopupNotificationManager,
-	LoadingBar,
 	provideFileDownload,
 	provideIconCache,
-	provideModrinthClient,
 	providePageContext,
 	provideServerInviteHandoff,
 	provideServerOnboardingFlow,
@@ -56,6 +57,7 @@ import { useSharedInstanceLockSync } from '@/app/runtime/use-shared-instance-loc
 import RouteScope from '@/app/shell/RouteScope.vue'
 import { useSidebarSize } from '@/app/shell/sidebar/sidebar-size'
 import AppTitleBar from '@/app/shell/title-bar/index.vue'
+import javaPanoramaUrl from '@/assets/java/java-panorama.jpg'
 import { trackExternalFileDownload } from '@/components/ui/download-manager/external-file-downloads'
 import NavButton from '@/components/ui/NavButton.vue'
 import { useAppEvent } from '@/composables/use-app-event'
@@ -99,7 +101,6 @@ import { setLocale } from '@/i18n.config'
 import { createFileDownload } from '@/platform/adapters/file-download'
 import { createIconCache } from '@/platform/adapters/icon-cache'
 import { startJoinServer, startJoinSingleplayerWorld } from '@/platform/app-lib/worlds/commands'
-import { createAppClient } from '@/platform/modrinth-client'
 import { injectAppEvents } from '@/providers/app-events'
 import { createContentInstall, provideContentInstall } from '@/providers/content-install'
 import { createServerInstall, provideServerInstall } from '@/providers/server-install'
@@ -235,9 +236,10 @@ watch(
 	},
 )
 
-const javaStateInitialized = ref(false)
+const javaStateInitialized = ref(backendStateInitialized && frontendStateInitialized)
 const stateFailed = ref(false)
 const javaReady = computed(() => javaStateInitialized.value)
+const isFullBleedJavaRoute = computed(() => Boolean(route.meta?.fullBleed))
 const forceSidebar = computed(
 	() =>
 		route.path.startsWith('/browse') ||
@@ -245,7 +247,10 @@ const forceSidebar = computed(
 		route.path.startsWith('/user'),
 )
 const sidebarVisible = computed(
-	() => javaReady.value && (sidebarToggled.value || forceSidebar.value),
+	() =>
+		javaReady.value &&
+		!isFullBleedJavaRoute.value &&
+		(sidebarToggled.value || forceSidebar.value),
 )
 
 const hostingIntercom = useHostingIntercom({
@@ -258,8 +263,7 @@ const hostingIntercom = useHostingIntercom({
 	horizontalPadding: computed(() => INTERCOM_BUBBLE_DEFAULT_PADDING),
 })
 
-const tauriApiClient = createAppClient()
-provideModrinthClient(tauriApiClient)
+const tauriApiClient = injectModrinthClient()
 const JavaRuntimeHooks = defineComponent({
 	name: 'JavaRuntimeHooks',
 	setup() {
@@ -595,7 +599,10 @@ async function setupApp() {
 let javaInitPromise = null
 
 async function ensureJavaInitialized() {
-	if (javaStateInitialized.value) return
+	if (javaStateInitialized.value) {
+		void syncRunningProcessHibernation()
+		return
+	}
 	if (javaInitPromise) return javaInitPromise
 
 	stateFailed.value = false
@@ -609,8 +616,9 @@ async function ensureJavaInitialized() {
 				backendStateInitialized = true
 			}
 			await traceStartupStep('Initialize frontend state', setupApp)
+			frontendStateInitialized = true
 			javaStateInitialized.value = true
-			await traceStartupStep('Sync running process hibernation', syncRunningProcessHibernation)
+			void traceStartupStep('Sync running process hibernation', syncRunningProcessHibernation)
 			await traceStartupStep('Render initialized app', nextTick)
 		} catch (err) {
 			javaInitPromise = null
@@ -1019,7 +1027,7 @@ void ensureJavaInitialized()
 		<InstanceActionModals v-if="javaReady" ref="instanceActionModals" />
 		<SharedInstanceModals v-if="javaReady" ref="sharedInstanceModals" />
 		<div
-			v-if="javaReady"
+			v-if="javaReady && !isFullBleedJavaRoute"
 			class="app-grid-navbar bg-bg-raised flex flex-col p-[0.5rem] pt-0 gap-[0.25rem] w-[--left-bar-width]"
 		>
 			<NavButton
@@ -1028,6 +1036,13 @@ void ensureJavaInitialized()
 				:is-primary="(r) => r.path === '/java'"
 			>
 				<PlayIcon class="ml-0.5" />
+			</NavButton>
+			<NavButton
+				v-tooltip.right="'Library'"
+				to="/java/library"
+				:is-primary="(r) => r.path === '/java/library'"
+			>
+				<LibraryIcon />
 			</NavButton>
 			<NavButton
 				v-tooltip.right="formatMessage(commonMessages.discoverContentLabel)"
@@ -1077,9 +1092,11 @@ void ensureJavaInitialized()
 		<AppTitleBar
 			:can-navigate-back="canNavigateBack"
 			:can-navigate-forward="canNavigateForward"
-			:show-sidebar-toggle="javaReady && !forceSidebar && appSettings.toggleSidebar"
+			:show-sidebar-toggle="
+				javaReady && !isFullBleedJavaRoute && !forceSidebar && appSettings.toggleSidebar
+			"
 			:sidebar-toggled="sidebarToggled"
-			:show-action-bar="javaReady"
+			:show-action-bar="javaReady && !isFullBleedJavaRoute"
 			:java-ready="javaReady"
 			@toggle-sidebar="sidebarToggled = !sidebarToggled"
 		/>
@@ -1088,22 +1105,12 @@ void ensureJavaInitialized()
 		class="app-contents"
 		:class="{
 			'sidebar-enabled': sidebarVisible,
-			'edition-full-bleed': !javaReady,
+			'edition-full-bleed': !javaReady || isFullBleedJavaRoute,
 			'disable-advanced-rendering': !appTheme.advancedRendering,
 		}"
 		:style="{ '--right-bar-width': sidebarWidthPx }"
 	>
 		<div class="app-viewport flex-grow router-view">
-			<div
-				class="loading-indicator-container h-8 fixed z-50 pointer-events-none"
-				:style="{
-					top: 'calc(var(--top-bar-height))',
-					left: 'calc(var(--left-bar-width))',
-					width: `calc(100% - var(--left-bar-width) - ${sidebarVisible ? sidebarWidthPx : '0px'})`,
-				}"
-			>
-				<LoadingBar position="absolute" />
-			</div>
 			<div
 				v-if="appSettings.featureFlags.page_path"
 				class="absolute bottom-0 left-0 m-2 bg-tooltip-bg text-tooltip-text font-semibold rounded-full px-2 py-1 text-xs z-50"
@@ -1143,6 +1150,29 @@ void ensureJavaInitialized()
 				</template>
 			</RouterView>
 			<div
+				v-else-if="!stateFailed && isFullBleedJavaRoute"
+				class="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#0f0c09]"
+				role="status"
+				aria-live="polite"
+			>
+				<img
+					:src="javaPanoramaUrl"
+					alt=""
+					draggable="false"
+					class="absolute inset-0 h-full w-full scale-[1.045] object-cover object-[center_44%]"
+				/>
+				<div
+					class="absolute inset-0 bg-[linear-gradient(180deg,rgba(11,8,6,0.72)_0%,rgba(11,8,6,0.14)_34%,rgba(11,8,6,0.08)_64%,rgba(10,7,5,0.84)_100%)]"
+				></div>
+				<div
+					v-if="!backendStateInitialized"
+					class="relative z-10 inline-flex items-center gap-3 rounded-full border border-amber-300/30 bg-[#140f0c]/80 px-5 py-2.5 text-sm font-medium text-[#f5ebde] backdrop-blur-md"
+				>
+					<RefreshCwIcon class="animate-spin w-4 h-4 text-amber-400" />
+					<span>Initializing Java Edition...</span>
+				</div>
+			</div>
+			<div
 				v-else-if="!stateFailed"
 				class="flex h-full items-center justify-center gap-3 text-secondary text-sm font-medium"
 				role="status"
@@ -1154,6 +1184,7 @@ void ensureJavaInitialized()
 		</div>
 		<AppSidebar
 			v-if="javaReady"
+			v-show="!isFullBleedJavaRoute"
 			ref="sidebar"
 			:show-ad="showAd"
 			:visible="sidebarVisible"
@@ -1282,12 +1313,8 @@ void ensureJavaInitialized()
 
 	&.edition-full-bleed .app-viewport {
 		scrollbar-gutter: auto;
+		overflow: hidden;
 	}
-}
-
-.loading-indicator-container {
-	border-top-left-radius: var(--radius-xl);
-	overflow: hidden;
 }
 
 .disable-advanced-rendering {

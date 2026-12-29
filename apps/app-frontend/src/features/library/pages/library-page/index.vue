@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PlayIcon, PlusIcon, SquarePlusIcon } from '@modrinth/assets'
+import { LibraryIcon, PlusIcon, SquarePlusIcon } from '@modrinth/assets'
 import {
 	commonMessages,
 	ContextMenu,
@@ -59,10 +59,6 @@ function restoreScroll() {
 }
 
 const messages = defineMessages({
-	home: {
-		id: 'app.navigation.home',
-		defaultMessage: 'Home',
-	},
 	libraryActionsLabel: {
 		id: 'app.library.actions.label',
 		defaultMessage: 'Library actions',
@@ -72,9 +68,9 @@ const messages = defineMessages({
 useRootBreadcrumb({
 	slot: 'root',
 	id: 'home',
-	label: formatMessage(messages.home),
-	to: '/',
-	visual: { type: 'icon', component: PlayIcon },
+	label: 'Library',
+	to: '/java/library',
+	visual: { type: 'icon', component: LibraryIcon },
 })
 
 watch(
