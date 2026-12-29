@@ -38,11 +38,11 @@
 </p>
 
 <p align="center">
-  <img src="apps/app/assets/welcome-preview.png" alt="CookieLauncher Welcome Screen" width="100%" />
+  <img src="apps/app/assets/welcome-preview.png" alt="CookieLauncher Java Edition" width="100%" />
 </p>
 
 <p align="center">
-  <img src="apps/app/assets/discover-preview.png" alt="CookieLauncher Discover Mods" width="100%" />
+  <img src="apps/app/assets/discover-preview.png" alt="CookieLauncher Discover" width="100%" />
 </p>
 
 <p align="center">
