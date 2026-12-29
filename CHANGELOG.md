@@ -1,6 +1,24 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.3`, updated `2026-12-28`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.4`, updated `2026-12-29`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.4
+
+- **Redesigned Edition Selector (`/`):**
+  - Replaced the previous two-card Edition Selector with CookieLauncher's warm cookie & espresso aesthetic layered over a full-bleed animated Minecraft bakery stone-and-brick oven hearth backdrop.
+  - Added bespoke stylized 3D cookie emblems for **Java** (beveled square chocolate-chunk cookie with floating square pixel crumbs) and **Bedrock** (round scalloped chocolate-chip cookie with toasted crumbs), cleanly cut out and bundled offline under `apps/app-frontend/src/assets/edition-selector/`.
+  - Crafted Double-Bezel translucent espresso-glass edition slabs with antique-brass corner rivets, recessed `ember-pip` indicators (replacing numeric `1` / `2` keycaps), faint pixel crafting-grid & oven-rack accents, brushed-brass engraved **`Java`** / **`Bedrock`** nameplates, concise single-line descriptions (`Classic PC edition · Endless craft` and `Cross-play edition · Seamless worlds`), and a 4px glowing furnace ignition strip.
+  - Reused native `CookieLogo` crest, `CubeIcon`, and `LayersIcon` inside the existing Tauri `AppTitleBar` shell with no duplicate window chrome.
+- **6-Act Spring Animation Choreography & Direct 1-Click Launch:**
+  - Added staggered `expo.out` entrance animations, a zero-allocation 2nd-order Hooke's Law spring solver driving 3D tilt, magnetic cookie/plate pull, counter-parallax crafting grid/spotlight, and smooth scroll-wheel zoom (`−` / `1:1` / `+`).
+  - Added pointer-tracked bezel glint, diagonal metallic plate sheen sweep, tactile press compression, rotating center crumb ornament, ambient hearth embers plus an interactive spark-burst `<canvas>` ring buffer (hover sparks and 28-spark click bursts).
+  - Clicking an edition or pressing `Enter` launches directly with a spatial-continuity cookie handoff screen and 12-cell furnace progress bar before navigating straight to `/java` or `/bedrock/play`.
+  - Honors both the `Motion` toggle and `prefers-reduced-motion: reduce`, with full `onUnmounted` cleanup for timers, `requestAnimationFrame`, `ResizeObserver`, and window listeners.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `16m 59s`): `CookieLauncher.exe` — **`57,224,192` bytes (`54.57 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.4`.
+  - **SHA-256:** `4d25e046b8c32f3f710da755a8ba13103110a01c75320418d1bb56ea789d7214`.
+  - Frontend build & checks: Prettier clean, ESLint clean on `EditionSelector.vue`, `pnpm -w i18n:coverage` (`exit 0`), and `pnpm turbo run build --filter=@modrinth/app-frontend` (`exit 0`, `vue-tsc --noEmit && vite build`).
+  - Version bumped to `1.4.4` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`) and refreshed `apps/app/assets/edition-selector-preview.png`.
 
 ## What's New in v1.4.3
 
