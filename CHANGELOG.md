@@ -1,6 +1,19 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.4`, updated `2026-12-29`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.4-hotfix.1`, updated `2026-12-29`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.4-hotfix.1
+
+- **Redesigned Bedrock Edition — Starlit Hearth Panorama (`/bedrock/*`):**
+  - Replaced the flat Bedrock Play SVG hero with a bespoke high-detail `1920×1080` Minecraft golden-twilight voxel panorama (`apps/app-frontend/src/assets/bedrock/bedrock-panorama.jpg`) featuring 4-layer Hooke's Law spring pointer parallax, drifting pixel clouds, subtle foreground obsidian voxel ledges with pulsing warm lantern glow pools, and a 60fps `<canvas>` golden firefly & interactive spark-burst layer (auto-paused on `prefers-reduced-motion: reduce`, `document.hidden`, and `html.game-running-hibernated`).
+  - Replaced the 204px Bedrock sidebar and opaque header in `BedrockLayout.vue` with a compact floating left Pill Rail (`Play`, `Installations`, `Versions`, `Settings`, `Switch Edition` with right-side tooltips and active task badge), frosted glass sub-headers, and responsive top-dock fallback on narrow viewports; removed the redundant `Motion` button.
+  - Updated `BedrockPlayView.vue` with a centered clean `MINECRAFT / BEDROCK EDITION` crest lockup (no center cookie emblem), an elevated Double-Bezel espresso-glass Launch Bridge with antique-brass corner rivets & furnace ignition strip, an unclipped frosted installation popover, and the authentic Java Edition `@modrinth/ui` `<Button type="colored" color="brand" size="xl">` Play button.
+  - Harmonized `bedrock-theme.css`, `BedrockInstallationsView.vue`, and `BedrockVersionsView.vue` with translucent frosted glass surfaces and anchored dark Cookie Amber brand tokens.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `16m 16s`): `CookieLauncher.exe` — **`57,547,776` bytes (`54.88 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.4-hotfix.1`.
+  - **SHA-256:** `cd883206fc324ffcb6fdeda6d9c5af570a26bac00aad03bc46ba06c708502b5d`.
+  - Frontend checks & build: ESLint clean (`0` errors / `0` warnings) across all 4 modified Bedrock Vue views, Prettier clean on `bedrock-theme.css` / `BedrockLayout.vue` / `BedrockPlayView.vue`, `pnpm -w i18n:coverage` (`exit 0`), and `pnpm turbo run build --filter=@modrinth/app-frontend` (`exit 0`, `vue-tsc --noEmit && vite build`).
+  - Version bumped to `1.4.4-hotfix.1` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`) and refreshed `apps/app/assets/bedrock-preview.png`.
 
 ## What's New in v1.4.4
 

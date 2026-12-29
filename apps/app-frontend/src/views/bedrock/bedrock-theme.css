@@ -1,13 +1,15 @@
 .bedrock-theme {
 	--bedrock-bg: #120f0d;
 	--bedrock-sidebar: #1b1714;
-	--bedrock-header: #1b1714;
-	--bedrock-dock: #1b1714;
-	--bedrock-surface: #1b1714;
-	--bedrock-surface-soft: #211c18;
-	--bedrock-surface-elevated: #27211c;
+	--bedrock-header: rgba(24, 19, 15, 0.78);
+	--bedrock-dock: rgba(22, 17, 13, 0.86);
+	--bedrock-surface: rgba(25, 20, 16, 0.86);
+	--bedrock-surface-soft: rgba(33, 28, 24, 0.84);
+	--bedrock-surface-elevated: rgba(39, 33, 28, 0.9);
 	--bedrock-border: #332b24;
 	--bedrock-border-strong: #453a30;
+	--bedrock-glass-border: rgba(245, 198, 114, 0.24);
+	--bedrock-glass-border-strong: rgba(253, 230, 138, 0.44);
 	--bedrock-text-primary: #faf5ef;
 	--bedrock-text-default: #e6ddd2;
 	--bedrock-text-secondary: #b0a395;
@@ -17,6 +19,11 @@
 	--bedrock-brand-soft: rgba(245, 158, 11, 0.16);
 	--bedrock-brand-border: rgba(245, 158, 11, 0.34);
 	--bedrock-brand-contrast: #120f0d;
+	--color-brand: #f59e0b;
+	--color-brand-stroke: #b45309;
+	--color-accent-contrast: #120f0d;
+	--color-brand-shadow: rgba(245, 158, 11, 0.55);
+	--hover-brightness: 1.15;
 	--bedrock-slate-soft: rgba(148, 163, 184, 0.14);
 	--bedrock-slate-border: rgba(148, 163, 184, 0.28);
 	--bedrock-slate-text: #cbd5e1;
@@ -52,6 +59,8 @@
 	background-color: var(--bedrock-surface);
 	border: 1px solid var(--bedrock-border);
 	border-radius: 14px;
+	box-shadow: inset 0 1px 0 rgba(253, 230, 138, 0.08);
+	backdrop-filter: blur(12px);
 }
 
 .bedrock-theme .bedrock-btn {
@@ -370,6 +379,73 @@
 		opacity: 1;
 		transform: translateY(0);
 	}
+}
+
+@keyframes bedrock-hearth-breathe {
+	0% {
+		opacity: 0.72;
+	}
+	100% {
+		opacity: 1;
+	}
+}
+
+@keyframes bedrock-bridge-rise {
+	0% {
+		opacity: 0;
+		transform: translate3d(0, 24px, 0) scale(0.98);
+	}
+	100% {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+@keyframes bedrock-line-draw {
+	0% {
+		opacity: 0;
+		transform: scaleX(0);
+	}
+	100% {
+		opacity: 1;
+		transform: scaleX(1);
+	}
+}
+
+@keyframes bedrock-diamond-pop {
+	0% {
+		opacity: 0;
+		transform: scale(0) rotate(0deg);
+	}
+	100% {
+		opacity: 1;
+		transform: scale(1) rotate(45deg);
+	}
+}
+
+@keyframes bedrock-cloud-drift {
+	0% {
+		transform: translate3d(-4%, 0, 0);
+	}
+	100% {
+		transform: translate3d(4%, 0, 0);
+	}
+}
+
+@keyframes bedrock-lantern-pulse {
+	0% {
+		opacity: 0.62;
+	}
+	100% {
+		opacity: 1;
+	}
+}
+
+html.game-running-hibernated .bedrock-theme *,
+html.game-running-hibernated .bedrock-theme *::before,
+html.game-running-hibernated .bedrock-theme *::after {
+	animation-play-state: paused !important;
+	transition-duration: 0.01ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

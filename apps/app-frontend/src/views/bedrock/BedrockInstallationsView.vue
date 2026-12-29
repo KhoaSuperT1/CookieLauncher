@@ -1263,6 +1263,7 @@ onUnmounted(() => {
 	padding: 0.75rem 1.5rem;
 	gap: 1rem;
 	background-color: var(--bedrock-header);
+	backdrop-filter: blur(12px);
 	border-bottom: 1px solid var(--bedrock-border);
 	flex-shrink: 0;
 }

@@ -803,7 +803,8 @@ onUnmounted(() => {
 	border-bottom: 1px solid var(--bedrock-border);
 	background:
 		radial-gradient(520px 170px at 86% 18%, rgba(245, 158, 11, 0.14), transparent 72%),
-		linear-gradient(180deg, #1b1714 0%, #161310 100%);
+		linear-gradient(180deg, rgba(24, 19, 15, 0.82) 0%, rgba(20, 16, 13, 0.76) 100%);
+	backdrop-filter: blur(12px);
 	flex-shrink: 0;
 }
 
