@@ -171,10 +171,20 @@ async fn minecraft_tokens(
             .fetch_all(pool)
             .await?;
 
-    Ok(rows
-        .into_iter()
-        .flat_map(|row| [row.access_token, row.refresh_token])
-        .collect())
+    let mut tokens = Vec::new();
+    for row in rows {
+        for value in [row.access_token, row.refresh_token] {
+            if !value.is_empty() && value != "0" {
+                let plain = crate::state::decrypt_stored_secret(&value);
+                tokens.push(value.clone());
+                if !plain.is_empty() && plain != "0" && plain != value {
+                    tokens.push(plain);
+                }
+            }
+        }
+    }
+
+    Ok(tokens)
 }
 
 fn replace_nonempty(text: &mut String, value: &str, replacement: &str) {

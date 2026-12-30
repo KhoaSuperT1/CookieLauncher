@@ -1,5 +1,6 @@
 use crate::api::Result;
 use anyhow::Context;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 use tauri::plugin::TauriPlugin;
@@ -136,14 +137,44 @@ fn extract_oauth_code_from_url(url: &url::Url) -> Option<String> {
         .map(|(_, code)| code.into_owned())
 }
 
+static SIGNIN_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+struct SigninInProgressGuard;
+
+impl Drop for SigninInProgressGuard {
+    fn drop(&mut self) {
+        SIGNIN_IN_PROGRESS.store(false, Ordering::Release);
+    }
+}
+
 async fn sign_in<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> theseus::Result<SignInOutcome> {
+    if SIGNIN_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        if let Some(window) = app.get_webview_window("signin") {
+            let _ = window.set_focus();
+        }
+        return Ok(SignInOutcome::Cancelled);
+    }
+    let _in_progress = SigninInProgressGuard;
+
     let flow = minecraft_auth::begin_login().await?;
 
     if let Some(window) = app.get_webview_window("signin") {
         window.close()?;
     }
+
+    let signin_data_dir = app
+        .path()
+        .app_local_data_dir()
+        .context("error resolving app local data dir")?
+        .join("signin-webview");
+    tokio::fs::create_dir_all(&signin_data_dir)
+        .await
+        .context("error creating signin webview directory")?;
 
     let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
     let tx = Arc::new(Mutex::new(Some(tx)));
@@ -159,6 +190,8 @@ async fn sign_in<R: Runtime>(
         ),
     )
     .title("Sign in to CookieLauncher")
+    .incognito(true)
+    .data_directory(signin_data_dir)
     .always_on_top(true)
     .min_inner_size(500.0, 500.0)
     .inner_size(1000.0, 700.0)

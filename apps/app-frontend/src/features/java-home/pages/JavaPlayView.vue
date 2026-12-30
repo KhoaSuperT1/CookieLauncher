@@ -34,6 +34,7 @@ import {
 } from '@/features/instances/queries'
 import { useHiddenInstances } from '@/features/library/hidden-instances/use-hidden-instances'
 import { injectMinecraftAccounts } from '@/features/minecraft-accounts/context'
+import PartnerDiscordBanner from '@/features/partner-banners/PartnerDiscordBanner.vue'
 import { injectSettingsActions } from '@/features/settings/settings-actions'
 import { getInstanceIconUrl, kill, run } from '@/helpers/instance'
 import { get_available_skins, type Skin } from '@/helpers/skins'
@@ -49,6 +50,7 @@ import {
 	setDefaultUser,
 } from '@/platform/app-lib/auth/commands'
 import { renderSkinHead } from '@/platform/app-lib/skins/commands'
+import HomeEditionTitle from '@/shared/components/HomeEditionTitle.vue'
 
 const SELECTED_INSTANCE_KEY = 'cookielauncher.java.selectedInstanceId'
 const OFFLINE_USERNAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/
@@ -239,8 +241,7 @@ function getAccountAvatarUrl(account: MinecraftCredential | null): string {
 	) {
 		return equippedHeadUrl.value
 	}
-	if (account.is_offline) return STEVE_HEAD
-	return `https://mc-heads.net/avatar/${account.profile.id}/128`
+	return STEVE_HEAD
 }
 
 let headRequest = 0
@@ -969,14 +970,10 @@ onUnmounted(() => {
 			</div>
 		</div>
 
+		<PartnerDiscordBanner edition="java" />
+
 		<section ref="heroRef" class="hero-lockup">
-			<h1 class="hero-wordmark">MINECRAFT</h1>
-			<div class="hero-rule" aria-hidden="true">
-				<span class="rule-line"></span>
-				<span class="rule-gem"></span>
-				<span class="rule-line right"></span>
-			</div>
-			<div class="hero-edition">JAVA EDITION</div>
+			<HomeEditionTitle edition="java" />
 			<div class="hero-meta-pill">
 				<span class="hero-meta-dot" :class="{ 'is-empty': !activeInstance }"></span>
 				<span>{{ heroMetaLabel }}</span>
@@ -1563,7 +1560,7 @@ onUnmounted(() => {
 
 .hero-lockup {
 	position: absolute;
-	top: clamp(72px, 12vh, 118px);
+	top: clamp(48px, 7.6vh, 72px);
 	left: 50%;
 	transform: translate3d(-50%, 0, 0);
 	z-index: 12;
@@ -1575,57 +1572,8 @@ onUnmounted(() => {
 	will-change: transform;
 }
 
-.hero-wordmark {
-	margin: 0;
-	font-size: clamp(42px, 5vw, 60px);
-	font-weight: 900;
-	letter-spacing: 0.16em;
-	text-indent: 0.16em;
-	line-height: 1;
-	color: #fffaf2;
-	text-shadow:
-		0 10px 30px rgba(0, 0, 0, 0.72),
-		0 2px 0 rgba(70, 44, 14, 0.55);
-}
-
-.hero-rule {
-	display: flex;
-	align-items: center;
-	gap: 14px;
-	width: 248px;
-	margin-top: 10px;
-}
-
-.rule-line {
-	flex: 1;
-	height: 1px;
-	background: linear-gradient(90deg, transparent 0%, rgba(245, 182, 76, 0.8) 100%);
-}
-
-.rule-line.right {
-	background: linear-gradient(90deg, rgba(245, 182, 76, 0.8) 0%, transparent 100%);
-}
-
-.rule-gem {
-	width: 8px;
-	height: 8px;
-	background: linear-gradient(135deg, #fde68a 0%, #f59e0b 55%, #b45309 100%);
-	transform: rotate(45deg);
-	box-shadow: 0 0 12px rgba(245, 158, 11, 0.78);
-}
-
-.hero-edition {
-	margin-top: 8px;
-	font-size: 14px;
-	font-weight: 800;
-	letter-spacing: 0.34em;
-	text-indent: 0.34em;
-	color: #fbbf24;
-	text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
-}
-
 .hero-meta-pill {
-	margin-top: 14px;
+	margin-top: 12px;
 	padding: 6px 15px;
 	border-radius: 999px;
 	background: rgba(18, 13, 10, 0.72);
@@ -2014,7 +1962,7 @@ onUnmounted(() => {
 		gap: 4px;
 	}
 	.hero-lockup {
-		top: 48px;
+		top: 34px;
 	}
 }
 </style>

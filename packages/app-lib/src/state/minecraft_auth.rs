@@ -2,7 +2,7 @@ use crate::ErrorKind;
 use crate::state::offline_auth::{
     offline_player_uuid, validate_offline_username,
 };
-use crate::util::fetch::INSECURE_REQWEST_CLIENT;
+use crate::util::fetch::REQWEST_CLIENT;
 use anyhow::Context;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -40,6 +40,157 @@ use tokio::task;
 use url::Url;
 use uuid::Uuid;
 
+#[cfg(windows)]
+const DPAPI_PREFIX: &str = "dpapi:v1:";
+
+#[cfg(windows)]
+pub(crate) fn encrypt_stored_secret(secret: &str) -> crate::Result<String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    };
+
+    if secret.is_empty() || secret == "0" {
+        return Ok(secret.to_string());
+    }
+
+    let bytes = secret.as_bytes();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(bytes.len())
+            .context("stored secret exceeds DPAPI size limit")?,
+        pbData: bytes.as_ptr().cast_mut(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+
+    let encrypted = unsafe {
+        let result = CryptProtectData(
+            &in_blob,
+            windows_core::PCWSTR::null(),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        );
+        let copied = if result.is_ok() && !out_blob.pbData.is_null() && out_blob.cbData > 0 {
+            Some(
+                std::slice::from_raw_parts(
+                    out_blob.pbData,
+                    out_blob.cbData as usize,
+                )
+                .to_vec(),
+            )
+        } else {
+            None
+        };
+        if !out_blob.pbData.is_null() {
+            let _ = LocalFree(Some(HLOCAL(out_blob.pbData.cast())));
+        }
+        match result {
+            Ok(()) => copied.context("DPAPI returned an empty output buffer")?,
+            Err(err) => {
+                return Err(anyhow::anyhow!(
+                    "Failed to protect stored secret with DPAPI: {err}"
+                )
+                .into());
+            }
+        }
+    };
+
+    Ok(format!("{DPAPI_PREFIX}{}", BASE64_STANDARD.encode(encrypted)))
+}
+
+#[cfg(windows)]
+pub(crate) fn decrypt_stored_secret(stored: &str) -> String {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+    };
+
+    if stored.is_empty() || stored == "0" {
+        return stored.to_string();
+    }
+
+    let Some(encoded) = stored.strip_prefix(DPAPI_PREFIX) else {
+        return stored.to_string();
+    };
+    let Ok(encrypted) = BASE64_STANDARD.decode(encoded) else {
+        tracing::warn!("Failed to base64-decode DPAPI-protected stored secret");
+        return String::new();
+    };
+    if encrypted.is_empty() {
+        tracing::warn!("Stored DPAPI secret payload is empty");
+        return String::new();
+    }
+    let Ok(cb_data) = u32::try_from(encrypted.len()) else {
+        tracing::warn!("Stored DPAPI secret payload exceeds size limit");
+        return String::new();
+    };
+
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: cb_data,
+        pbData: encrypted.as_ptr().cast_mut(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+
+    let decrypted = unsafe {
+        let result = CryptUnprotectData(
+            &in_blob,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        );
+        let copied = if result.is_ok() && !out_blob.pbData.is_null() && out_blob.cbData > 0 {
+            Some(
+                std::slice::from_raw_parts(
+                    out_blob.pbData,
+                    out_blob.cbData as usize,
+                )
+                .to_vec(),
+            )
+        } else {
+            if let Err(ref err) = result {
+                tracing::warn!("Failed to decrypt DPAPI-protected stored secret: {err}");
+            }
+            None
+        };
+        if !out_blob.pbData.is_null() {
+            let _ = LocalFree(Some(HLOCAL(out_blob.pbData.cast())));
+        }
+        copied
+    };
+
+    let Some(bytes) = decrypted else {
+        return String::new();
+    };
+    String::from_utf8(bytes).unwrap_or_else(|_| {
+        tracing::warn!("DPAPI-protected stored secret could not be decoded as UTF-8");
+        String::new()
+    })
+}
+
+#[cfg(not(windows))]
+pub(crate) fn encrypt_stored_secret(secret: &str) -> crate::Result<String> {
+    Ok(secret.to_string())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn decrypt_stored_secret(stored: &str) -> String {
+    stored.to_string()
+}
+
+#[derive(Clone)]
+pub struct RedactedBody(pub String);
+
+impl std::fmt::Debug for RedactedBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum MinecraftAuthStep {
     GetDeviceToken,
@@ -66,11 +217,11 @@ pub enum MinecraftAuthenticationError {
         source: serde_json::Error,
     },
     #[error(
-        "Failed to deserialize response to JSON during step {step:?}: {source}. Status Code: {status_code} Body: {raw}"
+        "Failed to deserialize response to JSON during step {step:?}: {source}. Status Code: {status_code}"
     )]
     DeserializeResponse {
         step: MinecraftAuthStep,
-        raw: String,
+        raw: RedactedBody,
         #[source]
         source: serde_json::Error,
         status_code: StatusCode,
@@ -215,7 +366,7 @@ impl MinecraftAuthenticationError {
                 }
             }
             Self::DeserializeResponse { step, raw, .. } => {
-                match serde_json::from_str::<XboxErrorResponse>(raw)
+                match serde_json::from_str::<XboxErrorResponse>(&raw.0)
                     .map(|response| response.xerr)
                 {
                     Ok(2148916222) => MinecraftAuthErrorCode::AgeVerification,
@@ -249,7 +400,7 @@ impl MinecraftAuthenticationError {
                 raw,
                 status_code: StatusCode::BAD_REQUEST,
                 ..
-            } if serde_json::from_str::<OAuthErrorResponse>(raw)
+            } if serde_json::from_str::<OAuthErrorResponse>(&raw.0)
                 .is_ok_and(|response| response.error == "invalid_grant")
         )
     }
@@ -305,7 +456,7 @@ pub async fn login_begin(
     }
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 pub async fn login_finish(
     code: &str,
     flow: MinecraftLoginFlow,
@@ -365,7 +516,7 @@ pub async fn login_finish(
     Ok(credentials)
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize)]
 pub struct Credentials {
     /// The offline profile of the user these credentials are for.
     ///
@@ -380,6 +531,19 @@ pub struct Credentials {
     pub active: bool,
     #[serde(default)]
     pub is_offline: bool,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("offline_profile", &self.offline_profile)
+            .field("access_token", &"[REDACTED]")
+            .field("refresh_token", &"[REDACTED]")
+            .field("expires", &self.expires)
+            .field("active", &self.active)
+            .field("is_offline", &self.is_offline)
+            .finish()
+    }
 }
 
 /// An entry in the player profile cache, keyed by player UUID.
@@ -796,8 +960,12 @@ impl Credentials {
                 let uuid_str: String = x.try_get("uuid")?;
                 let active: i64 = x.try_get("active")?;
                 let username: String = x.try_get("username")?;
-                let access_token: String = x.try_get("access_token")?;
-                let refresh_token: String = x.try_get("refresh_token")?;
+                let access_token = decrypt_stored_secret(
+                    &x.try_get::<String, _>("access_token")?,
+                );
+                let refresh_token = decrypt_stored_secret(
+                    &x.try_get::<String, _>("refresh_token")?,
+                );
                 let expires: i64 = x.try_get("expires")?;
                 let is_offline: i64 = x.try_get("is_offline")?;
                 Some(Self {
@@ -838,8 +1006,12 @@ impl Credentials {
             let uuid_str: String = x.try_get("uuid")?;
             let active: i64 = x.try_get("active")?;
             let username: String = x.try_get("username")?;
-            let access_token: String = x.try_get("access_token")?;
-            let refresh_token: String = x.try_get("refresh_token")?;
+            let access_token = decrypt_stored_secret(
+                &x.try_get::<String, _>("access_token")?,
+            );
+            let refresh_token = decrypt_stored_secret(
+                &x.try_get::<String, _>("refresh_token")?,
+            );
             let expires: i64 = x.try_get("expires")?;
             let is_offline: i64 = x.try_get("is_offline")?;
             let uuid = Uuid::parse_str(&uuid_str).unwrap_or_default();
@@ -876,6 +1048,8 @@ impl Credentials {
         let uuid = profile.id.as_hyphenated().to_string();
         let active = i64::from(self.active);
         let is_offline = i64::from(self.is_offline);
+        let access_token = encrypt_stored_secret(&self.access_token)?;
+        let refresh_token = encrypt_stored_secret(&self.refresh_token)?;
 
         if self.active {
             sqlx::query(
@@ -904,8 +1078,8 @@ impl Credentials {
         .bind(&uuid)
         .bind(active)
         .bind(&profile.name)
-        .bind(&self.access_token)
-        .bind(&self.refresh_token)
+        .bind(&access_token)
+        .bind(&refresh_token)
         .bind(expires)
         .bind(is_offline)
         .execute(exec)
@@ -965,10 +1139,8 @@ impl Serialize for Credentials {
             }
         };
 
-        let mut ser = serializer.serialize_struct("Credentials", 6)?;
+        let mut ser = serializer.serialize_struct("Credentials", 4)?;
         ser.serialize_field("profile", &*profile)?;
-        ser.serialize_field("access_token", &self.access_token)?;
-        ser.serialize_field("refresh_token", &self.refresh_token)?;
         ser.serialize_field("expires", &self.expires)?;
         ser.serialize_field("active", &self.active)?;
         ser.serialize_field("is_offline", &self.is_offline)?;
@@ -1028,31 +1200,37 @@ impl DeviceTokenPair {
             .fetch_optional(exec)
             .await?;
 
-        if let Some(x) = res
-            && let Ok(uuid) = Uuid::parse_str(&x.uuid)
-            && let Ok(private_key) = SigningKey::from_pkcs8_pem(&x.private_key)
-        {
-            return Ok(Some(Self {
-                token: DeviceToken {
-                    issue_instant: Utc
-                        .timestamp_opt(x.issue_instant, 0)
-                        .single()
-                        .unwrap_or_else(Utc::now),
-                    not_after: Utc
-                        .timestamp_opt(x.not_after, 0)
-                        .single()
-                        .unwrap_or_else(Utc::now),
-                    token: x.token,
-                    display_claims: serde_json::from_value(x.display_claims)
+        if let Some(x) = res {
+            let private_key_pem = decrypt_stored_secret(&x.private_key);
+            let token = decrypt_stored_secret(&x.token);
+            if let Ok(uuid) = Uuid::parse_str(&x.uuid)
+                && let Ok(private_key) =
+                    SigningKey::from_pkcs8_pem(&private_key_pem)
+            {
+                return Ok(Some(Self {
+                    token: DeviceToken {
+                        issue_instant: Utc
+                            .timestamp_opt(x.issue_instant, 0)
+                            .single()
+                            .unwrap_or_else(Utc::now),
+                        not_after: Utc
+                            .timestamp_opt(x.not_after, 0)
+                            .single()
+                            .unwrap_or_else(Utc::now),
+                        token,
+                        display_claims: serde_json::from_value(
+                            x.display_claims,
+                        )
                         .unwrap_or_default(),
-                },
-                key: DeviceTokenKey {
-                    id: uuid,
-                    key: private_key,
-                    x: x.x,
-                    y: x.y,
-                },
-            }));
+                    },
+                    key: DeviceTokenKey {
+                        id: uuid,
+                        key: private_key,
+                        x: x.x,
+                        y: x.y,
+                    },
+                }));
+            }
         }
 
         Ok(None)
@@ -1065,12 +1243,14 @@ impl DeviceTokenPair {
         let uuid = self.key.id.as_hyphenated().to_string();
         let issue_instant = self.token.issue_instant.timestamp();
         let not_after = self.token.not_after.timestamp();
-        let key = self
-            .key
-            .key
-            .to_pkcs8_pem(LineEnding::default())
-            .map_err(MinecraftAuthenticationError::PEMSerialize)?
-            .to_string();
+        let key = encrypt_stored_secret(
+            &self
+                .key
+                .key
+                .to_pkcs8_pem(LineEnding::default())
+                .map_err(MinecraftAuthenticationError::PEMSerialize)?,
+        )?;
+        let token = encrypt_stored_secret(&self.token.token)?;
         let display_claims = serde_json::to_string(&self.token.display_claims)?;
 
         sqlx::query!(
@@ -1093,7 +1273,7 @@ impl DeviceTokenPair {
             self.key.y,
             issue_instant,
             not_after,
-            self.token.token,
+            token,
             display_claims,
         )
             .execute(exec)
@@ -1124,7 +1304,7 @@ pub struct DeviceToken {
     pub display_claims: HashMap<String, serde_json::Value>,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 pub async fn device_token(
     key: &DeviceTokenKey,
     current_date: DateTime<Utc>,
@@ -1170,7 +1350,7 @@ struct RedirectUri {
     pub msa_oauth_redirect: String,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn sisu_authenticate(
     token: &str,
     challenge: &str,
@@ -1232,7 +1412,7 @@ struct OAuthToken {
     // pub foci: String,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn oauth_token(
     code: &str,
     verifier: &str,
@@ -1246,7 +1426,7 @@ async fn oauth_token(
     query.insert("scope", REQUESTED_SCOPE);
 
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        REQWEST_CLIENT
             .post("https://login.live.com/oauth20_token.srf")
             .header("Accept", "application/json")
             .form(&query)
@@ -1270,7 +1450,7 @@ async fn oauth_token(
     let body = serde_json::from_str(&text).map_err(|source| {
         MinecraftAuthenticationError::DeserializeResponse {
             source,
-            raw: text,
+            raw: RedactedBody(text),
             step: MinecraftAuthStep::GetOAuthToken,
             status_code: status,
         }
@@ -1282,7 +1462,7 @@ async fn oauth_token(
     })
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn oauth_refresh(
     refresh_token: &str,
 ) -> Result<RequestWithDate<OAuthToken>, MinecraftAuthenticationError> {
@@ -1294,7 +1474,7 @@ async fn oauth_refresh(
     query.insert("scope", REQUESTED_SCOPE);
 
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        REQWEST_CLIENT
             .post("https://login.live.com/oauth20_token.srf")
             .header("Accept", "application/json")
             .form(&query)
@@ -1318,7 +1498,7 @@ async fn oauth_refresh(
     let body = serde_json::from_str(&text).map_err(|source| {
         MinecraftAuthenticationError::DeserializeResponse {
             source,
-            raw: text,
+            raw: RedactedBody(text),
             step: MinecraftAuthStep::RefreshOAuthToken,
             status_code: status,
         }
@@ -1341,7 +1521,7 @@ struct SisuAuthorize {
     // pub web_page: String,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn sisu_authorize(
     session_id: Option<&str>,
     access_token: &str,
@@ -1383,7 +1563,7 @@ async fn sisu_authorize(
     })
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn xsts_authorize(
     authorize: SisuAuthorize,
     device_token: &str,
@@ -1424,7 +1604,7 @@ struct MinecraftToken {
     // pub expires_in: u64,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn minecraft_token(
     token: DeviceToken,
 ) -> Result<MinecraftToken, MinecraftAuthenticationError> {
@@ -1439,7 +1619,7 @@ async fn minecraft_token(
     let token = token.token;
 
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        REQWEST_CLIENT
             .post("https://api.minecraftservices.com/launcher/login")
             .header("Accept", "application/json")
             .header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
@@ -1466,7 +1646,7 @@ async fn minecraft_token(
     serde_json::from_str(&text).map_err(|source| {
         MinecraftAuthenticationError::DeserializeResponse {
             source,
-            raw: text,
+            raw: RedactedBody(text),
             step: MinecraftAuthStep::MinecraftToken,
             status_code: status,
         }
@@ -1660,12 +1840,12 @@ impl Deref for MaybeOnlineMinecraftProfile<'_> {
     }
 }
 
-#[tracing::instrument(skip(token))]
+#[tracing::instrument(skip_all)]
 async fn minecraft_profile(
     token: &str,
 ) -> Result<MinecraftProfile, MinecraftAuthenticationError> {
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        REQWEST_CLIENT
             .get("https://api.minecraftservices.com/minecraft/profile")
             .header("Accept", "application/json")
             .header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
@@ -1693,7 +1873,7 @@ async fn minecraft_profile(
         serde_json::from_str::<MinecraftProfile>(&text).map_err(|source| {
             MinecraftAuthenticationError::DeserializeResponse {
                 source,
-                raw: text,
+                raw: RedactedBody(text),
                 step: MinecraftAuthStep::MinecraftProfile,
                 status_code: status,
             }
@@ -1712,12 +1892,12 @@ async fn minecraft_profile(
 #[serde(rename_all = "camelCase")]
 struct MinecraftEntitlements {}
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn minecraft_entitlements(
     token: &str,
 ) -> Result<MinecraftEntitlements, MinecraftAuthenticationError> {
     let res = auth_retry(|| {
-		INSECURE_REQWEST_CLIENT
+		REQWEST_CLIENT
 			.get(format!("https://api.minecraftservices.com/entitlements/license?requestId={}", Uuid::new_v4()))
 			.header("Accept", "application/json")
 			.header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
@@ -1737,7 +1917,7 @@ async fn minecraft_entitlements(
     serde_json::from_str(&text).map_err(|source| {
         MinecraftAuthenticationError::DeserializeResponse {
             source,
-            raw: text,
+            raw: RedactedBody(text),
             step: MinecraftAuthStep::MinecraftEntitlements,
             status_code: status,
         }
@@ -1819,7 +1999,7 @@ struct SignedRequestResponse<T> {
     pub body: T,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn send_signed_request<T: DeserializeOwned>(
     authorization: Option<&str>,
     url: &str,
@@ -1861,7 +2041,7 @@ async fn send_signed_request<T: DeserializeOwned>(
     let signature = BASE64_STANDARD.encode(&sig_buffer);
 
     let res = auth_retry(|| {
-        let mut request = INSECURE_REQWEST_CLIENT
+        let mut request = REQWEST_CLIENT
             .post(url)
             .header("Content-Type", "application/json; charset=utf-8")
             .header("Accept", "application/json")
@@ -1892,7 +2072,7 @@ async fn send_signed_request<T: DeserializeOwned>(
     let body = serde_json::from_str(&body).map_err(|source| {
         MinecraftAuthenticationError::DeserializeResponse {
             source,
-            raw: body,
+            raw: RedactedBody(body),
             step,
             status_code: status,
         }
@@ -1904,7 +2084,7 @@ async fn send_signed_request<T: DeserializeOwned>(
     })
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 fn get_date_header(headers: &HeaderMap) -> DateTime<Utc> {
     headers
         .get(reqwest::header::DATE)
@@ -1982,7 +2162,8 @@ mod tests {
 
         let json = serde_json::to_value(&default_cred)?;
         assert_eq!(json["is_offline"], serde_json::json!(true));
-        assert_eq!(json["access_token"], serde_json::json!("0"));
+        assert!(json.get("access_token").is_none());
+        assert!(json.get("refresh_token").is_none());
         assert_eq!(
             json["profile"]["id"],
             serde_json::json!("5627dd98-e6be-3c21-b8a8-e92344183641")
@@ -2224,5 +2405,112 @@ mod tests {
 
         PROFILE_CACHE.lock().await.remove(&msa_uuid);
         Ok(())
+    }
+
+    #[test]
+    fn stored_secret_dpapi_roundtrip_and_passthrough() -> crate::Result<()> {
+        assert_eq!(encrypt_stored_secret("")?, "");
+        assert_eq!(decrypt_stored_secret(""), "");
+        assert_eq!(encrypt_stored_secret("0")?, "0");
+        assert_eq!(decrypt_stored_secret("0"), "0");
+        assert_eq!(
+            decrypt_stored_secret("legacy_plain_token"),
+            "legacy_plain_token"
+        );
+
+        let secret = "eyJhbGciOiJIUzI1NiJ9.super_secret_payload";
+        let encrypted = encrypt_stored_secret(secret)?;
+        #[cfg(windows)]
+        {
+            assert!(encrypted.starts_with(DPAPI_PREFIX));
+            assert_ne!(encrypted, secret);
+        }
+        assert_eq!(decrypt_stored_secret(&encrypted), secret);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn credentials_encrypt_at_rest_and_omit_tokens_on_serialize()
+    -> crate::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("app.db");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await?;
+
+        sqlx::migrate!().run(&pool).await?;
+
+        let msa_uuid = Uuid::from_u128(0xaaaaaaaa_bbbb_cccc_dddd_eeeeeeeeeeee);
+        let msa_profile = MinecraftProfile {
+            id: msa_uuid,
+            name: "EncryptedUser".to_string(),
+            fetch_time: Some(Instant::now()),
+            ..MinecraftProfile::default()
+        };
+        PROFILE_CACHE.lock().await.insert(
+            msa_uuid,
+            ProfileCacheEntry::Hit(Arc::new(msa_profile.clone())),
+        );
+
+        let msa = Credentials {
+            offline_profile: msa_profile,
+            access_token: "live_access_secret".to_string(),
+            refresh_token: "live_refresh_secret".to_string(),
+            expires: Utc::now() + Duration::hours(24),
+            active: true,
+            is_offline: false,
+        };
+        msa.upsert(&pool).await?;
+
+        let row = sqlx::query(
+            "SELECT access_token, refresh_token FROM minecraft_users WHERE uuid = $1",
+        )
+        .bind(msa_uuid.as_hyphenated().to_string())
+        .fetch_one(&pool)
+        .await?;
+        let stored_access: String = row.try_get("access_token")?;
+        let stored_refresh: String = row.try_get("refresh_token")?;
+        #[cfg(windows)]
+        {
+            assert!(stored_access.starts_with(DPAPI_PREFIX));
+            assert!(stored_refresh.starts_with(DPAPI_PREFIX));
+            assert!(!stored_access.contains("live_access_secret"));
+            assert!(!stored_refresh.contains("live_refresh_secret"));
+        }
+
+        let active = Credentials::get_active(&pool).await?.unwrap();
+        assert_eq!(active.access_token, "live_access_secret");
+        assert_eq!(active.refresh_token, "live_refresh_secret");
+
+        let json = serde_json::to_value(&active)?;
+        assert!(json.get("access_token").is_none());
+        assert!(json.get("refresh_token").is_none());
+
+        PROFILE_CACHE.lock().await.remove(&msa_uuid);
+        Ok(())
+    }
+
+    #[test]
+    fn redacted_body_and_deserialize_error_hide_secret() {
+        let secret = "super_secret_token";
+        let redacted = RedactedBody(secret.to_string());
+        let debug_str = format!("{redacted:?}");
+        assert_eq!(debug_str, "[REDACTED]");
+        assert!(!debug_str.contains(secret));
+
+        let err = MinecraftAuthenticationError::DeserializeResponse {
+            step: MinecraftAuthStep::GetOAuthToken,
+            raw: redacted,
+            source: serde_json::from_str::<serde_json::Value>(secret)
+                .unwrap_err(),
+            status_code: StatusCode::BAD_REQUEST,
+        };
+        assert!(!err.to_string().contains(secret));
+        assert!(!format!("{err:?}").contains(secret));
     }
 }

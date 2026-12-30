@@ -1,6 +1,26 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.5`, updated `2026-12-29`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.6`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.6
+
+- **Account Security Hardening & WebView2 Sign-in Fix:**
+  - Isolated `.data_directory(.../signin-webview)` + `.incognito(true)` + concurrency guard (`SIGNIN_IN_PROGRESS`) in `apps/app/src/api/auth.rs`, resolving WebView2 `HRESULT(0x8007139F)` when clicking Add Microsoft Account on Windows.
+  - Synced `additional_browser_args` from the `main` window to `ads-window` in `apps/app/src/api/ads.rs` to prevent the same WebView2 environment mismatch.
+  - Added Windows DPAPI (`CryptProtectData` / `CryptUnprotectData` with `dpapi:v1:` prefix, `CRYPTPROTECT_UI_FORBIDDEN`, `LocalFree` cleanup, `tracing::warn!` on decryption failure, empty/`cbData == 0` guards) encryption at rest for `access_token`, `refresh_token` (`minecraft_users`) and `private_key`, `token` (`minecraft_device_tokens`), keeping legacy plaintext backward-compatible and updating `redactions.rs` to decrypt stored tokens before scrubbing logs while skipping offline token `"0"`.
+  - Removed `access_token` and `refresh_token` from `Credentials::serialize` (Tauri IPC) and `MinecraftCredential` in `apps/app-frontend/src/platform/app-lib/auth/commands.ts`, and added custom `Debug` redaction on `Credentials`.
+  - Changed auth `#[tracing::instrument]` spans (including `finish_login` and `get_date_header`) to `skip_all`, wrapped `DeserializeResponse::raw` in `RedactedBody` (prints `[REDACTED]`, omits response body from error strings), used `tokio::fs::create_dir_all` for `signin-webview`, and switched auth HTTP calls from `INSECURE_REQWEST_CLIENT` to `REQWEST_CLIENT` (`https_only(true)`).
+  - Removed all third-party `https://mc-heads.net/avatar/...` requests from `JavaPlayView.vue` and `accounts-card.vue`, returning `STEVE_HEAD` when locally rendered `equippedHeadUrl` (`renderSkinHead`) is unavailable.
+- **3D Cookie & Tea Home Titles & Partner Discord Banner:**
+  - Added `HomeEditionTitle.vue` and panorama-synced 3D PBR renders (`minecraft-java-cookie.webp`, `minecraft-bedrock-cookie.webp`) on `/java` and `/bedrock/play`, replacing the plain wordmarks.
+  - Fixed `.partner-banner-root` positioning (`position: absolute; inset: 0; pointer-events: none;`) and added `@media (max-height: 640px)` parity on `BedrockPlayView.vue` so Bedrock's title aligns cleanly at the exact same upper position as Java (`clamp(48px, 7.6vh, 72px)`).
+  - Added `PartnerDiscordBanner.vue` (`324×182` 16:9 Double-Bezel carousel, `10s` slide interval, `268×151` under `1080px`) reading URLs strictly from gitignored `.env` / CI secrets (`VITE_DISCORD_BANNER_CAPPY_URL`, `VITE_DISCORD_BANNER_FURIOUS_URL` in `config.ts` & `turbo.jsonc`, zero invite links committed to Git), with an accessible single-line `Open Link <url>` + `Yes` confirmation card (no countdown bar, `5s` auto-hide, `inert`/`aria-hidden` when hidden, consistent English `aria-label` strings).
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `19m 35s`): `CookieLauncher.exe` — **`57,612,288` bytes (`54.94 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.6`.
+  - **SHA-256:** `dd57f4f22d7da70e1448107d092909cb5c5bfa8a39f9069aafad34f47078c9d0`.
+  - Frontend checks & build: ESLint (`0` errors / `0` warnings) & Prettier clean across all 7 modified frontend files, `pnpm -w i18n:coverage` (`exit 0`), and `pnpm turbo run build --filter=@modrinth/app-frontend` (`exit 0`, `✓ built in 23.45s`, `Tasks: 3 successful, 3 total`).
+  - Tests & audit: `theseus minecraft_auth` (`6/6`), `theseus redactions` (`10/10`), and `theseus_gui auth` (`2/2`) passing; 2-round `open-code-review-delegate` audit passed at **`99/100` (`PASS`)** with `0` unsolicited comments and `0` tracked Discord invite codes.
+  - Version bumped to `1.4.6` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.5
 

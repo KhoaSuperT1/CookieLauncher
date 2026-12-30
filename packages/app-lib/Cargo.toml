@@ -138,7 +138,7 @@ cidre = { workspace = true, features = ["blocks", "nw"] }
 rustix = { workspace = true, features = ["fs"] }
 
 [target."cfg(windows)".dependencies]
-windows = { workspace = true, features = ["Networking_Connectivity", "Win32_Storage_FileSystem"] }
+windows = { workspace = true, features = ["Networking_Connectivity", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
 windows-core = { workspace = true }
 winreg = { workspace = true }
 

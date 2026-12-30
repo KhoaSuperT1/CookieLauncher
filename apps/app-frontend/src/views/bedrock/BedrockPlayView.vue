@@ -20,6 +20,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import bedrockPanoramaUrl from '@/assets/bedrock/bedrock-panorama.jpg'
+import PartnerDiscordBanner from '@/features/partner-banners/PartnerDiscordBanner.vue'
 import {
 	type BedrockChannel,
 	type BedrockErrorPayload,
@@ -31,6 +32,7 @@ import {
 	formatBedrockVersionDisplayName,
 	isBedrockErrorPayload,
 } from '@/platform/bedrock/types'
+import HomeEditionTitle from '@/shared/components/HomeEditionTitle.vue'
 import { useBedrockStore } from '@/stores/bedrockStore'
 
 const SYNTHETIC_VERSION_UUIDS = new Set(['latest-release', 'latest-preview', 'latest-beta'])
@@ -815,16 +817,10 @@ onUnmounted(() => {
 		<div class="panorama-grain" aria-hidden="true"></div>
 		<canvas ref="canvasRef" class="panorama-canvas" aria-hidden="true"></canvas>
 
+		<PartnerDiscordBanner edition="bedrock" />
+
 		<div ref="heroOverlayRef" class="hero-overlay">
-			<div class="hero-title-lockup">
-				<h1 class="hero-wordmark-main">MINECRAFT</h1>
-				<div class="crest-divider" aria-hidden="true">
-					<span class="crest-line"></span>
-					<span class="crest-diamond"></span>
-					<span class="crest-line right"></span>
-				</div>
-				<span class="hero-wordmark-sub">BEDROCK EDITION</span>
-			</div>
+			<HomeEditionTitle edition="bedrock" />
 
 			<div v-if="showRefreshingCatalogPill" class="catalog-pill" role="status" aria-live="polite">
 				<RefreshCwIcon class="pill-spinner bedrock-spin" aria-hidden="true" />
@@ -1290,75 +1286,9 @@ onUnmounted(() => {
 	flex-direction: column;
 	align-items: center;
 	gap: 0.75rem;
-	padding: clamp(2rem, 6.2vh, 3.8rem) 2rem 0 92px;
+	padding: clamp(48px, 7.6vh, 72px) 2rem 0 2rem;
 	text-align: center;
 	pointer-events: none;
-}
-
-.hero-title-lockup {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 0.45rem;
-}
-
-.play-panorama.is-entering .hero-title-lockup {
-	animation: bedrock-title-drop 580ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.hero-wordmark-main {
-	margin: 0;
-	font-size: clamp(2.35rem, 4.8vw, 3.65rem);
-	font-weight: 800;
-	letter-spacing: 0.16em;
-	line-height: 1;
-	color: #faf5ef;
-	text-shadow:
-		0 10px 30px rgba(0, 0, 0, 0.8),
-		0 2px 6px rgba(0, 0, 0, 0.72);
-}
-
-.crest-divider {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	width: 220px;
-}
-
-.crest-line {
-	flex: 1;
-	height: 1px;
-	transform-origin: right center;
-	background: linear-gradient(90deg, transparent, rgba(245, 182, 74, 0.65));
-}
-
-.crest-line.right {
-	transform-origin: left center;
-	background: linear-gradient(270deg, transparent, rgba(245, 182, 74, 0.65));
-}
-
-.crest-diamond {
-	width: 7px;
-	height: 7px;
-	background-color: #f59e0b;
-	transform: rotate(45deg);
-	box-shadow: 0 0 12px rgba(245, 158, 11, 0.85);
-}
-
-.play-panorama.is-entering .crest-line {
-	animation: bedrock-line-draw 600ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
-}
-
-.play-panorama.is-entering .crest-diamond {
-	animation: bedrock-diamond-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 210ms both;
-}
-
-.hero-wordmark-sub {
-	font-size: 0.82rem;
-	font-weight: 700;
-	letter-spacing: 0.34em;
-	color: #fbbf24;
-	text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
 }
 
 .catalog-pill {
@@ -1927,6 +1857,12 @@ onUnmounted(() => {
 
 	.dock-right {
 		justify-content: center;
+	}
+}
+
+@media (max-height: 640px) {
+	.hero-overlay {
+		padding-top: 34px;
 	}
 }
 </style>

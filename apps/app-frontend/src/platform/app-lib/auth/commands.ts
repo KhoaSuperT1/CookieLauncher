@@ -5,8 +5,6 @@ export interface MinecraftCredential {
 		id: string
 		name: string
 	}
-	access_token: string
-	refresh_token: string
 	expires: string
 	active: boolean
 	is_offline?: boolean

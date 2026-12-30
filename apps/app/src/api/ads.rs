@@ -555,7 +555,15 @@ pub async fn init_ads_window<R: Runtime>(
             #[cfg(not(windows))]
             let webview_url = WebviewUrl::External(AD_LINK.parse().unwrap());
 
-            let webview = window.add_child(
+            let main_additional_args = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .and_then(|w| w.additional_browser_args.as_deref());
+
+            let mut builder =
                 tauri::webview::WebviewBuilder::new("ads-window", webview_url)
                     .initialization_script_for_all_frames(ads_consent_script)
                     // We use a standard Chrome user agent for compatibility with our ad provider,
@@ -567,7 +575,13 @@ pub async fn init_ads_window<R: Runtime>(
                     .transparent(true)
                     .on_new_window(|_, _| {
                         tauri::webview::NewWindowResponse::Deny
-                    }),
+                    });
+            if let Some(args) = main_additional_args {
+                builder = builder.additional_browser_args(args);
+            }
+
+            let webview = window.add_child(
+                builder,
                 // set both the `hide`/`show` state and `position`,
                 // to ensure that the webview is actually shown/hidden
                 if should_show_ads_webview(&state) {
