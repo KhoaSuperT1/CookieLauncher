@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Minecraft launcher for both Java & Bedrock Edition on Windows.**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.6-hotfix-1"><img src="https://img.shields.io/badge/Release-v1.4.6--hotfix--1-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.6-hotfix-1" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-Beta"><img src="https://img.shields.io/badge/Release-v1.4.7--Beta-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.7-Beta" /></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Java%20%2B%20Bedrock-Dual%20Mode-D97706?style=for-the-badge" alt="Java and Bedrock Dual Mode" />
   <img src="https://img.shields.io/badge/Privacy-No%20Ads%20%2F%20No%20Telemetry-16A34A?style=for-the-badge" alt="No Ads or Telemetry" />
@@ -16,7 +16,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.6-hotfix-1">Download v1.4.6-hotfix-1</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-Beta">Download v1.4.7-Beta</a>
   ·
   <a href="CHANGELOG.md">Changelog</a>
   ·
@@ -53,7 +53,7 @@
 
 ## Features
 
-- **Dual-Mode (Java & Bedrock):** Pick between Java Edition and Bedrock Edition from one clean home screen with custom panorama-synced 3D Cookie & Tea titles for both editions and a non-intrusive sliding partner Discord banner (env-only URLs) featuring an explicit `Open Link` / `Yes` confirmation card. Each edition keeps its own separate data so nothing overlaps or breaks existing installations.
+- **Dual-Mode (Java & Bedrock):** Pick between Java Edition and Bedrock Edition from one clean home screen with custom panorama-synced 3D Cookie & Tea titles for both editions and a non-intrusive featured showcase banner. Each edition keeps its own separate data so nothing overlaps or breaks existing installations.
 - **Hardened Microsoft & Offline Accounts with Skins:** Sign in with your Microsoft account via an isolated incognito WebView2 login window, or create offline profiles (`3–16` characters) for LAN/offline servers — secured with Windows DPAPI token encryption at rest, token-redacted IPC and logging, custom skin management, Classic/Slim arm options, 3D preview, in-game offline skin display, and no third-party avatar requests via `mc-heads.net`.
 - **Mods, Modpacks & Worlds:** Browse and install Java mods, modpacks, resource packs, and shaders directly inside the launcher, and manage local `.mrpack` files and instance shortcuts seamlessly.
 - **Bedrock Version & Data Relocation:** Manage **Release**, **Preview**, and **Beta** Bedrock versions with one-click Play, safe relocation/reset for **Data Root**, **Versions**, and **Backups** (confirmation modal, SHA-256 verification, and rollback), and a **Clear cache** button in Bedrock Settings to free disk space without touching your game or worlds. *(Requires an official Microsoft Store / Minecraft Bedrock license.)*
@@ -65,7 +65,7 @@
 
 ## Quick Start
 
-1. Download **`CookieLauncher.exe`** from the [`v1.4.6-hotfix-1` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.6-hotfix-1).
+1. Download **`CookieLauncher.exe`** from the [`v1.4.7-Beta` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-Beta).
 2. Make sure **Microsoft Edge WebView2 Runtime** is installed (already included on Windows 10/11).
 3. Run **`CookieLauncher.exe`**. On first launch, you can optionally create a **CookieLauncher** shortcut on your Desktop.
 4. Choose **Java Edition** or **Bedrock Edition** and start playing.

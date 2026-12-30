@@ -7,12 +7,18 @@ import furiousBannerUrl from '@/assets/banners/furious-banner.webp'
 import { config } from '@/config'
 import { openExternalUrl } from '@/platform/external-links'
 
+const optionalThirdBannerModules = import.meta.glob<string>(
+	'@/assets/banners/featured-banner-3.webp',
+	{ eager: true, import: 'default' },
+)
+const thirdBannerUrl = Object.values(optionalThirdBannerModules)[0] ?? ''
+
 defineProps<{
 	edition: 'java' | 'bedrock'
 }>()
 
 interface BannerSlide {
-	id: 'cappy' | 'furious'
+	id: 'cappy' | 'furious' | 'featured-3'
 	name: string
 	image: string
 	url: string
@@ -59,6 +65,16 @@ const slides = computed<BannerSlide[]>(() => {
 			image: furiousBannerUrl,
 			url: furious.href,
 			displayUrl: furious.display,
+		})
+	}
+	const third = parseHttpsUrl(config.featuredBanner3Url)
+	if (third && thirdBannerUrl) {
+		list.push({
+			id: 'featured-3',
+			name: 'Featured',
+			image: thirdBannerUrl,
+			url: third.href,
+			displayUrl: third.display,
 		})
 	}
 	return list

@@ -64,6 +64,7 @@ generated
 !apps/app-frontend/src/generated/app-events/postcard/index.js
 !apps/app-frontend/src/generated/app-events/postcard/package.json
 .env
+apps/app-frontend/src/assets/banners/featured-banner-3.webp
 
 # Nix development environment
 /.devenv/

@@ -16,6 +16,7 @@ export const config = {
 	stripePublishableKey: import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '',
 	discordBannerCappyUrl: (import.meta.env.VITE_DISCORD_BANNER_CAPPY_URL || '').trim(),
 	discordBannerFuriousUrl: (import.meta.env.VITE_DISCORD_BANNER_FURIOUS_URL || '').trim(),
+	featuredBanner3Url: (import.meta.env.VITE_FEATURED_BANNER_3_URL || '').trim(),
 	labrinthBaseUrl,
 	archonBaseUrl,
 	sharedInstancesBaseUrl,

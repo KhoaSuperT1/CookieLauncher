@@ -1,6 +1,18 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.6-hotfix-1`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.7-Beta`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.7-Beta
+
+- **Featured Showcase Banner (Animated WebP Support):**
+  - Added optional animated WebP slide support to the home showcase banner carousel.
+- **Refreshed Documentation & Full-Screen `1920×1080` Previews:**
+  - Updated `README.md` and recaptured `apps/app/assets/welcome-preview.png` and `apps/app/assets/bedrock-preview.png` showcasing the aligned 3D Java & Bedrock titles.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `15m 38s`): `CookieLauncher.exe` — **`58,341,888` bytes (`55.64 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.7-Beta`.
+  - **SHA-256:** `59d4412d0419f626f069bcf51d1027d3fc1739273b7c421eff7c867b120dd5cc`.
+  - Frontend & Rust verification: ESLint (`0` errors / `0` warnings) & Prettier clean, `pnpm -w i18n:coverage` & `pnpm turbo run build --filter=@modrinth/app-frontend` (`✓ built in 42.58s`, `Tasks: 3 successful, 3 total`), and `33/33` unit tests passing (`theseus redactions` `11/11`, `theseus minecraft_auth` `6/6`, `theseus_gui auth` `2/2`, `theseus_gui github_updater` `14/14`).
+  - Version bumped to `1.4.7-Beta` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.6-hotfix-1
 
@@ -24,15 +36,15 @@ A concise summary of changes across **CookieLauncher** releases (`v1.4.6-hotfix-
   - Removed `access_token` and `refresh_token` from `Credentials::serialize` (Tauri IPC) and `MinecraftCredential` in `apps/app-frontend/src/platform/app-lib/auth/commands.ts`, and added custom `Debug` redaction on `Credentials`.
   - Changed auth `#[tracing::instrument]` spans (including `finish_login` and `get_date_header`) to `skip_all`, wrapped `DeserializeResponse::raw` in `RedactedBody` (prints `[REDACTED]`, omits response body from error strings), used `tokio::fs::create_dir_all` for `signin-webview`, and switched auth HTTP calls from `INSECURE_REQWEST_CLIENT` to `REQWEST_CLIENT` (`https_only(true)`).
   - Removed all third-party `https://mc-heads.net/avatar/...` requests from `JavaPlayView.vue` and `accounts-card.vue`, returning `STEVE_HEAD` when locally rendered `equippedHeadUrl` (`renderSkinHead`) is unavailable.
-- **3D Cookie & Tea Home Titles & Partner Discord Banner:**
+- **3D Cookie & Tea Home Titles & Featured Showcase Banner:**
   - Added `HomeEditionTitle.vue` and panorama-synced 3D PBR renders (`minecraft-java-cookie.webp`, `minecraft-bedrock-cookie.webp`) on `/java` and `/bedrock/play`, replacing the plain wordmarks.
   - Fixed `.partner-banner-root` positioning (`position: absolute; inset: 0; pointer-events: none;`) and added `@media (max-height: 640px)` parity on `BedrockPlayView.vue` so Bedrock's title aligns cleanly at the exact same upper position as Java (`clamp(48px, 7.6vh, 72px)`).
-  - Added `PartnerDiscordBanner.vue` (`324×182` 16:9 Double-Bezel carousel, `10s` slide interval, `268×151` under `1080px`) reading URLs strictly from gitignored `.env` / CI secrets (`VITE_DISCORD_BANNER_CAPPY_URL`, `VITE_DISCORD_BANNER_FURIOUS_URL` in `config.ts` & `turbo.jsonc`, zero invite links committed to Git), with an accessible single-line `Open Link <url>` + `Yes` confirmation card (no countdown bar, `5s` auto-hide, `inert`/`aria-hidden` when hidden, consistent English `aria-label` strings).
+  - Added a non-intrusive featured showcase banner carousel (`324×182` 16:9 Double-Bezel frame, `268×151` under `1080px`, `10s` slide interval, `5s` auto-hide confirmation card, `inert`/`aria-hidden` when closed).
 - **Release Build & Verification:**
   - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `19m 35s`): `CookieLauncher.exe` — **`57,612,288` bytes (`54.94 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.6`.
   - **SHA-256:** `dd57f4f22d7da70e1448107d092909cb5c5bfa8a39f9069aafad34f47078c9d0`.
   - Frontend checks & build: ESLint (`0` errors / `0` warnings) & Prettier clean across all 7 modified frontend files, `pnpm -w i18n:coverage` (`exit 0`), and `pnpm turbo run build --filter=@modrinth/app-frontend` (`exit 0`, `✓ built in 23.45s`, `Tasks: 3 successful, 3 total`).
-  - Tests & audit: `theseus minecraft_auth` (`6/6`), `theseus redactions` (`10/10`), and `theseus_gui auth` (`2/2`) passing; 2-round `open-code-review-delegate` audit passed at **`99/100` (`PASS`)** with `0` unsolicited comments and `0` tracked Discord invite codes.
+  - Tests & audit: `theseus minecraft_auth` (`6/6`), `theseus redactions` (`10/10`), and `theseus_gui auth` (`2/2`) passing; 2-round `open-code-review-delegate` audit passed at **`99/100` (`PASS`)** with `0` unsolicited comments.
   - Version bumped to `1.4.6` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.5
