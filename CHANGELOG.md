@@ -1,6 +1,19 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.6`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.6-hotfix-1`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.6-hotfix-1
+
+- **HTTPS-Only Mojang Skin & Cape API Enforcement:**
+  - Switched all 4 authenticated Mojang profile skin/cape calls (`equip` / `unequip_any` sending `bearer_auth(&credentials.access_token)`) in `packages/app-lib/src/state/minecraft_skins/mojang_api.rs` from `INSECURE_REQWEST_CLIENT` to `REQWEST_CLIENT` (`https_only(true)`), preventing any accidental plaintext HTTP redirect downgrade.
+- **Fixed Offline Token `"0"` Log Corruption & Added `refresh_token` Redaction:**
+  - Updated `CensoredString::censor` in `packages/app-lib/src/util/redactions.rs` to skip empty strings and the offline placeholder token `"0"` (previously corrupted every `'0'` digit in game logs whenever an offline profile was present), skip empty usernames, and redact non-empty/non-`"0"` `refresh_token` values as `{MINECRAFT_REFRESH_TOKEN}`.
+  - Added regression test `censors_online_tokens_without_corrupting_offline_zero`.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `16m 08s`): `CookieLauncher.exe` — **`57,613,312` bytes (`54.94 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.6-hotfix-1`.
+  - **SHA-256:** `7e92e7f5e4d2c67e29b3a028aa4f913f722676911c0245627a4eee36674b0f84`.
+  - Tests & frontend build: `theseus redactions` (`11/11`), `theseus minecraft_auth` (`6/6`), `theseus_gui auth` (`2/2`), `theseus_gui github_updater` (`14/14`) passing; `pnpm -w i18n:coverage` & `pnpm turbo run build --filter=@modrinth/app-frontend` (`Tasks: 3 successful, 3 total`, `40.505s`).
+  - Version bumped to `1.4.6-hotfix-1` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.6
 

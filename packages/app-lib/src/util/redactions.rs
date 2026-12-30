@@ -28,15 +28,29 @@ impl CensoredString {
             .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
             .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
         for credentials in credentials_list {
-            // Use the offline profile to guarantee that this function does not cause
-            // Mojang API request, and is never delayed by a network request. The offline
-            // profile is optimistically updated on upsert from time to time anyway
-            s = s
-                .replace(&credentials.access_token, "{MINECRAFT_ACCESS_TOKEN}")
-                .replace(
+            if !credentials.access_token.is_empty()
+                && credentials.access_token != "0"
+            {
+                s = s.replace(
+                    &credentials.access_token,
+                    "{MINECRAFT_ACCESS_TOKEN}",
+                );
+            }
+            if !credentials.refresh_token.is_empty()
+                && credentials.refresh_token != "0"
+            {
+                s = s.replace(
+                    &credentials.refresh_token,
+                    "{MINECRAFT_REFRESH_TOKEN}",
+                );
+            }
+            if !credentials.offline_profile.name.is_empty() {
+                s = s.replace(
                     &credentials.offline_profile.name,
                     "{MINECRAFT_USERNAME}",
-                )
+                );
+            }
+            s = s
                 .replace(
                     &credentials.offline_profile.id.as_simple().to_string(),
                     "{MINECRAFT_UUID}",
@@ -426,7 +440,9 @@ fn censor_log_text(text: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{censor_config_patterns, censor_log_text};
+    use super::{
+        CensoredString, Credentials, censor_config_patterns, censor_log_text,
+    };
 
     fn censor_config(text: &str) -> Option<String> {
         censor_config_patterns(text.as_bytes().to_vec())
@@ -598,5 +614,32 @@ mod tests {
     fn keeps_placeholders_stable() {
         let censored = censor(r"C:\Users\Steve\x --accessToken abc 10.0.0.5");
         assert_eq!(censor(&censored), censored);
+    }
+
+    #[test]
+    fn censors_online_tokens_without_corrupting_offline_zero() {
+        let offline = Credentials::new_offline("LocalPlayer").unwrap();
+        let online = Credentials {
+            offline_profile: crate::state::MinecraftProfile {
+                id: uuid::Uuid::from_u128(0x11111111_2222_3333_4444_555555555555),
+                name: "OnlinePlayer".to_string(),
+                ..Default::default()
+            },
+            access_token: "live_tok_abc".to_string(),
+            refresh_token: "live_ref_xyz".to_string(),
+            expires: chrono::Utc::now(),
+            active: false,
+            is_offline: false,
+        };
+        let input = "2026-12-31 00:30:00 LocalPlayer OnlinePlayer live_tok_abc live_ref_xyz".to_string();
+        let output = serde_json::to_value(CensoredString::censor(
+            input,
+            &[offline, online],
+        ))
+        .unwrap();
+        assert_eq!(
+            output.as_str().unwrap(),
+            "2026-12-31 00:30:00 {MINECRAFT_USERNAME} {MINECRAFT_USERNAME} {MINECRAFT_ACCESS_TOKEN} {MINECRAFT_REFRESH_TOKEN}"
+        );
     }
 }
