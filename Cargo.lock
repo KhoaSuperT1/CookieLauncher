@@ -14609,7 +14609,7 @@ dependencies = [
 
 [[package]]
 name = "theseus_gui"
-version = "1.4.7-Beta"
+version = "1.4.7-beta-2"
 dependencies = [
  "anyhow",
  "bedrock-core",

@@ -3,7 +3,6 @@ import {
 	DownloadIcon,
 	ExternalIcon,
 	RefreshCwIcon,
-	ShieldCheckIcon,
 	TriangleAlertIcon,
 	XIcon,
 } from '@modrinth/assets'
@@ -85,7 +84,12 @@ const transferSummary = computed(() => {
 
 const formattedSpeed = computed(() => {
 	const prog = currentProgress.value
-	if (!prog || prog.stage !== 'downloading' || !Number.isFinite(prog.speed_bps) || prog.speed_bps <= 0) {
+	if (
+		!prog ||
+		prog.stage !== 'downloading' ||
+		!Number.isFinite(prog.speed_bps) ||
+		prog.speed_bps <= 0
+	) {
 		return ''
 	}
 	return formatSpeed(prog.speed_bps)
@@ -147,17 +151,8 @@ onUnmounted(() => {
 
 <template>
 	<Teleport to="body">
-		<div
-			v-if="isOpen && update"
-			class="cu-backdrop"
-			@click.self="handleBackdropClick"
-		>
-			<div
-				class="cu-dialog"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="github-update-title"
-			>
+		<div v-if="isOpen && update" class="cu-backdrop" @click.self="handleBackdropClick">
+			<div class="cu-dialog" role="dialog" aria-modal="true" aria-labelledby="github-update-title">
 				<div class="cu-header">
 					<div class="cu-header-main">
 						<div class="cu-badge-icon" aria-hidden="true">
@@ -188,9 +183,7 @@ onUnmounted(() => {
 								v{{ update.current_version }}
 							</span>
 							<span class="cu-version-arrow" aria-hidden="true">→</span>
-							<span class="cu-version-chip cu-version-latest">
-								v{{ update.latest_version }}
-							</span>
+							<span class="cu-version-chip cu-version-latest"> v{{ update.latest_version }} </span>
 						</div>
 						<div class="cu-meta-group">
 							<span v-if="update.asset_size > 0" class="cu-size-badge">
@@ -206,14 +199,6 @@ onUnmounted(() => {
 								<ExternalIcon class="cu-icon-xs" />
 							</button>
 						</div>
-					</div>
-
-					<div class="cu-safety-box">
-						<ShieldCheckIcon class="cu-safety-icon" aria-hidden="true" />
-						<p class="cu-safety-text">
-							Safe update: Your Minecraft worlds, instances, settings, and backups will NOT be
-							modified or deleted.
-						</p>
 					</div>
 
 					<div v-if="trimmedReleaseNotes" class="cu-notes-section">
@@ -273,18 +258,10 @@ onUnmounted(() => {
 				</div>
 
 				<div v-if="!isUpdating" class="cu-footer">
-					<button
-						type="button"
-						class="cu-btn cu-btn-secondary"
-						@click="updater.skipUpdate()"
-					>
+					<button type="button" class="cu-btn cu-btn-secondary" @click="updater.skipUpdate()">
 						No, Skip v{{ update.latest_version }}
 					</button>
-					<button
-						type="button"
-						class="cu-btn cu-btn-primary"
-						@click="updater.installUpdate()"
-					>
+					<button type="button" class="cu-btn cu-btn-primary" @click="updater.installUpdate()">
 						<DownloadIcon class="cu-icon-sm" aria-hidden="true" />
 						<span>Yes, Update Now</span>
 					</button>
@@ -501,31 +478,6 @@ onUnmounted(() => {
 	background: #332b24;
 	border-color: #453a30;
 	color: #fbbf24;
-}
-
-.cu-safety-box {
-	display: flex;
-	align-items: flex-start;
-	gap: 0.65rem;
-	padding: 0.78rem 0.9rem;
-	border-radius: 12px;
-	background: rgba(245, 158, 11, 0.08);
-	border: 1px solid rgba(245, 158, 11, 0.26);
-}
-
-.cu-safety-icon {
-	width: 18px;
-	height: 18px;
-	color: #fbbf24;
-	flex-shrink: 0;
-	margin-top: 1px;
-}
-
-.cu-safety-text {
-	margin: 0;
-	font-size: 0.82rem;
-	line-height: 1.45;
-	color: #e6ddd2;
 }
 
 .cu-notes-section {

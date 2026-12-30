@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Minecraft launcher for both Java & Bedrock Edition on Windows.**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-Beta"><img src="https://img.shields.io/badge/Release-v1.4.7--Beta-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.7-Beta" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-beta-2"><img src="https://img.shields.io/badge/Release-v1.4.7--beta--2-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.7-beta-2" /></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Java%20%2B%20Bedrock-Dual%20Mode-D97706?style=for-the-badge" alt="Java and Bedrock Dual Mode" />
   <img src="https://img.shields.io/badge/Privacy-No%20Ads%20%2F%20No%20Telemetry-16A34A?style=for-the-badge" alt="No Ads or Telemetry" />
@@ -16,7 +16,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-Beta">Download v1.4.7-Beta</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-beta-2">Download v1.4.7-beta-2</a>
   ·
   <a href="CHANGELOG.md">Changelog</a>
   ·
@@ -65,7 +65,7 @@
 
 ## Quick Start
 
-1. Download **`CookieLauncher.exe`** from the [`v1.4.7-Beta` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-Beta).
+1. Download **`CookieLauncher.exe`** from the [`v1.4.7-beta-2` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-beta-2).
 2. Make sure **Microsoft Edge WebView2 Runtime** is installed (already included on Windows 10/11).
 3. Run **`CookieLauncher.exe`**. On first launch, you can optionally create a **CookieLauncher** shortcut on your Desktop.
 4. Choose **Java Edition** or **Bedrock Edition** and start playing.

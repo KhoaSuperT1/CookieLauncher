@@ -1,6 +1,16 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.7-Beta`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.7-beta-2`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.7-beta-2
+
+- **Cleaner Update Modal (`GithubUpdateModal.vue`):**
+  - Removed the verbose `Safe update` notice box (along with unused `ShieldCheckIcon` and `.cu-safety-*` styles) for a more compact update dialog.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `12m 06s`): `CookieLauncher.exe` — **`58,341,888` bytes (`55.64 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.7-beta-2`.
+  - **SHA-256:** `3f41e3e4dc9f73a034b6c4a8d3efc716520d7f94910c6b38161c934dc2833d6f`.
+  - Frontend & Rust verification: ESLint (`0` errors / `0` warnings) & Prettier clean on `GithubUpdateModal.vue`, `pnpm -w i18n:coverage` & `pnpm turbo run build --filter=@modrinth/app-frontend` (`Tasks: 3 successful, 3 total`, `1m4.389s`), and `33/33` unit tests passing (`theseus redactions` `11/11`, `theseus minecraft_auth` `6/6`, `theseus_gui auth` `2/2`, `theseus_gui github_updater` `14/14`).
+  - Version bumped to `1.4.7-beta-2` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.7-Beta
 
