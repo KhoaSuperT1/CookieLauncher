@@ -15,6 +15,7 @@ mod api;
 mod bedrock_core;
 mod github_updater;
 mod performance;
+mod tray;
 
 #[cfg(target_os = "windows")]
 mod desktop_shortcut;
@@ -245,9 +246,7 @@ fn main() {
                 ));
             }
 
-            if let Some(win) = app.get_window("main") {
-                let _ = win.set_focus();
-            }
+            performance::restore_window_from_tray(app);
         }))
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_os::init())
@@ -362,6 +361,28 @@ fn main() {
             {
                 tracing::warn!("Failed to set window shadow: {e}");
             }
+
+            if let Err(err) = tray::setup_tray(app) {
+                tracing::warn!("Failed to initialize system tray icon: {err}");
+            }
+
+            let hide_app = app.handle().clone();
+            app.listen(theseus::GAME_HIDE_WINDOW_EVENT, move |_| {
+                performance::hide_window_to_tray(&hide_app);
+            });
+
+            let restore_app = app.handle().clone();
+            app.listen(
+                theseus::GAME_RESTORE_WINDOW_EVENT,
+                move |event| {
+                    let force_focus =
+                        serde_json::from_str::<bool>(event.payload())
+                            .unwrap_or(false);
+                    if force_focus || performance::is_hidden_to_tray() {
+                        performance::restore_window_from_tray(&restore_app);
+                    }
+                },
+            );
 
             std::thread::spawn(github_updater::cleanup_stale_update_artifacts);
 

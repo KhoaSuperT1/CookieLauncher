@@ -1343,13 +1343,15 @@ impl Process {
 
         #[cfg(feature = "tauri")]
         {
-            let settings = crate::state::Settings::get(&state.pool).await?;
-            if settings.refocus_on_game_close
-                && let Some(window) =
-                    crate::EventState::get_main_window().await?
-            {
-                window.unminimize()?;
-                window.set_focus()?;
+            if state.process_manager.get_all().is_empty() {
+                let settings = crate::state::Settings::get(&state.pool).await?;
+                if settings.refocus_on_game_close
+                    || settings.hide_on_process_start
+                {
+                    crate::EventState::emit_game_restore_window(
+                        settings.refocus_on_game_close,
+                    )?;
+                }
             }
         }
 

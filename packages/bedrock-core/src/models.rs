@@ -202,9 +202,15 @@ pub struct BedrockSystemStatus {
     pub backups_dir_path: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BedrockSettings {
     pub auto_backup_before_switch: bool,
+    #[serde(default = "default_true")]
+    pub hide_on_launch: bool,
     pub keep_backups_limit: u32,
     pub max_concurrent_downloads: u32,
     pub download_buffer_bytes: u32,
@@ -219,6 +225,7 @@ impl Default for BedrockSettings {
     fn default() -> Self {
         Self {
             auto_backup_before_switch: true,
+            hide_on_launch: true,
             keep_backups_limit: DEFAULT_KEEP_BACKUPS_LIMIT,
             max_concurrent_downloads: DEFAULT_MAX_CONCURRENT_DOWNLOADS,
             download_buffer_bytes: DEFAULT_DOWNLOAD_BUFFER_BYTES,
@@ -234,6 +241,8 @@ impl Default for BedrockSettings {
 pub struct BedrockSettingsPatch {
     #[serde(default)]
     pub auto_backup_before_switch: Option<bool>,
+    #[serde(default)]
+    pub hide_on_launch: Option<bool>,
     #[serde(default)]
     pub keep_backups_limit: Option<u32>,
     #[serde(default)]

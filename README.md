@@ -7,7 +7,7 @@
 **A lightweight, privacy-focused Minecraft launcher for both Java & Bedrock Edition on Windows.**
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-beta-2"><img src="https://img.shields.io/badge/Release-v1.4.7--beta--2-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.7-beta-2" /></a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7"><img src="https://img.shields.io/badge/Release-v1.4.7-F59E0B?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.4.7" /></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Java%20%2B%20Bedrock-Dual%20Mode-D97706?style=for-the-badge" alt="Java and Bedrock Dual Mode" />
   <img src="https://img.shields.io/badge/Privacy-No%20Ads%20%2F%20No%20Telemetry-16A34A?style=for-the-badge" alt="No Ads or Telemetry" />
@@ -16,7 +16,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-beta-2">Download v1.4.7-beta-2</a>
+  <a href="https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7">Download v1.4.7</a>
   ·
   <a href="CHANGELOG.md">Changelog</a>
   ·
@@ -59,13 +59,13 @@
 - **Bedrock Version & Data Relocation:** Manage **Release**, **Preview**, and **Beta** Bedrock versions with one-click Play, safe relocation/reset for **Data Root**, **Versions**, and **Backups** (confirmation modal, SHA-256 verification, and rollback), and a **Clear cache** button in Bedrock Settings to free disk space without touching your game or worlds. *(Requires an official Microsoft Store / Minecraft Bedrock license.)*
 - **Bedrock Worlds, Add-ons & GDK `1.21.120+` Safety:** Full isolation and backup/restore for both GDK `Users\<Account-ID>` worlds and `Users\Shared` packs (backward-compatible with older backups), built-in safe `.mcworld` / `.mcpack` / `.mcaddon` / `.mctemplate` importer from both **Play** and **Installations**, active/inactive folder routing, and **Preview** channel detection.
 - **Built-in Safe Updater:** Checks for new CookieLauncher releases from GitHub, verifies file integrity and available disk space before installing, backs up the current executable with automatic rollback on failure, and never touches your worlds, mods, or settings.
-- **Privacy First & Lightweight:** No ads, no tracking, no background pop-ups, and lower memory usage while idle, minimized, or playing on 8 GB RAM machines.
+- **Privacy First & Lightweight:** No ads, no tracking, no background pop-ups, and automatic hide-to-system-tray on Java & Bedrock game launch with WebView2 suspend and deep child-process memory trimming (dropping Task Manager Private Working Set from ~327 MB to ~7–12 MB while minimized/suspended on 8 GB RAM machines).
 
 ---
 
 ## Quick Start
 
-1. Download **`CookieLauncher.exe`** from the [`v1.4.7-beta-2` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7-beta-2).
+1. Download **`CookieLauncher.exe`** from the [`v1.4.7` Release](https://github.com/KhoaSuperT1/CookieLauncher/releases/tag/v1.4.7).
 2. Make sure **Microsoft Edge WebView2 Runtime** is installed (already included on Windows 10/11).
 3. Run **`CookieLauncher.exe`**. On first launch, you can optionally create a **CookieLauncher** shortcut on your Desktop.
 4. Choose **Java Edition** or **Bedrock Edition** and start playing.

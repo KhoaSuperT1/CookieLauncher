@@ -175,7 +175,7 @@ fn query_total_ram_bytes() -> u64 {
     sys.total_memory()
 }
 
-pub(crate) async fn is_bedrock_running_async() -> bool {
+pub async fn is_bedrock_running_async() -> bool {
     tokio::task::spawn_blocking(is_bedrock_running)
         .await
         .unwrap_or(false)

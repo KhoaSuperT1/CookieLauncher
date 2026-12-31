@@ -23,6 +23,8 @@ pub use api::*;
 pub use error::*;
 #[cfg(feature = "export-ts")]
 pub use event::export_app_event_bindings;
+#[cfg(feature = "tauri")]
+pub use event::{GAME_HIDE_WINDOW_EVENT, GAME_RESTORE_WINDOW_EVENT};
 pub use event::{
     AppEvent, EventState, LoadingBar, LoadingBarType, emit::emit_loading,
     emit::emit_warning, emit::init_loading,

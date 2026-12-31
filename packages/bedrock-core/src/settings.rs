@@ -11,6 +11,7 @@ use serde::Serialize;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
 const KEY_AUTO_BACKUP_BEFORE_SWITCH: &str = "auto_backup_before_switch";
+const KEY_HIDE_ON_LAUNCH: &str = "hide_on_launch";
 const KEY_KEEP_BACKUPS_LIMIT: &str = "keep_backups_limit";
 const KEY_MAX_CONCURRENT_DOWNLOADS: &str = "max_concurrent_downloads";
 const KEY_DOWNLOAD_BUFFER_BYTES: &str = "download_buffer_bytes";
@@ -33,6 +34,9 @@ pub async fn update_settings(
 
     if let Some(value) = patch.auto_backup_before_switch {
         current.auto_backup_before_switch = value;
+    }
+    if let Some(value) = patch.hide_on_launch {
+        current.hide_on_launch = value;
     }
     if let Some(value) = patch.keep_backups_limit {
         current.keep_backups_limit = value.clamp(MIN_KEEP_BACKUPS_LIMIT, MAX_KEEP_BACKUPS_LIMIT);
@@ -81,6 +85,7 @@ pub async fn update_settings(
         &now,
     )
     .await?;
+    upsert_setting(&mut tx, KEY_HIDE_ON_LAUNCH, &current.hide_on_launch, &now).await?;
     upsert_setting(
         &mut tx,
         KEY_KEEP_BACKUPS_LIMIT,
@@ -148,6 +153,9 @@ async fn load_settings(conn: &mut SqliteConnection) -> Result<BedrockSettings> {
         match key.as_str() {
             KEY_AUTO_BACKUP_BEFORE_SWITCH => {
                 settings.auto_backup_before_switch = parse_setting(&key, &raw_value)?;
+            }
+            KEY_HIDE_ON_LAUNCH => {
+                settings.hide_on_launch = parse_setting(&key, &raw_value)?;
             }
             KEY_KEEP_BACKUPS_LIMIT => {
                 let parsed: u32 = parse_setting(&key, &raw_value)?;

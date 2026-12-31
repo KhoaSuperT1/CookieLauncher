@@ -147,10 +147,10 @@
     "message": "Ẩn tên người chơi"
   },
   "app.appearance-settings.minimize-launcher.description": {
-    "message": "Thu nhỏ Ứng dụng Modrinth khi Minecraft khởi động."
+    "message": "Ẩn CookieLauncher vào khay hệ thống khi Minecraft khởi động để giảm RAM."
   },
   "app.appearance-settings.minimize-launcher.title": {
-    "message": "Thu nhỏ ứng dụng"
+    "message": "Ẩn ứng dụng vào khay hệ thống"
   },
   "app.appearance-settings.show-play-time.description": {
     "message": "Hiển thị thời gian bạn đã chơi trên từng bản cài đặt."
@@ -204,7 +204,7 @@
     "message": "Các phiên được ẩn"
   },
   "app.behavior-settings.refocus-on-game-close.description": {
-    "message": "Đưa Ứng dụng Modrinth ra phía trước khi Minecraft thoát."
+    "message": "Đưa CookieLauncher ra phía trước khi Minecraft thoát."
   },
   "app.behavior-settings.refocus-on-game-close.title": {
     "message": "Đưa ứng dụng ra trước khi Minecraft đóng"

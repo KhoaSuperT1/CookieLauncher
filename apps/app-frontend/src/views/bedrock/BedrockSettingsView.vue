@@ -53,6 +53,7 @@ const status = computed(() => store.systemStatus.value)
 
 const form = reactive({
 	auto_backup_before_switch: true,
+	hide_on_launch: true,
 	keep_backups_limit: 5,
 	max_concurrent_downloads: 2,
 	download_buffer_bytes: 131072,
@@ -277,6 +278,7 @@ function syncFromStore() {
 		return
 	}
 	form.auto_backup_before_switch = current.auto_backup_before_switch
+	form.hide_on_launch = current.hide_on_launch
 	form.keep_backups_limit = current.keep_backups_limit
 	form.max_concurrent_downloads = current.max_concurrent_downloads
 	form.download_buffer_bytes = current.download_buffer_bytes
@@ -285,6 +287,7 @@ function syncFromStore() {
 
 function matchesSettings(target: {
 	auto_backup_before_switch: boolean
+	hide_on_launch: boolean
 	keep_backups_limit: number
 	max_concurrent_downloads: number
 	download_buffer_bytes: number
@@ -292,6 +295,7 @@ function matchesSettings(target: {
 }): boolean {
 	return (
 		form.auto_backup_before_switch === target.auto_backup_before_switch &&
+		form.hide_on_launch === target.hide_on_launch &&
 		Number(form.keep_backups_limit) === target.keep_backups_limit &&
 		Number(form.max_concurrent_downloads) === target.max_concurrent_downloads &&
 		Number(form.download_buffer_bytes) === target.download_buffer_bytes &&
@@ -455,6 +459,7 @@ async function handleSave() {
 
 	const updated = await store.saveSettings({
 		auto_backup_before_switch: form.auto_backup_before_switch,
+		hide_on_launch: form.hide_on_launch,
 		keep_backups_limit: backupsLimit,
 		max_concurrent_downloads: maxDownloads,
 		download_buffer_bytes: bufferBytes,
@@ -811,6 +816,21 @@ onUnmounted(() => {
 							class="bedrock-switch"
 							:class="{ 'is-checked': form.auto_backup_before_switch }"
 							@click.stop="form.auto_backup_before_switch = !form.auto_backup_before_switch"
+						>
+							<span class="bedrock-switch-thumb" aria-hidden="true"></span>
+						</button>
+					</div>
+
+					<div class="toggle-row" @click="form.hide_on_launch = !form.hide_on_launch">
+						<strong class="toggle-title">Hide launcher to system tray when game starts</strong>
+						<button
+							type="button"
+							role="switch"
+							:aria-checked="form.hide_on_launch"
+							aria-label="Hide launcher to system tray when game starts"
+							class="bedrock-switch"
+							:class="{ 'is-checked': form.hide_on_launch }"
+							@click.stop="form.hide_on_launch = !form.hide_on_launch"
 						>
 							<span class="bedrock-switch-thumb" aria-hidden="true"></span>
 						</button>

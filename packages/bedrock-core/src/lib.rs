@@ -49,7 +49,7 @@ pub use models::{
     BedrockVersion, BedrockVersionStatus, CreateInstallationInput, UpdateInstallationInput,
 };
 pub use paths::{BedrockPaths, slugify_directory_name, validate_directory_name};
-pub use system::{MINECRAFT_PREVIEW_PFN, MINECRAFT_RELEASE_PFN};
+pub use system::{MINECRAFT_PREVIEW_PFN, MINECRAFT_RELEASE_PFN, is_bedrock_running_async};
 pub use uwp_backend::{MINECRAFT_PREVIEW_AUMID, MINECRAFT_RELEASE_AUMID, UwpAppxBackend};
 
 use std::path::PathBuf;
@@ -472,6 +472,7 @@ mod tests {
         let defaults = state.get_settings().await?;
         assert!(defaults.auto_backup_before_switch);
         assert_eq!(defaults.keep_backups_limit, 5);
+        assert!(defaults.hide_on_launch);
         assert_eq!(defaults.max_concurrent_downloads, 2);
         assert_eq!(defaults.download_buffer_bytes, 131_072);
         assert!(!defaults.keep_downloaded_packages);
@@ -485,6 +486,7 @@ mod tests {
         let updated = state
             .update_settings(BedrockSettingsPatch {
                 auto_backup_before_switch: Some(false),
+                hide_on_launch: Some(false),
                 keep_backups_limit: Some(999),
                 max_concurrent_downloads: Some(10),
                 download_buffer_bytes: Some(1024),
@@ -496,6 +498,7 @@ mod tests {
             .await?;
 
         assert!(!updated.auto_backup_before_switch);
+        assert!(!updated.hide_on_launch);
         assert_eq!(updated.keep_backups_limit, 50);
         assert_eq!(updated.max_concurrent_downloads, 2);
         assert_eq!(updated.download_buffer_bytes, 65_536);

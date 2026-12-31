@@ -66,6 +66,7 @@ export interface BedrockSystemStatus {
 
 export interface BedrockSettings {
 	auto_backup_before_switch: boolean
+	hide_on_launch: boolean
 	keep_backups_limit: number
 	max_concurrent_downloads: number
 	download_buffer_bytes: number
@@ -77,6 +78,7 @@ export interface BedrockSettings {
 
 export interface BedrockSettingsPatch {
 	auto_backup_before_switch?: boolean
+	hide_on_launch?: boolean
 	keep_backups_limit?: number
 	max_concurrent_downloads?: number
 	download_buffer_bytes?: number

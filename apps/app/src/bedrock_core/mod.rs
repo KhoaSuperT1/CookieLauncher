@@ -8,8 +8,50 @@ use bedrock_core::{
     BedrockVersion, CreateInstallationInput, UpdateInstallationInput,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::Emitter;
 use tokio::sync::OnceCell;
+
+static BEDROCK_WATCH_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn spawn_bedrock_exit_watcher(app: tauri::AppHandle) {
+    let generation = BEDROCK_WATCH_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let mut saw_running = false;
+        let mut not_running_streak = 0u32;
+        let mut startup_polls = 0u32;
+
+        loop {
+            if BEDROCK_WATCH_GENERATION.load(Ordering::Acquire) != generation {
+                break;
+            }
+            if !crate::performance::is_hidden_to_tray() {
+                break;
+            }
+
+            if bedrock_core::is_bedrock_running_async().await {
+                saw_running = true;
+                not_running_streak = 0;
+            } else if saw_running {
+                not_running_streak += 1;
+                if not_running_streak >= 2 {
+                    crate::performance::restore_window_from_tray(&app);
+                    break;
+                }
+            } else {
+                startup_polls += 1;
+                if startup_polls >= 10 {
+                    crate::performance::restore_window_from_tray(&app);
+                    break;
+                }
+            }
+
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+}
 
 struct TauriProgressSink(tauri::AppHandle);
 
@@ -237,11 +279,21 @@ pub async fn bedrock_launch_installation(
     installation_id: String,
 ) -> std::result::Result<BedrockLaunchResult, BedrockErrorPayload> {
     let state = get_state().await?;
-    let sink: Arc<dyn BedrockProgressSink> = Arc::new(TauriProgressSink(app));
-    state
+    let sink: Arc<dyn BedrockProgressSink> = Arc::new(TauriProgressSink(app.clone()));
+    let result = state
         .launch_installation(installation_id, sink)
         .await
-        .map_err(BedrockErrorPayload::from)
+        .map_err(BedrockErrorPayload::from)?;
+    let should_hide = state
+        .get_settings()
+        .await
+        .map(|settings| settings.hide_on_launch)
+        .unwrap_or(true);
+    if should_hide {
+        crate::performance::hide_window_to_tray(&app);
+        spawn_bedrock_exit_watcher(app);
+    }
+    Ok(result)
 }
 
 #[tauri::command]

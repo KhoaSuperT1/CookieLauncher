@@ -147,10 +147,10 @@
     "message": "Hide nametag"
   },
   "app.appearance-settings.minimize-launcher.description": {
-    "message": "Minimize Modrinth App when Minecraft starts."
+    "message": "Hide CookieLauncher to the system tray when Minecraft starts to reduce memory usage."
   },
   "app.appearance-settings.minimize-launcher.title": {
-    "message": "Minimize app"
+    "message": "Hide app to system tray"
   },
   "app.appearance-settings.show-play-time.description": {
     "message": "Show how long you've played each instance."
@@ -204,7 +204,7 @@
     "message": "Hidden instances"
   },
   "app.behavior-settings.refocus-on-game-close.description": {
-    "message": "Bring Modrinth App to the foreground when Minecraft exits."
+    "message": "Bring CookieLauncher to the foreground when Minecraft exits."
   },
   "app.behavior-settings.refocus-on-game-close.title": {
     "message": "Refocus app when Minecraft closes"

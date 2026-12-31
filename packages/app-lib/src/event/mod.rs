@@ -98,7 +98,35 @@ impl EventState {
         let value = Self::get();
         Ok(value.app.get_window("main"))
     }
+
+    #[cfg(feature = "tauri")]
+    pub fn emit_game_hide_window() -> crate::Result<()> {
+        use tauri::{Emitter, EventTarget};
+        let value = Self::get();
+        value
+            .app
+            .emit_to(EventTarget::App, GAME_HIDE_WINDOW_EVENT, ())
+            .map_err(EventError::from)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "tauri")]
+    pub fn emit_game_restore_window(force_focus: bool) -> crate::Result<()> {
+        use tauri::{Emitter, EventTarget};
+        let value = Self::get();
+        value
+            .app
+            .emit_to(EventTarget::App, GAME_RESTORE_WINDOW_EVENT, force_focus)
+            .map_err(EventError::from)?;
+        Ok(())
+    }
 }
+
+#[cfg(feature = "tauri")]
+pub const GAME_HIDE_WINDOW_EVENT: &str = "cookielauncher://game-hide-window";
+#[cfg(feature = "tauri")]
+pub const GAME_RESTORE_WINDOW_EVENT: &str =
+    "cookielauncher://game-restore-window";
 
 #[derive(Clone)]
 #[cfg_attr(

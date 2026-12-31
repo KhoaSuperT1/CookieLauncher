@@ -1,6 +1,24 @@
 # Changelog — CookieLauncher vs Modrinth App
 
-A concise summary of changes across **CookieLauncher** releases (`v1.4.7-beta-2`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+A concise summary of changes across **CookieLauncher** releases (`v1.4.7`, updated `2026-12-31`) and key differences versus upstream **Modrinth App** (`modrinth/code` @ `40db6f5`, 2026).
+
+## What's New in v1.4.7
+
+- **Auto-Hide to System Tray on Game Launch (Java & Bedrock):**
+  - Added a Windows system tray module (`apps/app/src/tray.rs`) with `Show CookieLauncher` / `Quit CookieLauncher` menu items and left-click / double-click restore (hidden until the launcher is tucked into the tray).
+  - Java Edition now emits `cookielauncher://game-hide-window` on launch and `cookielauncher://game-restore-window` once the last running instance exits (`packages/app-lib/src/event/mod.rs`, `lib.rs`, `launcher/mod.rs`, `state/process.rs`), with migration `20261231000000_enable-hide-on-process-start.sql` enabling `hide_on_process_start` and `refocus_on_game_close` by default.
+  - Bedrock Edition added `hide_on_launch` (default `true`) in `packages/bedrock-core/src/{models.rs, settings.rs, lib.rs}`, exported `is_bedrock_running_async`, hides to tray on `bedrock_launch_installation`, and spawns a generation-guarded exit watcher (`apps/app/src/bedrock_core/mod.rs`) that restores the window automatically when `minecraft.windows.exe` exits.
+  - Single-instance reactivation (`apps/app/src/main.rs`) now calls `performance::restore_window_from_tray(app)` so relaunching CookieLauncher restores it from the tray.
+  - Updated settings UI copy in `behavior-settings.vue` (`en-US` and `vi-VN` locales) and added the `Hide launcher to system tray when game starts` toggle in `BedrockSettingsView.vue` / `platform/bedrock/types.ts`.
+- **Deep WebView2 Child-Process RAM Trimming (`apps/app/src/performance.rs`):**
+  - Extended `performance.rs` to handle hidden-to-tray state (`IS_HIDDEN`, `SUSPEND_GENERATION`), resolve the WebView2 browser PID via `ICoreWebView2::BrowserProcessId`, collect its full descendant tree safely (`collect_descendant_pids` with cycle detection), and trim working sets across `CookieLauncher.exe` and its `msedgewebview2.exe` child processes off the UI thread (`spawn_blocking`) immediately after `TrySuspend()` plus a 4-second follow-up pass.
+  - Hardened hide/focus race handling by calling `window.hide()` before flipping `IS_HIDDEN` and showing the tray icon, checking `window.is_visible()` on `Focused(true)`, and bumping `SUSPEND_GENERATION` only when actually restoring.
+  - Live empirical measurement on built `CookieLauncher.exe` `v1.4.7` (Windows, 7.68 GB RAM, Intel Iris Xe): Task Manager Private Working Set dropped from **`327.21 MB`** active (`410.58 MB` Commit) → **`6.93 MB`** after 6s minimized (**`-97.9%`**) and **`12.49 MB`** after 12s minimized (**`-96.2%`**, **`305.21 MB`** Commit, **`-105.37 MB`**), restoring cleanly to **`176.15 MB`** with `HasExited=False`.
+- **Release Build & Verification:**
+  - Windows binary (`release-with-thin-lto`, `-j 2`, `0` warnings / `0` errors, `17m 03s`): `CookieLauncher.exe` — **`58,458,624` bytes (`55.75 MiB`)**, PE valid (`MZ` + `PE\0\0`, `e_lfanew = 0x78`), `ProductVersion` / `FileVersion` = `1.4.7`.
+  - **SHA-256:** `4ca199173c216ccee2ed7e8ef0e88e08e4fc157254ddd103d402f55042d0f904`.
+  - Frontend & Rust verification: ESLint (`0` errors / `0` warnings), `pnpm -w i18n:coverage` & `pnpm turbo run build --filter=@modrinth/app-frontend` (`Tasks: 3 successful, 3 total`, `42.794s`), `cargo clippy -p theseus_gui --all-targets` (`0` warnings / `0` errors on `theseus_gui`; `5` pre-existing warnings in `minecraft_auth.rs`), `137/137` unit tests passing (`bedrock-core` `90/90`, `theseus_gui` `30/30`, `theseus redactions` `11/11`, `theseus minecraft_auth` `6/6`), and `open-code-review-delegate` across `20/20` files (`100%` coverage; fixed `3` race/UI-thread findings in `performance.rs`).
+  - Version bumped to `1.4.7` (`apps/app/Cargo.toml`, `apps/app-frontend/package.json`, `Cargo.lock`).
 
 ## What's New in v1.4.7-beta-2
 
